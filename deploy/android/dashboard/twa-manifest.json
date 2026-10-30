@@ -1,0 +1,35 @@
+{
+  "packageId": "in.yourbakery.dashboard",
+  "host": "orders.yourbakery.in",
+  "name": "Cake Guru Dashboard",
+  "launcherName": "CG Dashboard",
+  "display": "standalone",
+  "orientation": "default",
+  "themeColor": "#1d2b29",
+  "navigationColor": "#1d2b29",
+  "backgroundColor": "#f6f3ea",
+  "enableNotifications": false,
+  "startUrl": "/dashboard?source=app",
+  "iconUrl": "https://orders.yourbakery.in/icons/dashboard-512.png",
+  "maskableIconUrl": "https://orders.yourbakery.in/icons/dashboard-512.png",
+  "webManifestUrl": "https://orders.yourbakery.in/manifest-dashboard.webmanifest",
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "cakeguru-dashboard"
+  },
+  "fallbackType": "customtabs",
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "minSdkVersion": 21,
+  "shortcuts": [
+    {
+      "name": "Reports",
+      "shortName": "Reports",
+      "url": "/dashboard#/reports",
+      "chosenIconUrl": "https://orders.yourbakery.in/icons/dashboard-96.png"
+    }
+  ],
+  "generatorApp": "bubblewrap-cli"
+}

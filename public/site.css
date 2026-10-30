@@ -1,0 +1,72 @@
+/* Shared styles for the customer-facing pages: /shop and /portal */
+:root {
+  color-scheme: light dark;
+  /* Cake Guru brand: teal #005954 and gold #d6b469, from the logo */
+  --bg: #f6f3ea; --panel: #fff; --ink: #1d2b29; --muted: #66766f; --line: #e3ded0;
+  --brand: #005954; --brand-ink: #fff; --brand-soft: #e1eeeb; --accent: #8a6d2c; --gold: #d6b469; --ok: #2e7d32; --warn: #d35400; --bad: #c62828;
+  --radius: 14px; --shadow: 0 1px 3px rgba(0,45,40,.08), 0 6px 18px rgba(0,45,40,.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0c1c1a; --panel: #142825; --ink: #f2eee3; --muted: #9cafa9; --line: #26403c; --brand: #d6b469; --brand-ink: #10231f; --brand-soft: #33331f; --accent: #d6b469; --shadow: 0 1px 3px rgba(0,0,0,.4); }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); padding-bottom: 90px; }
+button, input, select, textarea { font: inherit; color: inherit; }
+a { color: var(--brand); }
+h1 { font-size: 1.5rem; margin: 0; } h2 { font-size: 1.2rem; margin: 0 0 10px; } h3 { font-size: 1rem; margin: 0 0 6px; }
+.wrap { max-width: 980px; margin: 0 auto; padding: 0 16px; }
+.muted { color: var(--muted); } .small { font-size: .85rem; } .c { text-align: center; } .right { text-align: right; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .grow { flex: 1; }
+.spacer { height: 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; }
+.btn { border: 1px solid var(--line); background: var(--panel); padding: 10px 16px; border-radius: 12px; cursor: pointer; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.btn:hover { border-color: var(--muted); }
+.btn.primary { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+.btn.big { padding: 14px 20px; font-size: 1.05rem; }
+.btn.block { width: 100%; }
+.btn.sm { padding: 6px 10px; font-size: .9rem; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+input, select, textarea { border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 11px 12px; width: 100%; min-width: 0; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand-soft); border-color: var(--brand); }
+label.field { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; color: var(--muted); }
+label.field > * { color: var(--ink); font-size: 16px; }
+.form { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.form .full { grid-column: 1 / -1; }
+.seg { display: flex; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 3px; }
+.seg button { flex: 1; border: none; background: none; padding: 10px; border-radius: 10px; cursor: pointer; font-weight: 600; }
+.seg button.on { background: var(--panel); color: var(--brand); box-shadow: var(--shadow); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { border: 1.5px solid var(--line); background: var(--panel); border-radius: 99px; padding: 8px 14px; cursor: pointer; }
+.chip.sel { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+.badge { display: inline-block; padding: 2px 10px; border-radius: 99px; font-size: .8rem; font-weight: 700; background: var(--bg); border: 1px solid var(--line); }
+.badge.ok { color: var(--ok); } .badge.warn { color: var(--warn); } .badge.bad { color: var(--bad); }
+.notice { border-left: 4px solid var(--brand); }
+.warn-box { border: 1.5px solid var(--warn); border-radius: 12px; padding: 10px 12px; color: var(--ink); background: color-mix(in srgb, var(--warn) 7%, var(--panel)); }
+.warn-box ul { margin: 4px 0; padding-left: 18px; }
+.err { color: var(--bad); font-weight: 600; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.table-wrap { overflow-x: auto; }
+.empty { text-align: center; color: var(--muted); padding: 28px 10px; }
+
+.topbar { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
+.topbar .wrap { display: flex; align-items: center; gap: 12px; min-height: 60px; flex-wrap: wrap; }
+.brand { font-weight: 800; font-size: 1.15rem; text-decoration: none; color: var(--ink); }
+
+.sheet-bg { position: fixed; inset: 0; background: rgba(4,24,21,.5); z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
+.sheet { background: var(--panel); width: 100%; max-width: 640px; max-height: 92vh; overflow: auto; border-radius: 20px 20px 0 0; padding: 18px 18px 24px; }
+@media (min-width: 700px) { .sheet-bg { align-items: center; } .sheet { border-radius: 20px; } }
+.sheet-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; position: sticky; top: -18px; background: var(--panel); padding: 8px 0; z-index: 1; }
+.sheet-head h2 { margin: 0; flex: 1; }
+.x { border: none; background: var(--bg); border-radius: 50%; width: 36px; height: 36px; font-size: 1.3rem; cursor: pointer; color: var(--muted); }
+.toast { position: fixed; left: 50%; bottom: 100px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 18px; border-radius: 12px; z-index: 60; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
+.toast.show { opacity: 1; }
+.toast.bad { background: var(--bad); color: #fff; }
+.qty { display: inline-flex; align-items: center; gap: 6px; }
+.qty button { width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; font-weight: 700; font-size: 1.1rem; }
+.qty button:disabled { opacity: .35; }
+.qty span { min-width: 24px; text-align: center; font-weight: 700; }
+.hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }

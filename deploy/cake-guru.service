@@ -1,0 +1,28 @@
+# /etc/systemd/system/cake-guru.service
+# sudo useradd --system --home /opt/cake-guru cakeguru && sudo chown -R cakeguru /opt/cake-guru
+# sudo systemctl daemon-reload && sudo systemctl enable --now cake-guru
+[Unit]
+Description=Cake Guru POS
+After=network.target
+
+[Service]
+User=cakeguru
+WorkingDirectory=/opt/cake-guru
+ExecStart=/usr/bin/node server/index.js
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=3000
+Environment=TRUST_LOCAL_NETWORK=0
+Environment=TZ=Asia/Kolkata
+# Environment=BACKUP_DIR=/mnt/backups/cakeguru
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/cake-guru/data
+# ReadWritePaths=/mnt/backups/cakeguru
+
+[Install]
+WantedBy=multi-user.target

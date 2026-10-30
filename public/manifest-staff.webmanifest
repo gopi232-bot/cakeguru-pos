@@ -1,0 +1,22 @@
+{
+  "id": "/?app=staff",
+  "name": "Cake Guru POS",
+  "short_name": "Cake Guru",
+  "description": "Till, orders, production and End of Day for the bakery team",
+  "start_url": "/?source=app",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f6f3ea",
+  "theme_color": "#003d39",
+  "categories": ["business", "productivity", "food"],
+  "icons": [
+    { "src": "/icons/staff-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icons/staff-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ],
+  "shortcuts": [
+    { "name": "New sale", "url": "/#/pos", "icons": [{ "src": "/icons/staff-96.png", "sizes": "96x96" }] },
+    { "name": "Today's pickups", "url": "/#/today", "icons": [{ "src": "/icons/staff-96.png", "sizes": "96x96" }] },
+    { "name": "End of Day", "url": "/#/eod", "icons": [{ "src": "/icons/staff-96.png", "sizes": "96x96" }] }
+  ]
+}

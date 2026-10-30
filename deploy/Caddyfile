@@ -1,0 +1,9 @@
+# Cloud server without Docker: Caddy installed from caddyserver.com, the app run by systemd
+# (deploy/cake-guru.service) on 127.0.0.1:3000. Replace the domain, then: sudo systemctl reload caddy
+orders.yourbakery.in {
+	encode zstd gzip
+	request_body {
+		max_size 15MB
+	}
+	reverse_proxy 127.0.0.1:3000
+}

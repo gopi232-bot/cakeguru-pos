@@ -1,0 +1,434 @@
+const $=s=>document.querySelector(s), esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const money=c=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(Number(c||0)/100);
+
+let state={me:null,outlets:[],products:[],view:'',outlet:''}, refresh;
+
+const roles=['biller','cashier','supervisor','production','icing','finance','privacy','purchase_manager','production_manager'];
+const WORKFLOW_ROOT=location.pathname.startsWith('/workflows/')?'/workflows':'';
+const embed=document.body.dataset.embedded==='true',requested=new URLSearchParams(location.search);
+if(embed)new ResizeObserver(()=>parent.postMessage({type:'cg-workflow-size',height:document.documentElement.scrollHeight},location.origin)).observe(document.body);
+
+const cents=value=>{const n=Math.round(Number(value)*100);if(!Number.isSafeInteger(n)||n<0)throw Error('Enter a valid money amount');return n;};
+
+const milli=value=>{const n=Math.round(Number(value)*1000);if(!Number.isSafeInteger(n)||n<=0)throw Error('Enter positive quantity / kg');return n;};
+
+function message(value,error=false){$('#message').className=error?'error':'success';$('#message').textContent=value;}
+
+async function api(path,body,key){const res=await fetch(WORKFLOW_ROOT+'/api'+path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json','Idempotency-Key':key||crypto.randomUUID()},body:body===undefined?undefined:JSON.stringify(body)});const out=await res.json();if(!res.ok){const error=Error(out.error);error.status=res.status;throw error;}return out;}
+
+function field(name,label,type='text',value='',extra=''){return `<label>${esc(label)}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;}
+
+function select(name,label,options){return `<label>${esc(label)}<select name="${name}">${options.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select></label>`;}
+
+const productSelect=()=>select('productId','Product',state.products.filter(p=>!p.is_ingredient).map(p=>[p.id,`${p.name}${p.rate_cents!==undefined?` · ${money(p.rate_cents)}/${p.unit}`:` · ${p.unit}`}`]));
+
+const localDate=()=>new Date().toLocaleDateString('en-CA');
+
+function form(id,content,label='Save'){return `<form id="${id}">${content}<button class="primary">${label}</button></form>`;}
+
+function bind(id,action){const el=$('#'+id);if(!el)return;el.addEventListener('input',()=>{delete el.dataset.commandKey;});el.addEventListener('submit',async event=>{event.preventDefault();const button=el.querySelector('button[type=submit],button:not([type])');button.disabled=true;message('Saving...');el.dataset.commandKey ||= crypto.randomUUID();try{await action(Object.fromEntries(new FormData(el)),el.dataset.commandKey);message('Saved');if(el.id!=='quote')delete el.dataset.commandKey;}catch(e){message(e.message,true);}finally{button.disabled=false;}});}
+
+function print(html){$('#print-document').innerHTML=html;window.print();}
+
+async function boot(){try{state.me=await api('/me');$('#environment-notice').textContent='Local development workspace | '+(state.me.integrations?.whatsapp?'WhatsApp delivery enabled for opted-in orders':'Notifications are simulated')+(state.me.integrations?.payments?' | Online payments enabled':'')+' | Existing POS data is separate';state.outlets=await api('/locations');state.products=await api('/products');state.notices=await (await fetch(WORKFLOW_ROOT+'/privacy/notices')).json();$('#identity').textContent=state.me.user.name;$('#logout').hidden=false;await navigate(roles.includes(requested.get('view'))?requested.get('view'):undefined);}catch(e){if(e.status===401)login();else message(e.message,true);}}
+
+function accountSettings(){
+
+  clearTimeout(refresh);$('#workspace').innerHTML=`<h1>Change password</h1><p>Changing your password signs out every session for this account.</p>${form('password-change',field('currentPassword','Current password','password','','required autocomplete="current-password"')+field('newPassword','New password','password','','required minlength="12" maxlength="128" autocomplete="new-password"'),'Change and sign out')}`;
+
+  bind('password-change',async(b,k)=>{await api('/account/password',b,k);login();});
+
+  $('#workspace').insertAdjacentHTML('beforeend',`<section class=card><h2>Authenticator protection · ${state.me.user.mfa_enabled?'Enabled':'Not enabled'}</h2><p>Use a standard authenticator app. Keep recovery codes securely; each works once.</p>${form('mfa',field('currentPassword','Current password','password','','required autocomplete="current-password"')+select('action','Action',state.me.user.mfa_enabled?[['disable','Disable with authenticator/recovery code']]:[['start','Start setup'],['confirm','Confirm setup']])+field('code','Authenticator / recovery code','text','','autocomplete="one-time-code"'),'Continue')}<section id=mfa-result></section></section>`);
+
+  bind('mfa',async b=>{const result=await api('/account/mfa',b);if(result.secret)$('#mfa-result').innerHTML=`<p>Enter this setup key in your authenticator, then choose Confirm setup and enter its six-digit code.</p><pre>${esc(result.secret)}</pre>`;else if(result.recoveryCodes){$('#workspace').innerHTML=`<h1>Authenticator enabled</h1><p>Save these recovery codes securely. They are displayed once. All sessions have been signed out. Wait for the next authenticator code before signing in.</p><pre>${esc(result.recoveryCodes.join('\n'))}</pre><button id=mfa-done>Return to sign in</button>`;$('#mfa-done').onclick=login;}else login();});
+
+}
+
+function login(){if(embed)parent.postMessage({type:'cg-workflow-auth-expired'},location.origin);clearTimeout(refresh);$('#navigation').innerHTML='';$('#identity').textContent='';$('#logout').hidden=true;$('#workspace').innerHTML=`<div class="card login"><h1>Sign in</h1>${form('login',field('login','Staff login','text','','required autocomplete="username"')+field('password','Password','password','','required autocomplete="current-password"')+field('code','Authenticator / recovery code (if enabled)','text','','autocomplete="one-time-code"'),'Sign in')}</div>`;bind('login',async b=>{await api('/login',b);await boot();});}
+
+$('#logout').onclick=async()=>{try{await api('/logout',{});login();}catch(e){message(e.message,true);}};
+
+async function navigate(view){
+
+  clearTimeout(refresh);
+
+  if(!state.me.organization.setup_complete&&state.me.user.is_admin)return setup();
+
+  const grants=state.me.grants;
+
+  const available=state.me.user.is_admin?['admin']:roles.filter(r=>(!state.me.restrictProduction||r!=='production')&&grants.some(g=>g.role===r));
+
+  state.view=available.includes(view)?view:available.includes(state.view)?state.view:available[0];
+
+  const locations=state.me.user.is_admin?state.outlets:state.outlets.filter(o=>grants.some(g=>g.outlet_id===o.id&&g.role===state.view));
+
+  if(!locations.some(o=>o.id===state.outlet))state.outlet=locations[0]?.id||'';
+
+  $('#navigation').innerHTML=available.map(r=>`<button data-view="${r}" class="${state.view===r?'active':''}">${esc(r[0].toUpperCase()+r.slice(1))}</button>`).join('')+select('outlet','Outlet',locations.map(o=>[o.id,o.name]));
+
+  $('#navigation select').value=state.outlet;
+
+  $('#navigation select').onchange=async e=>{state.outlet=e.target.value;await render();};
+
+  $('#navigation').querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>navigate(b.dataset.view));
+
+  $('#navigation').insertAdjacentHTML('beforeend','<button id="account-settings">My password</button>');$('#account-settings').onclick=accountSettings;
+
+  const expiry=grants.filter(g=>g.role===state.view&&g.outlet_id===state.outlet&&g.ends_at).sort((a,b)=>+new Date(b.ends_at)-+new Date(a.ends_at))[0];
+
+  if(expiry)$('#navigation').insertAdjacentHTML('beforeend',`<small>Temporary access until ${esc(new Date(expiry.ends_at).toLocaleString())}</small>`);
+
+  if(!state.view){$('#workspace').innerHTML='<h1>No active role assignments</h1><p>Ask your administrator for outlet access.</p>';return;}
+
+  await render();
+
+}
+
+async function setup(){
+
+  $('#navigation').innerHTML='';$('#workspace').innerHTML=`<h1>Set up your head office</h1><p>Create the outlets, then add staff and role assignments. You can add more outlets later.</p>${form('setup',field('name','Head office name','text','Cake Guru HO','required')+field('count','Number of outlets','number',1,'min="1" max="100" required')+'<div id="outlet-fields"></div>','Create outlets')}`;
+
+  let renderedCount=0;
+  function rows(){const count=$('#setup [name=count]'),n=Math.max(1,Math.min(100,Math.floor(Number(count.value)||1)));count.value=String(n);if(n===renderedCount)return;
+    const saved=Object.fromEntries(Array.from($('#outlet-fields').querySelectorAll('input,select'),el=>[el.name,el.value]));
+    $('#outlet-fields').innerHTML=Array.from({length:n},(_,i)=>`<fieldset><legend>Outlet ${i+1}</legend>${field(`name${i}`,'Name','text',saved[`name${i}`]||'','required')}${field(`code${i}`,'Unique code','text',saved[`code${i}`]||'','required maxlength="12"')}${select(`kind${i}`,'Type',[['shop','Shop'],['kitchen','Central kitchen']])}</fieldset>`).join('');
+    $('#outlet-fields').querySelectorAll('select').forEach(el=>{if(saved[el.name])el.value=saved[el.name];});renderedCount=n;
+  }rows();$('#setup [name=count]').onchange=rows;
+
+  bind('setup',async(b,key)=>{await api('/setup',{name:b.name,outlets:Array.from({length:Number(b.count)},(_,i)=>({name:b[`name${i}`],code:b[`code${i}`],kind:b[`kind${i}`]}))},key);await boot();});
+
+}
+
+async function render(){
+
+  const main=$('#workspace');main.innerHTML='<p>Loading workspace…</p>';
+
+  try{if(state.view==='admin')await admin();else if(state.view==='biller')await biller();else if(['cashier','finance'].includes(state.view))await queue();else if(state.view==='icing')await icing();else if(state.view==='privacy')await privacyDesk();else if(state.view==='purchase_manager')await purchasing();else await operations();if(embed)await embeddedSection();}
+
+  catch(e){message(e.message,true);main.innerHTML='<p>Workspace could not load. Refresh to retry.</p>';}
+
+}
+
+async function embeddedSection(){
+  if(requested.get('view')==='security'){await accountSettings();return;}
+  if(requested.get('view')==='privacy'&&state.me.user.is_admin){await privacyDesk();return;}
+  const section=requested.get('section');
+  if(state.view==='biller'&&section==='cake')$('#new-cake')?.click();
+  if(state.view==='biller'&&section==='today')$('#today')?.click();
+  if(state.view!=='admin')return;
+  if(section==='office'){await officeOrders();return;}
+  const ids=section==='staff'?['staff','grant','staff-action']:section==='products'?['product']:section==='outlets'?['outlet','supplier']:null;
+  if(!ids)return;
+  const nodes=ids.map(id=>document.getElementById(id)?.closest('.card')).filter(Boolean);
+  if(section==='staff'){const table=$('#workspace table');if(table)nodes.push(table);}
+  const main=$('#workspace'),title=document.createElement('h1');title.textContent=section==='staff'?'Staff roles & access':section==='products'?'Workflow product catalogue':'Workflow outlets';main.replaceChildren(title,...nodes);
+}
+async function officeOrders(){
+  const rows=await api('/office/orders');$('#workspace').innerHTML=`<h1>Current workflow orders</h1><p class="muted">Read-only office overview. Earlier orders remain in the original Orders screen.</p><table><thead><tr><th>Document / outlet</th><th>Customer</th><th>State</th><th>Total</th><th>Net paid</th></tr></thead><tbody>${rows.map(o=>`<tr><td>${esc(o.number||o.id)}<br><small>${esc(o.outlet_name)}</small></td><td>${esc(o.customer_label)}</td><td>${esc(o.fulfilled_at?'Handed over':o.state)}</td><td>${money(o.total_cents)}</td><td>${money(o.paid_cents)}</td></tr>`).join('')||'<tr><td colspan="5">No current workflow orders.</td></tr>'}</tbody></table>`;
+}
+async function purchasing(){
+  const stock=await api(`/stock?outletId=${state.outlet}`);
+  $('#workspace').innerHTML=`<h1>Purchasing</h1><div class="grid"><section class="card"><h2>Add ingredient</h2>${form('ingredient-master',field('name','Ingredient name','text','','required')+select('unit','Base unit',[['kg','Kilogram'],['each','Piece']]),'Create ingredient')}</section><section class="card"><h2>Receive ingredients</h2>${form('ingredient-receipt',select('productId','Ingredient',state.products.filter(p=>p.is_ingredient).map(p=>[p.id,`${p.name} (${p.unit})`]))+field('quantity','Received quantity / kg','number','','required min="0.001" step="0.001"')+field('expiresOn','Expiry','date',localDate(),'required')+field('supplierReference','Supplier document/reference','text','','required'))}</section></div><h2>Ingredient stock</h2><table><thead><tr><th>Ingredient</th><th>Available</th></tr></thead><tbody>${stock.filter(p=>p.is_ingredient).map(p=>`<tr><td>${esc(p.name)}</td><td>${Number(p.eligible_available_milli)/1000} ${esc(p.unit)}</td></tr>`).join('')||'<tr><td colspan="2">No ingredient stock.</td></tr>'}</tbody></table>`;
+  bind('ingredient-master',async(b,k)=>{await api('/products',{name:b.name,unit:b.unit,isIngredient:true,rateCents:0,taxBps:0,trackStock:true,outletId:state.outlet},k);await boot();});
+  bind('ingredient-receipt',async(b,k)=>{await api('/ingredients/receipts',{outletId:state.outlet,productId:b.productId,qtyMilli:milli(b.quantity),expiresOn:b.expiresOn,supplierReference:b.supplierReference},k);await render();});
+}
+
+async function admin(){
+
+  const [staff,grants]=await Promise.all([api('/staff'),api('/grants')]);
+
+  $('#workspace').innerHTML=`<h1>Head office · Settings</h1><div class="grid">
+
+    <section class="card"><h2>Add outlet</h2>${form('outlet',field('name','Name','text','','required')+field('code','Code','text','','required')+select('kind','Type',[['shop','Shop'],['kitchen','Central kitchen']]))}</section>
+
+    <section class="card"><h2>Create staff login</h2>${form('staff',field('name','Staff name','text','','required')+field('login','Login','text','','required')+field('password','Password (12–128 characters)','password','','required minlength="12" maxlength="128"'))}</section>
+
+    <section class="card"><h2>Assign role / shift access</h2>${form('grant',select('userId','Staff',staff.filter(s=>!s.is_admin).map(s=>[s.id,s.name]))+select('outletId','Outlet',state.outlets.map(o=>[o.id,o.name]))+select('role','Role',roles.filter(r=>!state.me.restrictProduction||r!=='production').map(r=>[r,r.replaceAll('_',' ')]))+field('startsAt','Start (blank = now)','datetime-local')+field('endsAt','End (blank = permanent)','datetime-local')+field('reason','Reason','text','','required'))}<p class="muted">Assign Biller and Cashier separately to combine them. A temporary cashier grant expires automatically.</p></section>
+
+    <section class="card"><h2>Add product</h2>${form('product',field('name','Product name','text','','required')+field('rate','Rate in INR','number','','required min="0" step="0.01"')+select('unit','Pricing unit',[['each','Each'],['kg','Kilogram']])+field('tax','GST percent','number','0','min="0" max="100" step="0.01"')+select('trackStock','Track finished stock',[['yes','Yes'],['no','Made to order / no finished stock']]))}</section></div>
+
+    <h2>Role assignment history</h2><table><thead><tr><th>Staff / outlet</th><th>Role</th><th>Validity</th><th>Reason</th><th>Action</th></tr></thead><tbody>${grants.map(g=>`<tr><td>${esc(g.staff_name)}<br>${esc(g.outlet_name)}</td><td>${esc(g.role)}</td><td>${esc(new Date(g.starts_at).toLocaleString())}<br>${g.ends_at?esc(new Date(g.ends_at).toLocaleString()):'Permanent'}${g.revoked_at?'<br>Revoked':''}</td><td>${esc(g.reason)}</td><td>${g.revoked_at?'':`<button data-revoke="${g.id}">Revoke</button>`}</td></tr>`).join('')}</tbody></table>`;
+
+  bind('outlet',async(b,k)=>{await api('/outlets',b,k);await boot();});bind('staff',async(b,k)=>{await api('/staff',b,k);await render();});
+
+  bind('grant',async(b,k)=>{if(b.startsAt)b.startsAt=new Date(b.startsAt).toISOString();else delete b.startsAt;if(b.endsAt)b.endsAt=new Date(b.endsAt).toISOString();else delete b.endsAt;await api('/grants',b,k);await render();});
+
+  bind('product',async(b,k)=>{await api('/products',{name:b.name,rateCents:cents(b.rate),unit:b.unit,taxBps:Math.round(Number(b.tax)*100),trackStock:b.trackStock==='yes',isIngredient:b.isIngredient==='yes',priceIncludesTax:b.priceIncludesTax==='yes'},k);await boot();});
+
+  $('#workspace').insertAdjacentHTML('beforeend',`<section class="card"><h2>Set supplying kitchen</h2>${form('supplier',select('outletId','Shop',state.outlets.filter(o=>o.kind==='shop').map(o=>[o.id,o.name]))+select('kitchenId','Supplying kitchen',state.outlets.filter(o=>o.kind==='kitchen').map(o=>[o.id,o.name])))}</section>`);
+
+  bind('supplier',async(b,k)=>{await api(`/outlets/${b.outletId}/supplier`,{kitchenId:b.kitchenId},k);await boot();});
+
+  $('#workspace').insertAdjacentHTML('beforeend','<section class="card"><h2>Privacy administration</h2><p>Publish reviewed notices and manage verified privacy cases separately from finance.</p><button id="privacy-desk">Open privacy desk</button><p><a href="/privacy.html" target="_blank" rel="noopener">Published notices and privacy contact</a></p></section>');
+
+  $('#privacy-desk').onclick=privacyDesk;
+
+  $('#workspace').insertAdjacentHTML('beforeend',`<section class="card"><h2>Staff account controls</h2>${form('staff-action',select('staffId','Staff',staff.filter(s=>!s.is_admin).map(s=>[s.id,`${s.name} · ${s.active?'Active':'Disabled'}`]))+select('action','Action',[['revoke_sessions','Sign out all devices'],['disable','Disable account'],['enable','Enable account'],['reset_password','Reset password']])+field('newPassword','New password (reset only)','password','','minlength="12" maxlength="128"')+field('reason','Reason','text','','required'))}</section><button id="admin-reports">Outlet reports</button>`);
+
+  bind('staff-action',async(b,k)=>{await api(`/staff/${b.staffId}/actions`,b,k);await render();});$('#admin-reports').onclick=reports;
+  $('#product').insertAdjacentHTML('afterbegin',select('priceIncludesTax','Catalogue price',[['no','GST added to rate'],['yes','GST included in rate']]));
+  if(!state.me.restrictProduction){
+  $('#product').insertAdjacentHTML('afterbegin',select('isIngredient','Product type',[['no','Finished product'],['yes','Raw ingredient']]));
+  $('#workspace').insertAdjacentHTML('beforeend',`<section class="card"><h2>Manufacturing recipe</h2><p>Quantities are consumed for each finished unit, or each kilogram for weight-priced products.</p>${form('recipe',select('productId','Finished product',state.products.filter(p=>!p.is_ingredient).map(p=>[p.id,p.name]))+'<div id="recipe-components"></div><button type="button" id="recipe-add">Add ingredient</button>','Save recipe version')}</section>`);
+  function ingredientRow(){const div=document.createElement('fieldset');div.className='recipe-row';div.innerHTML=select('ingredient','Ingredient',state.products.filter(p=>p.is_ingredient).map(p=>[p.id,`${p.name} (${p.unit})`]))+field('quantity','Quantity per finished unit/kg','number','','min="0.001" step="0.001" required')+'<button type="button">Remove</button>';div.querySelector('button').onclick=()=>div.remove();$('#recipe-components').append(div);}
+  $('#recipe-add').onclick=ingredientRow;ingredientRow();bind('recipe',async(b,k)=>{const components=Array.from(document.querySelectorAll('.recipe-row'),r=>({productId:r.querySelector('select').value,qtyMilli:milli(r.querySelector('input').value)}));await api('/recipes',{productId:b.productId,components},k);});
+
+  }
+
+  const summary=await api('/summary');
+
+  $('#workspace').insertAdjacentHTML('afterbegin',`<section class="card"><h2>Outlet totals · all workflow history</h2><p>Invoiced ${money(summary.invoices.reduce((n,r)=>n+Number(r.invoiced_cents),0))} · received ${money(summary.payments.reduce((n,r)=>n+Number(r.received_cents),0))} · refunded ${money(summary.refunds.reduce((n,r)=>n+Number(r.refunded_cents),0))}</p><small>Invoice issue and payment collection are separate events; outstanding advances also contribute to receipts.</small></section>`);
+
+  document.querySelectorAll('[data-revoke]').forEach(btn=>btn.onclick=async()=>{const reason=prompt('Reason for revoking access');if(!reason)return;try{await api(`/grants/${btn.dataset.revoke}/revoke`,{reason});await render();message('Access revoked');}catch(e){message(e.message,true);}});
+
+}
+
+async function biller(){
+
+  const stock=await api(`/stock?outletId=${state.outlet}`);
+
+  $('#workspace').innerHTML=`<h1>Billing</h1><div class="row"><button id="new-sale">New Sale</button><button id="new-cake">Cake Builder</button></div><section class="card"><h2 id="order-title">New sale</h2><div id="order-form"></div></section><section class="card"><h2>Open order / final weight / print</h2>${form('lookup',field('orderId','Order reference','text','','required'),'Open order')}<div id="order-detail"></div></section><h2>Outlet stock</h2><div class="grid">${stock.filter(p=>!p.is_ingredient).map(p=>`<article class="card"><strong>${esc(p.name)}</strong><p>${p.track_stock?`${Number(p.eligible_available_milli)/1000} ${esc(p.unit)} available`:'Made to order'}</p></article>`).join('')}</div>`;
+
+  function orderForm(kind){$('#order-title').textContent=kind==='cake'?'Cake Builder · Save Quote':'New Sale';$('#order-form').innerHTML=form('quote',field('customerLabel','Customer / walk-in reference','text','Walk-in','required')+productSelect()+field('quantity',kind==='cake'?'Estimated weight in kg':'Quantity','number','1','min="0.001" step="0.001" required')+(kind==='cake'?field('agreedAdvance','Agreed advance (minimum 25% of estimated total)','number','','min="0.01" step="0.01" required')+field('preparationDate','Preparation date','date',localDate(),'required')+field('deliveryDate','Delivery date','date',localDate(),'required')+select('kitchenId','Assigned kitchen',state.outlets.filter(o=>o.kind==='kitchen').map(o=>[o.id,o.name]))+'<label>Chef instructions<textarea name="instructions" maxlength="2000"></textarea></label>':'')+'<label><span><input type="checkbox" name="whatsapp"> Customer opted in to WhatsApp updates</span></label>',kind==='cake'?'Save Quote':'Issue invoice');
+
+    if(kind==='cake')$('#quote > label [name=productId]').innerHTML=state.products.filter(p=>p.unit==='kg'&&!p.is_ingredient).map(p=>`<option value="${esc(p.id)}">${esc(p.name)} - ${money(p.rate_cents)}/kg</option>`).join('');
+    const notices=(state.notices||[]).filter(n=>n.purposes.includes('order_updates'));
+
+    $('#quote').insertAdjacentHTML('beforeend',`<p><a href="/privacy.html" target="_blank" rel="noopener">Privacy notice and contact</a></p>${notices.length?select('noticeVersion','Notice presented to customer',notices.map(n=>[n.version,`${n.title} · ${n.language} · ${n.version}`])):'<p class="notice">No reviewed order-update notice is published. Optional messaging is disabled; you can still take the order and print its documents.</p>'}`);
+
+    if(!notices.length)$('#quote [name=whatsapp]').disabled=true;
+    $('#quote').insertAdjacentHTML('beforeend',field('customerPhone','WhatsApp number with country code (opt-in only)','tel','','placeholder="+91..."'));$('#quote [name=whatsapp]').onchange=e=>{$('#quote [name=customerPhone]').required=e.target.checked;};
+
+    $('#quote').insertAdjacentHTML('afterbegin','<div id="extra-lines"></div><button type="button" id="add-line">Add product / addon</button>');
+
+    $('#add-line').onclick=()=>{if(document.querySelectorAll('.cart-line').length>=49)return;$('#extra-lines').insertAdjacentHTML('beforeend',`<fieldset class="cart-line">${productSelect()}${field('quantity','Quantity / kg','number','1','min="0.001" step="0.001" required')}<button type="button" class="remove-line">Remove</button></fieldset>`);$('#extra-lines').lastElementChild.querySelector('.remove-line').onclick=e=>{e.target.closest('.cart-line').remove();$('#quote').dispatchEvent(new Event('input'));};};
+
+    const cart=()=>[{productId:$('#quote > label [name=productId]').value,qtyMilli:milli($('#quote > label [name=quantity]').value)},...Array.from(document.querySelectorAll('.cart-line'),row=>({productId:row.querySelector('[name=productId]').value,qtyMilli:milli(row.querySelector('[name=quantity]').value)}))];
+
+    if(kind==='cake')$('#extra-lines').insertAdjacentHTML('beforebegin',field('flavour','Flavour')+field('shape','Shape')+field('icing','Icing / finish')+field('cakeMessage','Message on cake','text','','maxlength="300"')+field('deliveryTime','Handover time','time'));
+
+    bind('quote',async(b,key)=>{const result=await api('/orders',{outletId:state.outlet,kind,customerLabel:b.customerLabel,whatsappOptIn:b.whatsapp==='on',customerPhone:b.customerPhone,noticeVersion:b.noticeVersion,lines:cart(),...(kind==='cake'?{agreedAdvanceCents:cents(b.agreedAdvance),preparationDate:b.preparationDate,deliveryDate:b.deliveryDate,kitchenId:b.kitchenId||null,details:{instructions:b.instructions,flavour:b.flavour,shape:b.shape,icing:b.icing,cakeMessage:b.cakeMessage,deliveryTime:b.deliveryTime}}:{})},key);if(kind==='sale')await api(`/orders/${result.order.id}/issue`,{version:result.order.version},result.order.id);await showOrder(result.order.id);if(result.preferences)$('#order-detail').insertAdjacentHTML('beforeend',`<p>Customer preference link: <a href="${esc(result.preferences.withdrawalPath)}" target="_blank" rel="noopener">Stop optional updates for this order</a></p>`);});
+
+    if(kind==='cake'){
+
+      $('#quote').insertAdjacentHTML('afterbegin','<p id="advance-preview" class="notice"></p>');
+
+      function preview(){try{const total=cart().reduce((sum,l)=>{const p=state.products.find(p=>p.id===l.productId),net=Math.round(Number(p?.rate_cents||0)*l.qtyMilli/1000);return sum+net+(p?.price_includes_tax?0:Math.round(net*Number(p?.tax_bps||0)/10000));},0),minimum=Math.ceil(total/4);$('#advance-preview').textContent=`Estimated total ${money(total)} · minimum advance ${money(minimum)} (25%)`;$('#quote [name=agreedAdvance]').min=String(minimum/100);}catch{$('#advance-preview').textContent='Enter valid quantities to preview the advance.';}}
+
+      $('#quote').addEventListener('input',preview);preview();
+
+    }
+
+  }
+
+  $('#new-sale').onclick=()=>orderForm('sale');$('#new-cake').onclick=()=>orderForm('cake');orderForm('sale');bind('lookup',b=>showOrder(b.orderId));
+
+  $('#new-sale').insertAdjacentHTML('beforebegin','<button id="today">Today</button>');
+
+  $('#today').onclick=async()=>{try{const rows=await api(`/today?outletId=${state.outlet}`);$('#order-detail').innerHTML=`<h2>Today</h2><div class="grid">${rows.map(o=>`<button class="card" data-open-order="${o.id}">${esc(o.invoice_number||o.advance_number||o.id)}<p>${esc(o.customer_label)} · ${esc(o.fulfilled_at?'Handed over':o.state)} · ${esc(o.preparation_state)}</p></button>`).join('')||'<p>No orders due or created today.</p>'}</div>`;document.querySelectorAll('[data-open-order]').forEach(btn=>btn.onclick=()=>showOrder(btn.dataset.openOrder));}catch(e){message(e.message,true);}};
+
+}
+
+async function showOrder(orderId){
+
+  const detail=await api(`/orders/${orderId}`),o=detail.order;
+
+  $('#order-detail').innerHTML=`<p>Order reference: ${esc(o.id)}</p><p>State: ${esc(o.state)} · Estimate ${money(o.estimated_cents)}</p>${detail.invoice?`<p>Invoice ${esc(detail.invoice.number)} · ${money(detail.invoice.total_cents)}</p>`:''}${detail.advanceDocument?`<p>Advance estimate ${esc(detail.advanceDocument.number)} · requested ${money(detail.advanceDocument.amount_cents)}</p>`:''}<button id="print-order">Print document</button>${o.kind==='cake'&&!detail.invoice?form('weight',detail.lines.filter(l=>l.unit==='kg').map(l=>field(l.id,`${l.name} finished weight (kg)`,'number','','min="0.001" step="0.001" required')).join(''),'Issue actual-weight invoice'):''}`;
+
+  $('#order-detail').insertAdjacentHTML('beforeend',`<p><a href="${WORKFLOW_ROOT}/api/orders/${o.id}/document">Download order form PDF</a></p>`);
+  $('#print-order').onclick=async()=>{try{detail.preferences=await api(`/orders/${o.id}/preferences-link`,{});printOrder(detail);}catch(e){message(e.message,true);}};
+
+  bind('weight',async(b,k)=>{const weights=Object.fromEntries(Object.entries(b).map(([line,kg])=>[line,milli(kg)]));await api(`/orders/${o.id}/issue`,{version:o.version,weights},k);await showOrder(o.id);});
+
+  if(detail.invoice&&!o.fulfilled_at){$('#order-detail').insertAdjacentHTML('beforeend','<button id="handover">Hand over paid order</button>');$('#handover').onclick=async()=>{try{await api(`/orders/${o.id}/handover`,{});await showOrder(o.id);message('Handover recorded');}catch(e){message(e.message,true);}};}
+
+}
+
+function printOrder(d){
+
+  const invoice=d.invoice,lines=invoice?.final_lines||d.lines,paid=Number(d.paidCents||0);
+
+  const preferences=d.preferences?new URL(d.preferences.withdrawalPath,location.origin).href:'';
+
+  print(`<h1>${invoice?'Tax Invoice':'Advance Receipt / Estimate'}</h1><p>${esc(invoice?.number||d.advanceDocument?.number)}</p><p>Order: ${esc(d.order.id)}<br>Customer: ${esc(d.order.customer_label)}</p><table><tr><th>Product</th><th>Quantity / weight</th><th>Amount</th></tr>${lines.map(l=>`<tr><td>${esc(l.name)}</td><td>${Number(l.qty_milli)/1000} ${esc(l.unit)}</td><td>${money(l.total_cents)}</td></tr>`).join('')}</table>${invoice?`<p>Taxable value ${money(invoice.net_cents)} · GST ${money(invoice.tax_cents)}<br>Total ${money(invoice.total_cents)} · Finance credits ${money(invoice.credit_cents)}<br>Net paid ${money(paid)} · Balance ${money(d.outstandingCents)}</p>`:`<p>Estimated total ${money(d.order.estimated_cents)}<br>Advance requested ${money(d.advanceDocument?.amount_cents)}<br>Advance collected ${money(paid)} · ${paid?'Payment recorded':'PAYMENT PENDING — amount requested'}</p><p>This is an estimate. The actual bill will be generated based on the weight of the finished product at handover.</p>`}<p>${esc(d.order.details.instructions||'')}</p>${preferences?`<p>Optional order updates can be stopped at:<br>${esc(preferences)}</p>`:''}`);
+
+}
+
+async function queue(){
+
+  const finance=state.view==='finance',tiles=await api(`/queue?outletId=${state.outlet}&role=${finance?'finance':'cashier'}`);
+
+  $('#workspace').innerHTML=`<h1>${finance?'Finance exceptions':'Pending payments'}</h1><p>${finance?'Finance only: refunds and issued unpaid-invoice cancellation.':'Select invoice/advance number, confirm mode and save collection. Paid tiles leave this queue.'}</p>${field('search','Find by invoice / advance number','search')}<div id="tiles" class="grid"></div><section id="selected" class="card"></section>${finance?`<h2>Refund by order reference</h2>${form('refund',field('orderId','Order reference','text','','required')+select('method','Refund paid through',[['cash','Cash'],['upi','UPI'],['card','Card'],['bank','Bank']])+field('amount','Refund in INR','number','','required min="0.01" step="0.01"')+field('reason','Reason','text','','required'),'Record manual refund')}`:''}`;
+
+  function draw(){const term=$('[name=search]').value.toLowerCase();$('#tiles').innerHTML=tiles.filter(t=>t.number.toLowerCase().includes(term)).map(t=>`<button class="card" data-order="${t.order_id}"><strong>${esc(t.number)}</strong><p>${esc(t.customer_label)}</p><div class="amount">${money(t.outstanding_cents)}</div><small>${esc(t.biller)} · ${esc(t.document_type)}</small></button>`).join('')||'<p>No matching pending payments.</p>';document.querySelectorAll('[data-order]').forEach(btn=>btn.onclick=()=>choose(tiles.find(t=>t.order_id===btn.dataset.order)));}
+
+  async function choose(tile){$('#selected').innerHTML=`<h2>${esc(tile.number)}</h2><p>Outstanding ${money(tile.outstanding_cents)}</p>${finance?form('cancel',field('reason','Cancellation reason','text','','required'),'Cancel unpaid document'):form('collect',select('method','Payment mode',[['cash','Cash'],['upi','UPI'],['card','Card'],['bank','Bank']])+field('amount','Collect INR','number',Number(tile.outstanding_cents)/100,'min="0.01" step="0.01" required')+select('secondMethod','Second payment mode (optional)',[['','None'],['cash','Cash'],['upi','UPI'],['card','Card']])+field('secondAmount','Second amount INR','number','0','min="0" step="0.01"'),'Save collection')}`;
+
+    bind(finance?'cancel':'collect',async(b,key)=>{if(finance)await api(`/orders/${tile.order_id}/cancel`,{reason:b.reason},key);else {const methods=[{method:b.method,amountCents:cents(b.amount)}];if(b.secondMethod&&cents(b.secondAmount)>0)methods.push({method:b.secondMethod,amountCents:cents(b.secondAmount)});await api(`/orders/${tile.order_id}/collect`,{methods},key);}await render();});
+
+  }
+
+  $('#workspace').insertAdjacentHTML('afterbegin','<button id=reports>Reports and day-end</button>');$('#reports').onclick=reports;
+  if(finance){const discrepancies=await api(`/discrepancies?outletId=${state.outlet}`);$('#workspace').insertAdjacentHTML('beforeend',`<h2>Transfer discrepancy approvals</h2>${discrepancies.map(d=>`<section class="card"><p>Transfer ${esc(d.transfer_id)}<br>Missing/damaged ${Number(d.qty_milli)/1000}<br>${esc(d.reason)}</p>${d.approved_at?'Approved':`<button data-loss="${d.transfer_id}">Approve transit loss</button>`}</section>`).join('')||'<p>No reported discrepancies.</p>'}`);document.querySelectorAll('[data-loss]').forEach(btn=>btn.onclick=async()=>{const reason=prompt('Finance approval evidence / reason');if(!reason)return;try{await api(`/transfers/${btn.dataset.loss}/approve-loss`,{reason});await render();}catch(e){message(e.message,true);}});}
+
+  $('[name=search]').oninput=draw;draw();bind('refund',async(b,key)=>{await api(`/orders/${b.orderId}/refund`,{amountCents:cents(b.amount),reason:b.reason,method:b.method},key);await render();});
+
+  await providerPanel(finance);
+  refresh=setInterval(async()=>{try{state.me=await api('/me');const active=state.me.grants.some(g=>g.role===state.view&&g.outlet_id===state.outlet);if(active&&document.activeElement?.closest('form'))return;await navigate(state.view);}catch(e){message(e.message,true);}},15000);
+
+}
+
+async function providerPanel(finance){
+  const qs=new URLSearchParams({outletId:state.outlet,role:finance?'finance':'cashier'}),config=await api('/payment-provider?'+qs);if(!config.enabled)return;
+  const rows=await api('/payment-intents?'+qs);
+  $('#workspace').insertAdjacentHTML('beforeend',`<section class="card"><h2>Online payment reconciliation</h2><p>Use the verified payment action after the provider confirms capture. Do not collect the same amount again through another mode.</p>${finance?form('provider-recover',field('intentId','Uncertain attempt reference','text','','required')+field('providerOrderId','Provider order reference','text','','required')+field('reason','Recovery evidence','text','','required'),'Verify and recover attempt'):form('provider-start',field('orderId','Order reference','text','','required')+field('amount','Collect online INR','number','','min="1" step="0.01" required'),'Prepare online payment')}<div>${rows.map(r=>`<article class="card"><strong>${esc(r.document_number)}</strong><p>${money(r.amount_cents)} · ${esc(r.state)}<br>Attempt ${esc(r.id)}</p>${r.last_error?`<p>${esc(r.last_error)}</p>`:''}${!finance&&r.state==='ready'?`<button data-checkout="${r.id}">Open customer payment</button>`:''}${!finance&&r.state==='captured'?`<button data-provider-collect="${r.id}">Save verified collection</button>`:''}</article>`).join('')}</div></section>`);
+  bind('provider-start',async(b,k)=>{await api(`/orders/${b.orderId}/payment-intents`,{amountCents:cents(b.amount)},k);await render();});
+  bind('provider-recover',async(b,k)=>{await api(`/payment-intents/${b.intentId}/recover`,b,k);await render();});
+  document.querySelectorAll('[data-provider-collect]').forEach(btn=>btn.onclick=async()=>{try{await api(`/payment-intents/${btn.dataset.providerCollect}/collect`,{});await render();}catch(e){message(e.message,true);}});
+  document.querySelectorAll('[data-checkout]').forEach(btn=>btn.onclick=async()=>{try{
+    if(!window.Razorpay)await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://checkout.razorpay.com/v1/checkout.js';script.onload=resolve;script.onerror=()=>reject(Error('Could not load the payment provider'));document.head.append(script);});
+    const attempt=rows.find(r=>r.id===btn.dataset.checkout);
+    const checkout=new window.Razorpay({key:config.keyId,order_id:attempt.provider_order_id,amount:Number(attempt.amount_cents),currency:'INR',name:'Cake Guru',description:attempt.document_number,handler:async result=>{try{await api(`/payment-intents/${attempt.id}/verify`,{paymentId:result.razorpay_payment_id,signature:result.razorpay_signature});message('Payment verified. Wait for reconciliation, then save the verified collection.');await render();}catch(e){message(e.message,true);}}});checkout.open();
+  }catch(e){message(e.message,true);}});
+}
+async function reports(){
+
+  clearTimeout(refresh);const finance=state.view==='finance',cashier=state.view==='cashier';
+
+  $('#workspace').innerHTML=`<h1>Outlet reports and day-end</h1><p>Amounts use India calendar dates. Unpaid invoices remain available for collection. Reopening and final approval require Finance.</p>${form('report-filter',field('from','From','date',localDate(),'required')+field('to','To','date',localDate(),'required'),'View report')}<section id="report-result"></section><section id="day-result"></section>${cashier?`<section class="card"><h2>Cash drawer</h2>${form('day-open',field('day','Business date','date',localDate(),'required')+field('opening','Opening cash INR','number','0','min="0" step="0.01" required'),'Set opening float')}${form('day-submit',field('day','Business date','date',localDate(),'required')+field('counted','Physically counted cash INR','number','','min="0" step="0.01" required')+field('reason','Difference explanation / note'),'Submit day for Finance')}</section>`:''}${finance?`<section class="card"><h2>Finance review</h2>${form('day-finance',field('day','Business date','date',localDate(),'required')+select('action','Action',[['approve','Approve submitted count'],['reopen','Reopen for late entries']])+field('reason','Approval / reopening reason','text','','required'))}</section>`:''}`;
+
+  async function load(b){
+
+    const result=await api('/reports?'+new URLSearchParams({outletId:state.outlet,from:b.from,to:b.to}));
+
+    const days=await api('/business-days?'+new URLSearchParams({outletId:state.outlet,day:b.to}));
+
+    $('#report-result').innerHTML=`<section class="card"><h2>${esc(b.from)} to ${esc(b.to)}</h2><p>Invoices issued ${esc(result.invoices.count)} · value ${money(result.invoices.total_cents)} · GST ${money(result.invoices.tax_cents)}</p><p>Cancellations in period ${esc(result.cancellations.count)} · ${money(result.cancellations.amount_cents)}</p><h3>Collections by mode</h3>${result.receipts.map(r=>`<p>${esc(r.method)}: ${money(r.amount_cents)}</p>`).join('')||'<p>No collections.</p>'}<h3>Refunds by mode</h3>${result.refunds.map(r=>`<p>${esc(r.method)}: ${money(r.amount_cents)}</p>`).join('')||'<p>No refunds.</p>'}<p>Currently unpaid across all dates: ${esc(result.unpaid.count)} invoices · ${money(result.unpaid.amount_cents)}</p><button id="print-report">Print report</button></section>`;
+
+    $('#print-report').onclick=()=>print($('#report-result').innerHTML.replace(/<button[^>]*>.*?<\/button>/g,''));
+
+    $('#day-result').innerHTML=`<h2>Reconciliation history</h2>${days.map(d=>`<section class="card"><strong>${esc(d.day)} · ${esc(d.state)} · revision ${d.revision}</strong><p>Opening ${money(d.opening_cents)} · expected ${d.snapshot?money(d.snapshot.expectedCashCents):'Not submitted'} · counted ${d.counted_cents===null?'Not submitted':money(d.counted_cents)} · difference ${d.snapshot?money(d.snapshot.differenceCents):'—'}</p><p>${esc(d.reason)}</p></section>`).join('')||'<p>No drawer submissions.</p>'}`;
+
+  }
+
+  bind('report-filter',load);bind('day-open',async(b,k)=>{await api('/business-days',{outletId:state.outlet,day:b.day,action:'open',openingCents:cents(b.opening)},k);await load({from:b.day,to:b.day});});
+
+  bind('day-submit',async(b,k)=>{await api('/business-days',{outletId:state.outlet,day:b.day,action:'submit',countedCents:cents(b.counted),reason:b.reason},k);await load({from:b.day,to:b.day});});
+
+  bind('day-finance',async(b,k)=>{await api('/business-days',{outletId:state.outlet,...b},k);await load({from:b.day,to:b.day});});
+  if(finance||state.me.user.is_admin){
+    $('#workspace').insertAdjacentHTML('beforeend','<section class="card"><h2>Invoice exports</h2><p>CSV money columns use integer paise. Exports are built by the background worker.</p><button id="export-request">Export selected date range</button><button id="export-refresh">Refresh exports</button><div id="export-list"></div></section>');
+    async function exports(){const rows=await api(`/exports?outletId=${state.outlet}`);$('#export-list').innerHTML=rows.map(r=>`<p>${esc(r.from_day)} to ${esc(r.to_day)} · ${esc(r.state)} ${r.state==='ready'?`<a href="${WORKFLOW_ROOT}/api/exports/${r.id}/download">Download CSV</a>`:esc(r.error||'')}</p>`).join('')||'<p>No exports.</p>';}
+    $('#export-request').onclick=async()=>{try{await api('/exports',{outletId:state.outlet,from:$('#report-filter [name=from]').value,to:$('#report-filter [name=to]').value});await exports();}catch(e){message(e.message,true);}};
+    $('#export-refresh').onclick=()=>exports().catch(e=>message(e.message,true));await exports();
+  }
+
+  await load({from:localDate(),to:localDate()});
+
+}
+
+async function icing(){
+
+  $('#workspace').innerHTML=`<h1>Icing work queue</h1>${form('filter',field('preparationDate','Preparation date','date')+field('deliveryDate','Delivery date','date'),'Filter')}<div id="tasks" class="grid"></div>`;
+
+  async function load(b={}){const qs=new URLSearchParams({outletId:state.outlet,...b}),tasks=await api('/icing?'+qs);$('#tasks').innerHTML=tasks.map(t=>`<article class="card"><strong>${esc(t.id)}</strong><p>Prepare ${esc(t.preparation_date?.slice(0,10))} · deliver ${esc(t.delivery_date?.slice(0,10))}</p><p>${esc(t.details.instructions||'')}</p><p>${esc(t.preparation_state)}</p>${t.preparation_state==='prepared'?'':`<button data-task="${t.id}" data-state="${t.preparation_state==='waiting'?'inprogress':'prepared'}">${t.preparation_state==='waiting'?'Start':'Mark prepared'}</button>`}</article>`).join('')||'<p>No work for these dates.</p>';document.querySelectorAll('[data-task]').forEach(btn=>btn.onclick=async()=>{try{await api(`/icing/${btn.dataset.task}/state`,{state:btn.dataset.state});await load(b);}catch(e){message(e.message,true);}});}bind('filter',load);await load();
+
+}
+
+function recipeEditor(){
+  $('#workspace').insertAdjacentHTML('beforeend',`<section class="card"><h2>Manufacturing recipe</h2><p>Quantities are consumed for each finished unit, or each kilogram for weight-priced products.</p>${form('recipe',select('productId','Finished product',state.products.filter(p=>!p.is_ingredient).map(p=>[p.id,p.name]))+'<div id="recipe-components"></div><button type="button" id="recipe-add">Add ingredient</button>','Save recipe version')}</section>`);
+  function ingredientRow(){const div=document.createElement('fieldset');div.className='recipe-row';div.innerHTML=select('ingredient','Ingredient',state.products.filter(p=>p.is_ingredient).map(p=>[p.id,`${p.name} (${p.unit})`]))+field('quantity','Quantity per finished unit/kg','number','','min="0.001" step="0.001" required')+'<button type="button">Remove</button>';div.querySelector('button').onclick=()=>div.remove();$('#recipe-components').append(div);}
+  $('#recipe-add').onclick=ingredientRow;ingredientRow();bind('recipe',async(b,k)=>{const components=Array.from(document.querySelectorAll('.recipe-row'),r=>({productId:r.querySelector('select').value,qtyMilli:milli(r.querySelector('input').value)}));await api('/recipes',{productId:b.productId,components,outletId:state.outlet},k);});
+
+}
+
+async function operations(){
+
+  const result=await api(`/operations?outletId=${state.outlet}`),production=['production','production_manager'].includes(state.view);
+
+  $('#workspace').innerHTML=`<h1>${production?'Production and dispatch':'Outlet receipt and wastage'}</h1><div class="grid">${production?`<section class="card"><h2>Post production</h2>${form('production',productSelect()+field('quantity','Quantity / kg','number','','min="0.001" step="0.001" required')+field('madeOn','Made on','date',localDate(),'required')+field('expiresOn','Expires on','date',localDate(),'required'))}</section><section class="card"><h2>Dispatch</h2>${form('dispatch',productSelect()+select('toOutlet','Destination shop',state.outlets.filter(o=>o.kind==='shop'&&o.id!==state.outlet).map(o=>[o.id,o.name]))+field('quantity','Quantity / kg','number','','min="0.001" step="0.001" required'))}</section>`:`<section class="card"><h2>Record approved wastage</h2>${form('waste',productSelect()+field('quantity','Quantity / kg','number','','min="0.001" step="0.001" required')+field('reason','Reason','text','','required'))}</section>`}</div><h2>Transfers</h2><div class="grid">${result.transfers.map(t=>`<article class="card"><strong>${esc(state.products.find(p=>p.id===t.product_id)?.name)}</strong><p>Transfer ${esc(t.id)}</p><p>Sent ${Number(t.sent_milli)/1000} · accepted ${Number(t.received_milli)/1000} | approved transit loss ${Number(t.lost_milli||0)/1000} · ${esc(t.state)}</p>${t.to_outlet===state.outlet&&t.state!=='received'?`<button data-receive="${t.id}">Accept counted quantity</button>`:''}</article>`).join('')}</div><h2>Production labels</h2><div class="grid">${result.batches.map(b=>`<article class="card"><strong>${esc(state.products.find(p=>p.id===b.product_id)?.name)}</strong><p>Batch ${esc(b.id)}</p><p>${Number(b.qty_milli)/1000} · ${esc(b.expires_on.slice(0,10))}</p><button data-label="${b.id}">Print label</button></article>`).join('')}</div><h2>Wastage slips</h2><div class="grid">${result.waste.map(w=>`<article class="card"><strong>${esc(state.products.find(p=>p.id===w.product_id)?.name)}</strong><p>Slip ${esc(w.id)}</p><p>${Number(w.qty_milli)/1000} · ${esc(w.reason)}</p><button data-waste-print="${w.id}">Print slip</button></article>`).join('')}</div>`;
+
+  if(!production){$('#workspace').insertAdjacentHTML('beforeend',`<h2>Cakes awaiting physical acceptance</h2>${result.cakes.map(o=>`<article class=card><p>${esc(o.id)} · ${esc(o.preparation_state)} · ${esc(o.delivery_date)}</p>${o.arrived_at?'Physically received':o.preparation_state==='prepared'?`<button data-arrival="${o.id}">Confirm physically received</button>`:'Awaiting preparation'}</article>`).join('')}`);document.querySelectorAll('[data-arrival]').forEach(btn=>btn.onclick=async()=>{try{await api(`/orders/${btn.dataset.arrival}/arrival`,{physicallyVerified:true});await render();}catch(e){message(e.message,true);}});}
+
+  if(production){
+    if(state.me.restrictProduction)recipeEditor();
+    if(!state.me.restrictProduction){
+    $('#workspace').insertAdjacentHTML('beforeend',`<section class="card"><h2>Receive raw ingredients</h2>${form('ingredient-receipt',select('productId','Ingredient',state.products.filter(p=>p.is_ingredient).map(p=>[p.id,`${p.name} (${p.unit})`]))+field('quantity','Physically received quantity / kg','number','','min="0.001" step="0.001" required')+field('expiresOn','Expiry','date',localDate(),'required')+field('supplierReference','Supplier document/reference','text','','required'))}</section>`);
+    bind('ingredient-receipt',async(b,k)=>{await api('/ingredients/receipts',{outletId:state.outlet,productId:b.productId,qtyMilli:milli(b.quantity),expiresOn:b.expiresOn,supplierReference:b.supplierReference},k);await render();});
+    }
+    $('#dispatch').insertAdjacentHTML('beforeend','<div id="dispatch-items"></div><button type="button" id="dispatch-add">Add product</button>');$('#dispatch-add').onclick=()=>{if(document.querySelectorAll('.dispatch-item').length>=49)return;const div=document.createElement('fieldset');div.className='dispatch-item';div.innerHTML=productSelect()+field('quantity','Quantity / kg','number','1','min="0.001" step="0.001" required')+'<button type="button">Remove</button>';div.querySelector('button').onclick=()=>div.remove();$('#dispatch-items').append(div);};
+  }else{
+    $('#workspace').insertAdjacentHTML('beforeend',`<section class="card"><h2>Report transfer discrepancy</h2>${form('transfer-discrepancy',field('transferId','Transfer reference','text','','required')+field('quantity','Missing/damaged quantity / kg','number','','min="0.001" step="0.001" required')+field('reason','Physical count discrepancy','text','','required'),'Send for Finance approval')}</section>`);
+    bind('transfer-discrepancy',async(b,k)=>{await api(`/transfers/${b.transferId}/discrepancy`,{qtyMilli:milli(b.quantity),reason:b.reason},k);await render();});
+  }
+  bind('production',async(b,k)=>{await api('/production',{outletId:state.outlet,productId:b.productId,qtyMilli:milli(b.quantity),madeOn:b.madeOn,expiresOn:b.expiresOn},k);await render();});bind('dispatch',async(b,k)=>{const items=[{productId:$('#dispatch > label [name=productId]').value,qtyMilli:milli($('#dispatch > label [name=quantity]').value)},...Array.from(document.querySelectorAll('.dispatch-item'),r=>({productId:r.querySelector('select').value,qtyMilli:milli(r.querySelector('input').value)}))];await api('/dispatches',{outletId:state.outlet,toOutlet:b.toOutlet,items},k);await render();});bind('waste',async(b,k)=>{await api('/wastage',{outletId:state.outlet,productId:b.productId,qtyMilli:milli(b.quantity),reason:b.reason},k);await render();});
+
+  document.querySelectorAll('[data-receive]').forEach(btn=>btn.onclick=async()=>{const q=prompt('Newly physically accepted quantity / kg');if(q===null)return;try{await api(`/transfers/${btn.dataset.receive}/receive`,{qtyMilli:milli(q)});await render();}catch(e){message(e.message,true);}});
+
+  document.querySelectorAll('[data-label]').forEach(btn=>btn.onclick=()=>{const b=result.batches.find(b=>b.id===btn.dataset.label),p=state.products.find(p=>p.id===b.product_id);print(`<h1>${esc(p?.name)}</h1><p>Batch ${esc(b.id)}<br>Made ${esc(b.made_on.slice(0,10))}<br>Expiry ${esc(b.expires_on.slice(0,10))}<br>Quantity ${Number(b.qty_milli)/1000} ${esc(p?.unit)}</p>`);});
+
+  document.querySelectorAll('[data-waste-print]').forEach(btn=>btn.onclick=()=>{const w=result.waste.find(w=>w.id===btn.dataset.wastePrint);print(`<h1>Wastage slip</h1><p>${esc(w.id)}<br>Quantity ${Number(w.qty_milli)/1000}<br>Reason ${esc(w.reason)}</p>`);});
+
+  if(production)for(const w of result.waste.filter(w=>!w.acknowledged_at)){
+
+    $('#workspace').insertAdjacentHTML('beforeend',`<button data-ack="${w.id}">Acknowledge waste ${esc(w.id)}</button>`);
+
+  }
+
+  document.querySelectorAll('[data-ack]').forEach(btn=>btn.onclick=async()=>{try{await api(`/wastage/${btn.dataset.ack}/acknowledge`,{outletId:state.outlet});await render();}catch(e){message(e.message,true);}});
+
+}
+
+async function privacyDesk(){
+
+  clearTimeout(refresh);
+
+  const admin=state.me.user.is_admin,requests=await api('/privacy/requests'+(admin?'':`?outletId=${state.outlet}`));
+
+  $('#workspace').innerHTML=`<h1>Privacy desk</h1><p>Record verification and decisions. This workspace does not certify DPDP compliance. Do not place identity-document copies or unnecessary personal data in case notes.</p><p><a href="/privacy.html" target="_blank" rel="noopener">Published privacy notices</a></p><div class="grid">
+
+    <section class="card"><h2>Register a request</h2>${form('privacy-request',field('orderId','Order reference','text','',admin?'':'required')+select('kind','Request type',['access','correction','erasure','grievance','nomination'].map(k=>[k,k]))+field('summary','Brief request summary','text','','required maxlength="2000"'),'Register request')}</section>
+
+    ${admin?`<section class="card"><h2>Publish reviewed notice</h2>${form('notice',field('version','Unique version','text','','required')+field('language','Language code','text','en','required')+field('title','Notice title','text','','required')+field('contact','Business privacy contact','text','','required')+field('categories','Data categories, comma separated','text','','required')+select('purpose','Purpose',[['order_updates','Optional order updates'],['marketing','Optional marketing'],['fulfillment','Order fulfillment'],['employment','Employment']])+'<label>Notice content: purposes, data, rights, withdrawal and contact<textarea name="body" maxlength="20000" rows="8" required></textarea></label><label><span><input type="checkbox" name="reviewed" required> Authorized owner has reviewed this text and its legal basis</span></label>','Publish version')}</section>
+
+    <section class="card"><h2>Approve retention policy</h2><p>Legal/finance review must precede approval. A minimum is not permission to retain everything indefinitely.</p>${form('retention',select('recordClass','Record class',['order','notification','command_cache','security'].map(k=>[k,k]))+field('minimumDays','Minimum days','number','365','min="365" max="36500" required')+field('purpose','Reviewed statutory basis/purpose','text','','required maxlength="2000"')+'<label><span><input name="reviewed" type="checkbox" required> Retention and legal-hold requirements reviewed</span></label>','Approve policy')}</section>`:''}
+
+    <section class="card"><h2>Place a reviewed legal hold</h2>${form('hold',field('orderId','Order reference','text','','required')+field('reason','Reason','text','','required')+field('expiresAt','Review/expiry time','datetime-local','','required'),'Record hold')}</section></div>
+
+    <h2>Cases</h2><div class="grid">${requests.map(r=>`<article class="card"><strong>${esc(r.kind)} · ${esc(r.state)}</strong><p>Case ${esc(r.id)}<br>Order ${esc(r.order_id||'Not specified')}<br>Due ${esc(new Date(r.due_at).toLocaleDateString())}</p><p>${esc(r.summary)}</p>${!['completed','rejected'].includes(r.state)?`${!r.verified_by?`<button data-verify="${r.id}">Record identity verification</button>`:''}<button data-resolve="${r.id}">Record resolution / hold</button>`:''}${r.kind==='access'&&r.verified_by?`<button data-preview="${r.id}">Officer preview</button>`:''}</article>`).join('')||'<p>No requests.</p>'}</div><section id="privacy-preview"></section>`;
+
+  bind('privacy-request',async(b,k)=>{if(!b.orderId)delete b.orderId;await api('/privacy/requests',b,k);await privacyDesk();});
+
+  bind('notice',async(b,k)=>{await api('/privacy/notices',{version:b.version,language:b.language,title:b.title,body:b.body,contact:b.contact,categories:b.categories.split(',').map(s=>s.trim()).filter(Boolean),purposes:[b.purpose],confirmReviewed:b.reviewed==='on'},k);state.notices=await (await fetch(WORKFLOW_ROOT+'/privacy/notices')).json();await privacyDesk();});
+
+  bind('retention',async(b,k)=>{await api('/privacy/retention',{recordClass:b.recordClass,minimumDays:Number(b.minimumDays),purpose:b.purpose,confirmLegalReview:b.reviewed==='on'},k);await privacyDesk();});
+  if(admin){$('#workspace').insertAdjacentHTML('beforeend',`<section class="card"><h2>Retention processing</h2><p>Each batch retires up to 500 eligible notification payloads and cached responses under approved policies. Legal holds are respected. Financial records and request deduplication keys remain.</p>${form('retention-run',select('action','Action',[['preview','Preview eligible batch'],['execute','Execute reviewed batch']])+'<label><span><input type="checkbox" name="reviewed"> Reviewed policies and active legal holds</span></label>','Process retention batch')}<pre id="retention-result"></pre></section>`);bind('retention-run',async(b,k)=>{const result=await api('/privacy/retention-run',{action:b.action,confirmReviewed:b.reviewed==='on'},k);$('#retention-result').textContent=JSON.stringify(result,null,2);});}
+
+  bind('hold',async(b,k)=>{await api('/privacy/holds',{orderId:b.orderId,reason:b.reason,expiresAt:new Date(b.expiresAt).toISOString()},k);await privacyDesk();});
+
+  $('#workspace').insertAdjacentHTML('beforeend',`<div class="grid"><section class="card"><h2>Verified correction</h2>${form('privacy-correct',field('requestId','Verified correction case reference','text','','required')+field('customerLabel','Corrected customer reference (if changed)')+field('customerPhone','Corrected phone with country code (if changed)','tel')+field('reason','Verification and correction evidence','text','','required'),'Apply correction')}</section><section class="card"><h2>Reviewed erasure</h2><p>Requires a completed/cancelled order, expired approved retention and no active hold or other unresolved case. Financial records remain.</p>${form('privacy-erase',field('requestId','Verified erasure case reference','text','','required')+field('reason','Reviewed erasure decision','text','','required')+'<label><span><input name="reviewed" type="checkbox" required> Retention, scope and legal obligations reviewed</span></label>','Erase eligible optional content')}</section><section class="card"><h2>Record privacy incident</h2>${form('incident',field('summary','Incident summary (avoid unnecessary personal data)','text','','required')+field('detectedAt','Detected at','datetime-local','','required'),'Register incident')}</section><section class="card"><h2>Incident response evidence</h2>${form('incident-event',field('incidentId','Incident reference','text','','required')+select('action','Action',['assessment','containment','board_notification','customer_notification','resolution'].map(k=>[k,k]))+field('evidence','Evidence / external notification reference','text','','required maxlength="4000"'),'Record evidence')}<p>Notification actions record evidence only. They do not send messages to regulators or customers.</p></section></div><section id="incident-history"></section>`);
+
+  bind('privacy-correct',async(b,k)=>{await api(`/privacy/requests/${b.requestId}/correct`,b,k);await privacyDesk();});
+
+  bind('privacy-erase',async(b,k)=>{await api(`/privacy/requests/${b.requestId}/erase`,{reason:b.reason,confirmReviewed:b.reviewed==='on'},k);await privacyDesk();});
+
+  bind('incident',async(b,k)=>{await api('/privacy/incidents',{...b,detectedAt:new Date(b.detectedAt).toISOString(),...(admin?{}:{outletId:state.outlet})},k);await privacyDesk();});
+
+  bind('incident-event',async(b,k)=>{await api(`/privacy/incidents/${b.incidentId}/events`,b,k);await privacyDesk();});
+
+  const incidents=await api('/privacy/incidents'+(admin?'':`?outletId=${state.outlet}`));
+  if(admin){const jobs=await api('/notifications');$('#workspace').insertAdjacentHTML('beforeend',`<h2>Customer notification history</h2><p>Provider accepted and customer delivered are separate states. Uncertain send outcomes are never retried automatically.</p>${jobs.map(j=>`<section class="card"><p>${esc(j.id)}<br>${esc(j.state)} · attempts ${j.attempts}<br>${esc(j.last_error||'')}</p>${j.state==='failed'?`<button data-notification-retry="${j.id}">Request reviewed retry</button>`:''}</section>`).join('')}`);document.querySelectorAll('[data-notification-retry]').forEach(btn=>btn.onclick=async()=>{const reason=prompt('Reviewed provider rejection/delivery failure and reason to retry');if(!reason)return;try{await api(`/notifications/${btn.dataset.notificationRetry}/retry`,{reason});await privacyDesk();}catch(e){message(e.message,true);}});}
+
+  $('#incident-history').innerHTML=`<h2>Incident response history</h2><p>Follow-up time is an internal reminder; the privacy officer must assess applicable notification deadlines.</p>${incidents.map(i=>`<section class="card"><strong>${esc(i.id)} · ${esc(i.state)}</strong><p>${esc(i.summary)}<br>Detected ${esc(new Date(i.detected_at).toLocaleString())}<br>Internal follow-up ${esc(new Date(i.internal_followup_due).toLocaleString())}</p>${i.events.map(e=>`<p>${esc(e.action)} · ${esc(e.evidence)} · ${esc(new Date(e.created_at).toLocaleString())}</p>`).join('')}</section>`).join('')}`;
+
+  document.querySelectorAll('[data-verify]').forEach(btn=>btn.onclick=async()=>{const method=prompt('Verification completed outside this tool? Enter existing-contact-verified, in-person-record-match, or authorized-guardian-verified. Do not enter ID numbers.');if(!method)return;try{await api(`/privacy/requests/${btn.dataset.verify}/actions`,{action:'verify',verificationMethod:method});await privacyDesk();}catch(e){message(e.message,true);}});
+
+  document.querySelectorAll('[data-resolve]').forEach(btn=>btn.onclick=async()=>{const action=prompt('Action: complete, hold, or reject');if(!action)return;const resolution=prompt('Decision and completion evidence (no unnecessary personal data)');if(!resolution)return;try{await api(`/privacy/requests/${btn.dataset.resolve}/actions`,{action,resolution});await privacyDesk();}catch(e){message(e.message,true);}});
+
+  document.querySelectorAll('[data-preview]').forEach(btn=>btn.onclick=async()=>{try{const response=await api(`/privacy/requests/${btn.dataset.preview}/preview`);$('#privacy-preview').innerHTML=`<h2>Officer preview — review/redact before any customer disclosure</h2><pre>${esc(JSON.stringify(response,null,2))}</pre>`;}catch(e){message(e.message,true);}});
+
+}
+
+boot();
+

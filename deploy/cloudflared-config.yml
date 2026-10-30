@@ -1,0 +1,9 @@
+# Only needed for a tunnel managed from the command line. The simpler way is a tunnel created in the
+# Cloudflare dashboard (Zero Trust → Networks → Tunnels), where you add the same public hostname → service.
+#   Windows: C:\Users\<you>\.cloudflared\config.yml   Linux: ~/.cloudflared/config.yml
+tunnel: cake-guru
+credentials-file: C:\Users\<you>\.cloudflared\<tunnel-id>.json
+ingress:
+  - hostname: orders.yourbakery.in
+    service: http://localhost:3000
+  - service: http_status:404

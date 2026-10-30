@@ -1,0 +1,17 @@
+{
+  "id": "/portal",
+  "name": "Cake Guru — Wholesale portal",
+  "short_name": "Wholesale",
+  "description": "Order from your menu, change upcoming orders, and see invoices and statements",
+  "start_url": "/portal?source=app",
+  "scope": "/portal",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f6f3ea",
+  "theme_color": "#2f5048",
+  "categories": ["business", "food"],
+  "icons": [
+    { "src": "/icons/portal-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icons/portal-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

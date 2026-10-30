@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Order online</title>
+  <link rel="manifest" href="/manifest-shop.webmanifest">
+  <meta name="theme-color" content="#005954">
+  <link rel="icon" type="image/png" href="/icons/shop-96.png">
+  <link rel="apple-touch-icon" href="/icons/shop-apple-180.png">
+  <link rel="stylesheet" href="/site.css">
+  <link rel="stylesheet" href="/shop.css">
+</head>
+<body>
+  <header class="topbar"><div class="wrap">
+    <a class="brand" href="#/" id="shop-name">🎂 Bakery</a>
+    <span class="grow"></span>
+    <button class="btn sm" id="install-app" hidden>📲 Get the app</button>
+    <a class="btn sm" href="#/basket" id="basket-link">🛒 <span id="basket-count">0</span></a>
+  </div></header>
+  <main class="wrap" id="app"><div class="empty">Loading…</div></main>
+  <div id="basket-bar"></div>
+  <div id="sheet-root"></div>
+  <div class="toast" id="toast"></div>
+  <script src="/pwa.js"></script>
+  <script type="module" src="/shop.js"></script>
+</body>
+</html>

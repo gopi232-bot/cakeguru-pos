@@ -1,0 +1,30 @@
+{
+  "capturedAt": "2026-10-30T16:41:58.171Z",
+  "sourceFingerprint": "08d2627147183a0b286cb5abef7999943dec7804747376775b1dac4dc9a6d4b0",
+  "replayMatched": true,
+  "sourceCounts": {
+    "outlets": 3,
+    "products": 804,
+    "orders": 2,
+    "payments": 4
+  },
+  "financialArchiveMatched": true,
+  "orderCents": 321000,
+  "paymentCents": 321000,
+  "productsImported": 561,
+  "unsupportedProducts": 0,
+  "synthesizedCodes": 2,
+  "negativeStock": 0,
+  "unmappedStock": 243,
+  "orderPaymentDifferences": 0,
+  "openOrders": 0,
+  "productionCutoverApproved": false,
+  "limitations": [
+    "Disposable rehearsal only; no legacy database changes",
+    "Historical financial archive is separate from live invoices/receipts to prevent double collection",
+    "Customers, staff credentials, marketing consent and free-text notes are not imported",
+    "Bundle products require a reviewed composition mapping; inclusive catalogue prices are preserved",
+    "Opening stock lacks batch provenance; review expiry and physical counts before cutover",
+    "Open orders and full wholesale/loyalty/portal parity require a separate cutover mapping"
+  ]
+}

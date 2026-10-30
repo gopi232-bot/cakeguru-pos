@@ -1,0 +1,27 @@
+{
+  "packageId": "in.yourbakery.shop",
+  "host": "orders.yourbakery.in",
+  "name": "Order cakes — Your Bakery",
+  "launcherName": "Order cakes",
+  "display": "standalone",
+  "orientation": "portrait",
+  "themeColor": "#005954",
+  "navigationColor": "#005954",
+  "backgroundColor": "#f6f3ea",
+  "enableNotifications": false,
+  "startUrl": "/shop?source=app",
+  "iconUrl": "https://orders.yourbakery.in/icons/shop-512.png",
+  "maskableIconUrl": "https://orders.yourbakery.in/icons/shop-512.png",
+  "webManifestUrl": "https://orders.yourbakery.in/manifest-shop.webmanifest",
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "signingKey": { "path": "./android.keystore", "alias": "cakeguru-shop" },
+  "fallbackType": "customtabs",
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "minSdkVersion": 21,
+  "shortcuts": [
+    { "name": "Design a cake", "shortName": "Cake", "url": "/shop#/cake", "chosenIconUrl": "https://orders.yourbakery.in/icons/shop-96.png" }
+  ],
+  "generatorApp": "bubblewrap-cli"
+}

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cake Guru Dashboard</title>
+  <link rel="manifest" href="/manifest-dashboard.webmanifest">
+  <meta name="theme-color" content="#1d2b29">
+  <link rel="icon" type="image/png" href="/icons/dashboard-96.png">
+  <link rel="apple-touch-icon" href="/icons/dashboard-apple-180.png">
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="dashboard-workflows.css">
+</head>
+<body data-app="dash">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo">🎂</span><span id="brand-name">Cake Guru</span></div>
+    <nav id="nav"></nav>
+    <button class="btn sm install-btn" id="install-app" hidden>📲 Install app</button>
+    <div class="user-box" id="user-box"></div>
+  </aside>
+  <div class="main-col">
+    <main id="view"></main>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast"></div>
+  <div id="print-area"></div>
+  <div id="lock" hidden></div>
+
+  <script src="/pwa.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

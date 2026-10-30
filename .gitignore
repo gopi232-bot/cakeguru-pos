@@ -1,0 +1,11 @@
+node_modules/
+data/
+.env
+.env.*
+!.env.example
+*.log
+coverage/
+test-results/
+tmp/
+.claude/
+docs/sprint-0/technical-inventory.json

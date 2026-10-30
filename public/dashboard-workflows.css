@@ -1,0 +1,3 @@
+/* Uses the original app.css theme and navigation. */
+.workflow-frame{display:block;width:100%;min-height:650px;border:0;background:var(--bg)}
+#workflow-summary .kpi{padding:12px 0}#workflow-summary .grid{margin:10px 0}

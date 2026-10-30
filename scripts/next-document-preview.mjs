@@ -1,0 +1,6 @@
+import { mkdir,writeFile } from 'node:fs/promises';
+import { renderOrderPdf } from '../server/next/order-document.js';
+const sample={organization:{name:'Cake Guru - Synthetic preview'},outlet:{name:'Sample outlet',code:'DEMO'},order:{id:'00000000-0000-4000-8000-000000000001',customer_label:'Synthetic customer - preview only',estimated_cents:410000,delivery_date:'2026-11-04',preparation_date:'2026-11-03',details:{deliveryTime:'17:30',flavour:'Chocolate truffle',shape:'Round',icing:'Chocolate finish',cakeMessage:'Happy birthday',instructions:'Synthetic preview only. Prepare a smooth finish and keep the message centered. Customer will collect from the outlet.'}},advance:{number:'ADV/DEMO/2026-11/000001',amount_cents:102500},paidCents:102500,lines:[{name:'Chocolate celebration cake',unit:'kg',qty_milli:2000,total_cents:400000},{name:'Celebration topper',unit:'each',qty_milli:1000,total_cents:5000},{name:'Presentation box',unit:'each',qty_milli:1000,total_cents:5000}]};
+await mkdir(new URL('../output/pdf/',import.meta.url),{recursive:true});
+await writeFile(new URL('../output/pdf/synthetic-order-form.pdf',import.meta.url),await renderOrderPdf(sample));
+console.log('Generated synthetic order form preview; no customer message was sent.');

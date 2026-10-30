@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wholesale portal</title>
+  <link rel="manifest" href="/manifest-portal.webmanifest">
+  <meta name="theme-color" content="#2f5048">
+  <link rel="icon" type="image/png" href="/icons/portal-96.png">
+  <link rel="apple-touch-icon" href="/icons/portal-apple-180.png">
+  <link rel="stylesheet" href="/site.css">
+  <style>
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tabs a { text-decoration: none; color: inherit; border: 1px solid var(--line); background: var(--panel); padding: 7px 14px; border-radius: 99px; }
+    .tabs a.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+    .kpi .v { font-size: 1.5rem; font-weight: 800; } .kpi .l { color: var(--muted); font-size: .85rem; }
+    .auth { max-width: 420px; margin: 40px auto; }
+    .qgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; }
+    .qrow { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; background: var(--panel); }
+    .qrow.sel { border-color: var(--brand); background: var(--brand-soft); }
+    .qrow input { width: 80px; text-align: right; }
+    .qrow input.bad { border-color: var(--bad); }
+    .doc { background: #fff; color: #000; padding: 16px; border-radius: 10px; }
+    @media print { body > *:not(#print) { display: none !important; } #print { display: block !important; } body { padding: 0; background: #fff; } }
+    #print { display: none; }
+  </style>
+</head>
+<body>
+  <header class="topbar"><div class="wrap">
+    <span class="brand" id="pt-brand">Wholesale portal</span><span class="grow"></span><button class="btn sm" id="install-app" hidden>📲 Install app</button> <span id="pt-user" class="small muted"></span>
+  </div></header>
+  <main class="wrap" id="app"><div class="empty">Loading…</div></main>
+  <div id="sheet-root"></div>
+  <div class="toast" id="toast"></div>
+  <div id="print"></div>
+  <script src="/pwa.js"></script>
+  <script type="module" src="/portal.js"></script>
+</body>
+</html>

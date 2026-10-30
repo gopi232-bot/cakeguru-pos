@@ -1,0 +1,28 @@
+{
+  "packageId": "in.yourbakery.staff",
+  "host": "orders.yourbakery.in",
+  "name": "Cake Guru POS",
+  "launcherName": "Cake Guru",
+  "display": "standalone",
+  "orientation": "default",
+  "themeColor": "#003d39",
+  "navigationColor": "#003d39",
+  "backgroundColor": "#f6f3ea",
+  "enableNotifications": false,
+  "startUrl": "/?source=app",
+  "iconUrl": "https://orders.yourbakery.in/icons/staff-512.png",
+  "maskableIconUrl": "https://orders.yourbakery.in/icons/staff-512.png",
+  "webManifestUrl": "https://orders.yourbakery.in/manifest-staff.webmanifest",
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "signingKey": { "path": "./android.keystore", "alias": "cakeguru-staff" },
+  "fallbackType": "customtabs",
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "minSdkVersion": 21,
+  "shortcuts": [
+    { "name": "New sale", "shortName": "New sale", "url": "/#/pos", "chosenIconUrl": "https://orders.yourbakery.in/icons/staff-96.png" },
+    { "name": "End of Day", "shortName": "End of Day", "url": "/#/eod", "chosenIconUrl": "https://orders.yourbakery.in/icons/staff-96.png" }
+  ],
+  "generatorApp": "bubblewrap-cli"
+}

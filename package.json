@@ -1,0 +1,36 @@
+{
+  "name": "cake-guru-pos",
+  "version": "0.1.0",
+  "description": "Bakery point of sale: retail checkout, custom cake orders, wholesale and production planning",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "dev:next": "node server/integrated/start.js",
+    "start:integrated": "node server/integrated/start.js",
+    "db:migrate": "node scripts/next-migrate.mjs",
+    "owner:bootstrap": "node scripts/next-bootstrap.mjs",
+    "worker:next": "node server/next/worker.js",
+    "test:load": "node scripts/next-load.mjs",
+    "test:recovery": "node scripts/next-recovery.mjs",
+    "test:import": "node scripts/next-import-rehearsal.mjs",
+    "test:browser": "node scripts/next-browser.mjs",
+    "test": "node --test tests/*.test.js",
+    "check": "node scripts/check-source.mjs",
+    "backup": "node scripts/backup.js",
+    "restore": "node scripts/restore.js",
+    "device-code": "node scripts/device-code.js",
+    "set-login": "node scripts/set-login.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "nodemailer": "^10.1.7",
+    "pdfkit": "^0.20.2",
+    "pg": "^8.23.1",
+    "qrcode": "^1.5.4"
+  }
+}
