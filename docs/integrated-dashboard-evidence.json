@@ -1,14 +1,15 @@
 {
-  "at": "2026-10-30T20:03:47.245Z",
+  "at": "2026-10-30T20:08:04.810Z",
   "scope": "Disposable synthetic databases; no customer records, real payments or messages",
   "passed": true,
   "checks": [
     "Original dashboard, four KPI cards, seven-day graph and existing products preserved",
+    "Money, stock and day screens hidden; products have no stock buttons; earlier orders open read-only with printing kept",
     "Current orders opens within the original dashboard without another sign-in",
     "Owner manages staff access but cannot open manager production data or record legacy payments",
     "Biller receives workflow navigation and cannot read original office or kitchen data",
     "Purchase Manager receives ingredients; Production Manager edits recipes; other staff and Admin are denied",
     "No browser JavaScript errors"
   ],
-  "screenshot": "C:\\Users\\Admin\\Documents\\Cake guru\\POS app\\test-results\\integrated\\01f3e24f9dc6478898b605e8d7b4b36e\\original-dashboard.png"
+  "screenshot": "C:\\Users\\Admin\\Documents\\Cake guru\\POS app\\test-results\\integrated\\c3156413c10841f8abc5baee7314df56\\original-dashboard.png"
 }

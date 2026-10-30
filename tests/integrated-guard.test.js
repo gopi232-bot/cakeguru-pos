@@ -21,7 +21,9 @@ const MONEY_STOCK_OR_SEND = /^\/(orders|cake-orders|cake-kitchen|payments|paymen
 
 test('every money, stock, transaction and sending route is outside the allowlist', () => {
   assert.ok(routes.length > 150, `parsed ${routes.length} routes`);
-  const leaks = routes.filter(([m, p]) => MONEY_STOCK_OR_SEND.test(p) && legacyWriteAllowed(m, p));
+  const PRINT_COUNT = '/orders/1/printed';   // reprinting history is allowed; it only counts prints
+  const leaks = routes.filter(([m, p]) => p !== PRINT_COUNT && MONEY_STOCK_OR_SEND.test(p) && legacyWriteAllowed(m, p));
+  assert.ok(legacyWriteAllowed('POST', PRINT_COUNT));
   assert.deepEqual(leaks, []);
   const allowed = routes.filter(([m, p]) => legacyWriteAllowed(m, p)).map(([m, p]) => `${m} ${p}`);
   for (const must of ['PUT /settings', 'POST /customers', 'PUT /products/1', 'PUT /staff/1', 'POST /outlets']) assert.ok(allowed.includes(must), must);

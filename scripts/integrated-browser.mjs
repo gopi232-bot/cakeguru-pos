@@ -25,6 +25,10 @@ try{
   const [shop,kitchen]=setup.outlets;
   for(const [user,role,outlet] of [[biller,'biller',shop],[purchase,'purchase_manager',kitchen],[production,'production_manager',kitchen]])await db.transaction(c=>service.grant(c,owner,{userId:user.id,role,outletId:outlet.id,reason:'Synthetic integration'},randomUUID()));
   const finished=await db.transaction(c=>service.product(c,owner,{name:'Synthetic cake',rateCents:10000,taxBps:0,unit:'kg',trackStock:false},randomUUID()));
+  // One synthetic earlier open order with a balance (normally offers payment, cancel and hand-over), so the read-only order dialog is exercised.
+  {const oid=Number(legacyDb.prepare("INSERT INTO orders(type,status,subtotal,total,paid,pickup_date) VALUES('order','open',100,100,50,date('now','localtime'))").run().lastInsertRowid);
+   legacyDb.prepare("INSERT INTO order_items(order_id,name,qty,unit_price,line_total) VALUES(?,'Synthetic bun',1,100,100)").run(oid);
+   legacyDb.prepare("INSERT INTO payments(order_id,amount,method) VALUES(?,50,'cash')").run(oid);}
   const before=legacyDb.prepare('SELECT count(*) n FROM products').get().n;
   server=createDashboardApp({workflowDb:db,legacyDb,legacyApp,workflowOptions:{mfaKey:Buffer.alloc(32,1),payments:{enabled:false},messaging:{enabled:false}}}).listen(0,'127.0.0.1');
   await new Promise(r=>server.once('listening',r));const base=`http://127.0.0.1:${server.address().port}`;
@@ -39,6 +43,16 @@ try{
   assert.equal(legacyDb.prepare('SELECT count(*) n FROM products').get().n,before);
   record('Original dashboard, four KPI cards, seven-day graph and existing products preserved');
   await admin.page.screenshot({path:fileURLToPath(new URL('original-dashboard.png',folder)),fullPage:true});
+  for(const view of ['giftcards','expenses','eod','inventory'])assert.equal(await admin.page.locator(`#nav [data-view=${view}]`).count(),0,view);
+  await admin.page.evaluate(()=>{location.hash='#/products';});await admin.page.locator('main table tbody tr').first().waitFor();
+  assert.ok(legacyDb.prepare('SELECT count(*) n FROM products WHERE track_stock=1 AND active=1').get().n>0);
+  assert.equal(await admin.page.locator('main [data-stock]').count(),0);
+  const legacyOrder=legacyDb.prepare('SELECT id FROM orders ORDER BY id LIMIT 1').get();
+  if(legacyOrder){await admin.page.evaluate(()=>{location.hash='#/orders';});await admin.page.locator('main table tbody tr').first().click();
+    await admin.page.getByText('Earlier record, read-only here.').waitFor();
+    assert.equal(await admin.page.locator('#od-pay,#od-cancel,#od-fulfil,#od-return,#od-waive,[data-paymod]').count(),0);
+    assert.ok(await admin.page.locator('.modal [data-print=receipt]').count());await admin.page.keyboard.press('Escape');}
+  record(`Money, stock and day screens hidden; products have no stock buttons${legacyOrder?'; earlier orders open read-only with printing kept':''}`);
   await admin.page.locator('#nav [data-view=workflow-office]').click();
   await admin.page.frameLocator('#workflow-frame').getByRole('heading',{name:'Current workflow orders'}).waitFor();
   record('Current orders opens within the original dashboard without another sign-in');

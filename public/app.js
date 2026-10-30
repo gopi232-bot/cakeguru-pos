@@ -5,6 +5,11 @@ const APP = document.body.dataset.app === 'dash' ? 'dash' : 'pos';
 const DASH = APP === 'dash';
 const INTEGRATED=document.body.dataset.workflows==='true';
 const workflowUI=INTEGRATED?await import('./dashboard-workflows.js'):null;
+// With the workflows integrated, the original screens are configuration and history: money, stock and new transactions
+// go through the workflows (the server refuses them here too). These screens and buttons would only be refused.
+const INTEGRATED_HIDDEN=['inventory','giftcards','expenses','eod'];
+const INTEGRATED_TX_BUTTONS='#wo-new, #wo-gen, #pr-gen, #ac-credit, #ac-pay, [data-invcredit], [data-stock], #cd-wallet, #cd-order, [data-link]';
+if(INTEGRATED)new MutationObserver(()=>document.querySelectorAll(INTEGRATED_TX_BUTTONS).forEach(b=>b.remove())).observe(document.body,{childList:true,subtree:true});
 
 // ---------- Utilities ----------
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -543,10 +548,10 @@ const NAV = [
   ...(workflowUI?.workflowNav||[]),
 ];
 const atKitchen = () => S.outlets?.find(o => o.id === S.outletId)?.kind === 'kitchen';
-const viewAllowed = name => { const n = NAV.find(x => x.view === name); return !n || ((n.app === 'both' || n.app === APP) && (n.workflow?workflowUI.workflowAllowed(n,S.user):!S.user?.workflow_only&&!(INTEGRATED&&n.view==='inventory')&&can(n.perm))); };
+const viewAllowed = name => { const n = NAV.find(x => x.view === name); return !n || ((n.app === 'both' || n.app === APP) && (n.workflow?workflowUI.workflowAllowed(n,S.user):!S.user?.workflow_only&&!(INTEGRATED&&INTEGRATED_HIDDEN.includes(n.view))&&can(n.perm))); };
 function navItems() {
   return NAV.filter(n => (n.menu || n.app) === APP || (n.menu || n.app) === 'both')
-    .filter(n => (n.workflow?workflowUI.workflowAllowed(n,S.user):!S.user?.workflow_only&&!(INTEGRATED&&n.view==='inventory')&&can(n.perm)) && (DASH || !n.at || (n.at === 'kitchen') === atKitchen())
+    .filter(n => (n.workflow?workflowUI.workflowAllowed(n,S.user):!S.user?.workflow_only&&!(INTEGRATED&&INTEGRATED_HIDDEN.includes(n.view))&&can(n.perm)) && (DASH || !n.at || (n.at === 'kitchen') === atKitchen())
       && (!n.multi || S.multi) && (!n.multiOrAdmin || S.multi || can('admin')));
 }
 function paintNav() {
@@ -1315,6 +1320,12 @@ async function openOrder(id, after) {
       ${o.status === 'ready' ? '<button class="btn" id="od-reopen">Back to open</button>' : ''}
       ${live ? '<button class="btn primary" id="od-fulfil">Hand over</button>' : ''}`,
   });
+  // With the workflows integrated, earlier orders are history: print and look, but money and changes go through the workflows.
+  if (INTEGRATED) {
+    $$('#od-return, #od-waive, #od-fb, #od-einv, #od-cancel, #od-request, #od-pay, #od-confirm, #od-items, #od-modify, #od-ready, #od-reopen, #od-fulfil, #od-resched, [data-paymod], [data-rq], [data-waretry]', m.el)
+      .forEach(b => (b.id === 'od-resched' ? b.closest('.row') : b).remove());
+    m.body.insertAdjacentHTML('afterbegin', '<div class="card notice" style="margin-bottom:10px">📚 Earlier record, read-only here. Payments, refunds, cancellations and new orders go through the Billing, Cashier and Finance workflows.</div>');
+  }
   const refresh = () => { m.close(); after?.(); openOrder(id, after); };
   const patch = body => api(`/orders/${o.id}`, { method: 'PATCH', body: { ...body, taken_by: staff() } });
   $$('[data-print]', m.el).forEach(b => b.onclick = () => printOrders([o.id], b.dataset.print));
@@ -4788,7 +4799,7 @@ views.home = async main => {
   const pay = m => sum(o => o.payments[m]);
   const alerts = [];
   for (const o of d.outlets) {
-    if (o.mode === 'unclosed') alerts.push(['due', `🌙 ${esc(o.name)}: ${esc(fmtDate(o.day.date))} hasn't been closed — nothing can be sold there until it is.`]);
+    if (o.mode === 'unclosed' && !INTEGRATED) alerts.push(['due', `🌙 ${esc(o.name)}: ${esc(fmtDate(o.day.date))} hasn't been closed — nothing can be sold there until it is.`]);
     else if (o.day?.status === 'closing') alerts.push(['open', `⏳ ${esc(o.name)}: End of Day prepared by ${esc(o.day.prepared_by)}, waiting for a manager's approval.`]);
     if (o.expiring > 0) alerts.push(['due', `⚠ ${esc(o.name)}: ${o.expiring} item${o.expiring === 1 ? '' : 's'} at or past best-before.`]);
     if (o.low_stock > 0) alerts.push(['low', `📦 ${esc(o.name)}: ${o.low_stock} product${o.low_stock === 1 ? '' : 's'} low on stock.`]);

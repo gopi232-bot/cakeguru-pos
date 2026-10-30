@@ -16,6 +16,7 @@ const LEGACY_WRITE_ALLOW=[
   /^\/products(\/\d+)?$/,/^\/bundles(\/\d+)?$/,/^\/(bundle|cake)-price$/,/^\/cake-(?!orders\b|kitchen\b)[a-z-]+(\/\d+)?(\/(exclusions|reorder))?$/,
   /^\/(departments|discount-codes|dispatch-slots|kitchen-counters|seasons|closures|wholesale-menus|saved-reports)(\/\d+)?$/,/^\/saved-reports\/\d+\/run$/,
   /^\/customers(\/\d+)?$/,/^\/customers\/\d+\/(addresses|menus|portal-users)$/,/^\/addresses\/\d+$/,/^\/portal-users\/\d+$/,
+  /^\/orders\/\d+\/printed$/,   // counts a reprint of an earlier bill ("Duplicate copy", reprint report); no money or stock
   /^\/wholesale\/\d+\/standing$/,/^\/standing-orders\/\d+$/,
   /^\/outlets(\/\d+)?$/,/^\/outlets\/\d+\/(copy-menu|menu)$/,/^\/outlets\/prices$/,
 ];
