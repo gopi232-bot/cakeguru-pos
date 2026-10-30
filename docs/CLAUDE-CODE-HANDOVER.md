@@ -268,3 +268,19 @@ Read these after this handover, checking their dates:
 ## Handover verification note
 
 The latest regression suite passed all 38 tests, and the source syntax check passed all 56 JavaScript modules. The integrated browser command was declined before execution, so its selector correction did not execute either. Persistent migration 015, integrated startup, browser rendering, manager restriction acceptance and live data cutover remain pending. These are the first development tasks, not completed deliverables.
+
+## Update, 31 October 2026 (Claude Code)
+
+Done and checked:
+- Backups outside the repo: `..\POS app backups\2026-10-31-baseline\` (SQLite via VACUUM INTO, integrity ok; PostgreSQL `pg_dump -Fc`, 47 tables; uploads; keys). Baseline commit `0352b76`.
+- `npm run check` 56 modules, `npm test` 38/38 (unchanged from handover).
+- Integrated browser test: selector fixed and **run: 6/6 pass** on synthetic data. It found a real defect, now fixed: the bridge fetched `/api/auth/me` without `x-cg-app: dash`, so the owner was signed straight out.
+- Migration 15 applied to the persistent `cg_next` schema.
+- Real data: the original database has **two active admins** (Owner and "Purchase manager"), so automatic owner linking refused. The bridge now uses a recorded link first; `npm run link-owner -- <original admin id>` records one (audited). Linked to Owner (id 1). The owner signed in on the integrated host with real data; Home, original screens and all admin workflow screens load with no browser errors.
+- Integrated host runs on **port 3110** (`NEXT_PORT`), because an old standalone `server/next/start.js` from 30 Oct still holds 3100.
+
+Still open (unchanged unless noted):
+- H1 step 5 permission audit and step 6 removal of original buttons that the integrated host now rejects: not started.
+- Two masters for outlets and staff: original "Main shop" (GN) vs workflow Thendral Nagar / Gandhi nagar / Production unit; original Staff vs workflow Roles & access. Original Home warns that Main shop's 28 Oct day isn't closed. This is H2.
+- "Purchase manager" holds the original Admin role; under the confirmed rules it should be a workflow `purchase_manager` grant. Not changed: needs the owner's decision.
+- Workflow totals on Home stack vertically (`grid g3` layout): cosmetic.
