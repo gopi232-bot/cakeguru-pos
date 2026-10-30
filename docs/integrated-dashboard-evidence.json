@@ -1,0 +1,14 @@
+{
+  "at": "2026-10-30T19:45:22.357Z",
+  "scope": "Disposable synthetic databases; no customer records, real payments or messages",
+  "passed": true,
+  "checks": [
+    "Original dashboard, four KPI cards, seven-day graph and existing products preserved",
+    "Current orders opens within the original dashboard without another sign-in",
+    "Owner manages staff access but cannot open manager production data or record legacy payments",
+    "Biller receives workflow navigation and cannot read original office or kitchen data",
+    "Purchase Manager receives ingredients; Production Manager edits recipes; other staff and Admin are denied",
+    "No browser JavaScript errors"
+  ],
+  "screenshot": "C:\\Users\\Admin\\Documents\\Cake guru\\POS app\\test-results\\integrated\\a41c22c2904640b88bad6f204d76d477\\original-dashboard.png"
+}

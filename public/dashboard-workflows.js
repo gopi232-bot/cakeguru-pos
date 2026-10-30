@@ -19,7 +19,7 @@ export const workflowNav=[
   {view:'workflow-security',icon:'🔐',label:'Account security',any:true,target:'security'},
 ].map(n=>({...n,workflow:true,app:'dash',perm:'any'}));
 export function workflowAllowed(item,user){return !!user.integrated&&(item.any||item.admin&&!user.workflow_only||item.roles?.some(r=>user.workflow_roles?.includes(r)));}
-async function request(path,body){const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});const data=await response.json();if(!response.ok){const error=new Error(data.error||'Sign-in failed');error.status=response.status;error.data={...data,code:response.status===401?'AUTH':data.code};throw error;}return data;}
+async function request(path,body){const response=await fetch(path,{method:body===undefined?'GET':'POST',headers:body===undefined?{'x-cg-app':'dash'}:{'Content-Type':'application/json','x-cg-app':'dash'},body:body===undefined?undefined:JSON.stringify(body)});const data=await response.json();if(!response.ok){const error=new Error(data.error||'Sign-in failed');error.status=response.status;error.data={...data,code:response.status===401?'AUTH':data.code};throw error;}return data;}
 export async function integratedAuth(path,options){
   if(path==='/auth/dash/login'){
     try{await request('/workflows/api/login',options.body);}catch(e){
