@@ -282,5 +282,5 @@ Done and checked:
 Still open (unchanged unless noted):
 - H1 step 5 permission audit and step 6 removal of original buttons that the integrated host now rejects: not started.
 - Two masters for outlets and staff: original "Main shop" (GN) vs workflow Thendral Nagar / Gandhi nagar / Production unit; original Staff vs workflow Roles & access. Original Home warns that Main shop's 28 Oct day isn't closed. This is H2.
-- "Purchase manager" holds the original Admin role; under the confirmed rules it should be a workflow `purchase_manager` grant. Not changed: needs the owner's decision.
+- Done (owner's decision): "Purchase manager" lost the original Admin role (now time clock only; Owner is the only original admin). The owner created workflow login `purchase`; it holds a `purchase_manager` grant at Production unit (audited). The owner still gets no purchasing/production workspace and `/api/inv/*` returns 403.
 - Workflow totals on Home stack vertically (`grid g3` layout): cosmetic.
