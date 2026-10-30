@@ -49,10 +49,12 @@ export function createDashboardApp({workflowDb,legacyDb,legacyApp,workflowOption
       if(user.is_admin){
         // Only the authenticated bootstrap owner may link to the one existing owner. No employee is promoted.
         const admins=legacyDb.prepare('SELECT * FROM users WHERE active=1').all().filter(u=>String(u.roles).split(',').includes('admin'));
-        if(admins.length!==1||user.login!=='owner')return res.status(409).json({error:'Owner identity needs an explicit migration mapping; original accounts remain available',code:'OWNER_MAPPING'});
-        const owner=admins[0];
         const link=(await workflowDb.pool.query('SELECT * FROM dashboard_identity_links WHERE workflow_user_id=$1',[user.id])).rows[0];
-        if(link&&(Number(link.legacy_user_id)!==owner.id||link.source_identity!==identity))return res.status(409).json({error:'Original dashboard identity changed; mapping review required',code:'OWNER_MAPPING'});
+        if(user.login!=='owner')return res.status(409).json({error:'Owner identity needs an explicit migration mapping; original accounts remain available',code:'OWNER_MAPPING'});
+        // A recorded link (made automatically, or with `npm run link-owner`) wins; otherwise link only when there is exactly one admin.
+        const owner=link?admins.find(a=>a.id===Number(link.legacy_user_id)):admins.length===1?admins[0]:null;
+        if(!owner)return res.status(409).json({error:link?'The linked original admin is no longer an active admin; mapping review required':'Owner identity needs an explicit migration mapping (npm run link-owner); original accounts remain available',code:'OWNER_MAPPING'});
+        if(link&&link.source_identity!==identity)return res.status(409).json({error:'Original dashboard identity changed; mapping review required',code:'OWNER_MAPPING'});
         if(!link)await workflowDb.transaction(async c=>{
           const inserted=await c.query('INSERT INTO dashboard_identity_links(workflow_user_id,legacy_user_id,source_identity) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING workflow_user_id',[user.id,owner.id,identity]);
           if(inserted.rowCount)await c.query("INSERT INTO audit_events(actor_id,action,object_id,data,request_id) VALUES($1,'dashboard.owner_linked',$2,$3,$4)",[user.id,String(owner.id),JSON.stringify({sourceIdentity:identity}),requestContext().requestId]);
