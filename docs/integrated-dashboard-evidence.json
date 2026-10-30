@@ -1,5 +1,5 @@
 {
-  "at": "2026-10-30T19:50:49.086Z",
+  "at": "2026-10-30T20:03:47.245Z",
   "scope": "Disposable synthetic databases; no customer records, real payments or messages",
   "passed": true,
   "checks": [
@@ -10,5 +10,5 @@
     "Purchase Manager receives ingredients; Production Manager edits recipes; other staff and Admin are denied",
     "No browser JavaScript errors"
   ],
-  "screenshot": "C:\\Users\\Admin\\Documents\\Cake guru\\POS app\\test-results\\integrated\\11af9f9f4bb74b06baf851eb20a0dd58\\original-dashboard.png"
+  "screenshot": "C:\\Users\\Admin\\Documents\\Cake guru\\POS app\\test-results\\integrated\\01f3e24f9dc6478898b605e8d7b4b36e\\original-dashboard.png"
 }

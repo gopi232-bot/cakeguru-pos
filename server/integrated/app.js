@@ -8,6 +8,18 @@ import { effectiveAccess } from '../next/service.js';
 import { contextMiddleware,requestContext } from '../platform/context.js';
 
 const publicRoot=fileURLToPath(new URL('../../public/',import.meta.url));
+// Original-API writes this host still accepts: configuration and master data only. Anything that takes money, moves stock,
+// creates or changes a transaction, or sends to a customer/provider is not listed, so it is refused (including routes added later).
+const LEGACY_WRITE_ALLOW=[
+  /^\/auth\/(account\/[a-z0-9/-]+|dash\/login|dash\/logout|logout|outlet|my-pin)$/,
+  /^\/backups$/,/^\/settings$/,/^\/staff(\/\d+)?$/,/^\/devices\/(code|\d+\/(outlet|revoke))$/,/^\/time-entries(\/\d+)?$/,/^\/time\/me$/,
+  /^\/products(\/\d+)?$/,/^\/bundles(\/\d+)?$/,/^\/(bundle|cake)-price$/,/^\/cake-(?!orders\b|kitchen\b)[a-z-]+(\/\d+)?(\/(exclusions|reorder))?$/,
+  /^\/(departments|discount-codes|dispatch-slots|kitchen-counters|seasons|closures|wholesale-menus|saved-reports)(\/\d+)?$/,/^\/saved-reports\/\d+\/run$/,
+  /^\/customers(\/\d+)?$/,/^\/customers\/\d+\/(addresses|menus|portal-users)$/,/^\/addresses\/\d+$/,/^\/portal-users\/\d+$/,
+  /^\/wholesale\/\d+\/standing$/,/^\/standing-orders\/\d+$/,
+  /^\/outlets(\/\d+)?$/,/^\/outlets\/\d+\/(copy-menu|menu)$/,/^\/outlets\/prices$/,
+];
+export const legacyWriteAllowed=(method,path)=>['GET','HEAD','OPTIONS'].includes(method)||LEGACY_WRITE_ALLOW.some(re=>re.test(path));
 const authError=(res,message='Please sign in')=>res.status(401).json({error:message,code:'AUTH'});
 export function createDashboardApp({workflowDb,legacyDb,legacyApp,workflowOptions={}}){
   const app=express(),workflows=createApp(workflowDb,{...workflowOptions,restrictProduction:true});
@@ -80,11 +92,16 @@ export function createDashboardApp({workflowDb,legacyDb,legacyApp,workflowOption
     const json=res.json.bind(res);res.json=data=>{if(res.statusCode<400&&data?.user)res.append('Set-Cookie','cg_next=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return json(data);};next();
   });
   app.use('/api',(req,res,next)=>{
-    if(!['GET','HEAD','OPTIONS'].includes(req.method)&&/^\/(?:orders|cake-orders|cake-kitchen|payments|payment-requests)(?:\/|$)/.test(req.path))return res.status(403).json({error:'Earlier orders are read-only here. Use the billing, cashier or Finance workflow for new transactions.',code:'WORKFLOW_REQUIRED'});
+    // Only the original dashboard talks to the original API here; the till keeps its own host. Browsers share cookies
+    // across ports, so a till session from :3000 would otherwise work on this host too.
+    if(req.get('x-cg-app')!=='dash')return res.status(403).json({error:'This host serves the dashboard only. Use the billing workflow or the original till.',code:'DASHBOARD_ONLY'});
     if(/^\/uploads(?:\/|$)/.test(req.path))return res.status(403).json({error:'Image uploads are excluded from this implementation'});
     if(/^\/inv(?:\/|$)/.test(req.path))return res.status(403).json({error:'The production workspace requires an explicitly assigned manager login',code:'MANAGER_ONLY'});
+    if(!legacyWriteAllowed(req.method,req.path))return res.status(403).json({error:'Earlier records are read-only here. Use the billing, cashier, Finance or manager workflow for money, stock and transactions.',code:'WORKFLOW_REQUIRED'});
     next();
   });
+  // Payment-provider callbacks belong to the workflow (/webhooks); never let them write to the original database here.
+  app.use('/razorpay',(req,res)=>res.status(403).json({error:'Provider callbacks are handled by the workflow',code:'WORKFLOW_REQUIRED'}));
   app.use(legacyApp);
   app.use((err,req,res,next)=>{if(res.headersSent)return next(err);console.error(JSON.stringify({event:'dashboard.failed',code:err.code||'UNEXPECTED'}));res.status(500).json({error:'Dashboard request failed'});});
   return app;
