@@ -20,10 +20,10 @@ const record=text=>{checks.push(text);console.log('PASS: '+text);};
 try{
   await db.migrate();const hash=await passwordHash(password);
   const staff=async(login,admin=false)=>(await db.pool.query('INSERT INTO staff(login,name,password_hash,is_admin) VALUES($1,$1,$2,$3) RETURNING *',[login,hash,admin])).rows[0];
-  const owner=await staff('owner',true),biller=await staff('biller'),purchase=await staff('purchaser'),production=await staff('producer');
+  const owner=await staff('owner',true),biller=await staff('biller'),purchase=await staff('purchaser'),production=await staff('producer'),payer=await staff('payer');
   const setup=await db.transaction(c=>service.setup(c,owner,{name:'Synthetic HO',outlets:[{code:'S',name:'Synthetic shop',kind:'shop'},{code:'K',name:'Synthetic kitchen',kind:'kitchen'}]},randomUUID()));
   const [shop,kitchen]=setup.outlets;
-  for(const [user,role,outlet] of [[biller,'biller',shop],[purchase,'purchase_manager',kitchen],[production,'production_manager',kitchen]])await db.transaction(c=>service.grant(c,owner,{userId:user.id,role,outletId:outlet.id,reason:'Synthetic integration'},randomUUID()));
+  for(const [user,role,outlet] of [[biller,'biller',shop],[purchase,'purchase_manager',kitchen],[production,'production_manager',kitchen],[payer,'finance',kitchen]])await db.transaction(c=>service.grant(c,owner,{userId:user.id,role,outletId:outlet.id,reason:'Synthetic integration'},randomUUID()));
   const finished=await db.transaction(c=>service.product(c,owner,{name:'Synthetic cake',rateCents:10000,taxBps:0,unit:'kg',trackStock:false},randomUUID()));
   // One synthetic earlier open order with a balance (normally offers payment, cancel and hand-over), so the read-only order dialog is exercised.
   {const oid=Number(legacyDb.prepare("INSERT INTO orders(type,status,subtotal,total,paid,pickup_date) VALUES('order','open',100,100,50,date('now','localtime'))").run().lastInsertRowid);
@@ -77,6 +77,28 @@ try{
   assert.equal(await maker.page.frameLocator('#workflow-frame').locator('#recipe').count(),1);
   const sellerProducts=await request(seller.context,'/workflows/api/products');assert.ok(!sellerProducts.data.some(p=>p.is_ingredient));
   record('Purchase Manager receives ingredients; Production Manager edits recipes; other staff and Admin are denied');
+  {// Purchase order → owner approval → goods receipt → supplier payment, all through the screens.
+    await buyer.page.reload();const bf=buyer.page.frameLocator('#workflow-frame');await bf.getByRole('heading',{name:'Purchasing',exact:true}).waitFor();
+    await bf.locator('#supplier [name=name]').fill('Synthetic Mills');await bf.locator('#supplier button.primary').click();await bf.locator('#po [name=supplierId] option',{hasText:'Synthetic Mills'}).waitFor({state:'attached'});
+    await bf.locator('#po [name=supplierId]').waitFor();
+    await bf.locator('.po-line [name=quantity]').fill('10');await bf.locator('.po-line [name=rate]').fill('40');await bf.locator('.po-line [name=gst]').fill('5');
+    await bf.locator('#po button.primary').click();await bf.getByText('Waiting for owner approval').waitFor();
+    assert.equal((await request(buyer.context,'/workflows/api/purchasing/approvals')).status,403);
+    await admin.page.locator('#nav [data-view=workflow-approvals]').click();const af=admin.page.frameLocator('#workflow-frame');
+    await af.getByRole('heading',{name:'Purchase approvals',exact:true}).waitFor();await af.getByText('₹420.00').first().waitFor();
+    await admin.page.screenshot({path:fileURLToPath(new URL('purchase-approval.png',folder)),fullPage:true});
+    await af.locator('[data-po-approve]').click();await af.getByText('No purchase orders are waiting.').waitFor();
+    await buyer.page.reload();await bf.locator('[data-po-receive]').click();
+    await bf.locator('#grn [name=supplierInvoice]').fill('SM-001');await bf.locator('.grn-line [name=expiresOn]').fill('2099-01-01');
+    await bf.locator('#grn button.primary').click();await bf.getByText('Fully received').waitFor();await bf.getByText('11 kg').waitFor();
+    await buyer.page.screenshot({path:fileURLToPath(new URL('purchasing.png',folder)),fullPage:true});
+    const finance=await login('payer');const ff=finance.page.frameLocator('#workflow-frame');await ff.getByRole('heading',{name:'Finance exceptions'}).waitFor();
+    await ff.locator('p',{hasText:'Synthetic Mills · due ₹420.00'}).waitFor();
+    await ff.locator('#supplier-pay [name=amount]').fill('500');await ff.locator('#supplier-pay [name=reference]').fill('UTR-SYNTH-1');await ff.locator('#supplier-pay button.primary').click();
+    await ff.getByText(/more than the 420.00 due/).waitFor();
+    await ff.locator('#supplier-pay [name=amount]').fill('420');await ff.locator('#supplier-pay button.primary').click();await ff.locator('p',{hasText:/SPAY\/K\//}).waitFor();
+    const left=await request(finance.context,'/workflows/api/purchasing?outletId='+kitchen.id);assert.equal(Number(left.data.suppliers[0].due_cents),0);
+    record('Purchase Manager raises a PO, owner approves it, goods are received into stock, Finance pays the supplier (overpayment refused)');}
   assert.deepEqual(errors,[]);record('No browser JavaScript errors');
   await writeFile(new URL('../docs/integrated-dashboard-evidence.json',import.meta.url),JSON.stringify({at:new Date().toISOString(),scope:'Disposable synthetic databases; no customer records, real payments or messages',passed:true,checks,screenshot:fileURLToPath(new URL('original-dashboard.png',folder))},null,2)+'\n');
 }finally{

@@ -26,7 +26,7 @@ export async function command(db,actor,key,route,payload,requestId,action) {
     return result;
   });
 }
-async function number(c,outlet,kind) {
+export async function number(c,outlet,kind) {
   const location=await one(c,'SELECT code FROM outlets WHERE id=$1 AND active=true',[id(outlet)]);
   need(location,'Outlet is inactive or missing');
   const period=(await one(c,"SELECT to_char(clock_timestamp() AT TIME ZONE 'Asia/Kolkata','YYYY-MM') AS p")).p;

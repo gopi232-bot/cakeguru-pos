@@ -12,6 +12,7 @@ export const workflowNav=[
   {view:'workflow-purchasing',icon:'🧺',label:'Purchasing',roles:['purchase_manager'],target:'purchase_manager'},
   {view:'workflow-icing',icon:'🧁',label:'Cake kitchen',roles:['icing'],target:'icing'},
   {view:'workflow-receipt',icon:'🚛',label:'Outlet receipt & waste',roles:['supervisor'],target:'supervisor'},
+  {view:'workflow-approvals',icon:'✅',label:'Purchase approvals',admin:true,target:'admin',section:'purchases'},
   {view:'workflow-access',icon:'🔑',label:'Roles & access',admin:true,target:'admin',section:'staff'},
   {view:'workflow-catalog',icon:'🥐',label:'Workflow catalogue',admin:true,target:'admin',section:'products'},
   {view:'workflow-locations',icon:'🏬',label:'Workflow outlets',admin:true,target:'admin',section:'outlets'},

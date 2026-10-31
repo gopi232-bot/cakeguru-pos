@@ -286,3 +286,22 @@ Still open (unchanged unless noted):
 - Two masters for outlets and staff: original "Main shop" (GN) vs workflow Thendral Nagar / Gandhi nagar / Production unit; original Staff vs workflow Roles & access. Original Home warns that Main shop's 28 Oct day isn't closed. This is H2.
 - Done (owner's decision): "Purchase manager" lost the original Admin role (now time clock only; Owner is the only original admin). The owner created workflow login `purchase`; it holds a `purchase_manager` grant at Production unit (audited). The owner still gets no purchasing/production workspace and `/api/inv/*` returns 403.
 - Workflow totals on Home stack vertically (`grid g3` layout): cosmetic.
+
+### Purchasing workflow (31 October 2026, Claude Code)
+
+Shipped (migration 16, `server/next/purchasing.js`, screens in `public/next/app.js`):
+- Supplier master (name unique, optional GSTIN checked for format, phone). Purchase Manager or owner adds suppliers.
+- Purchase order (`PO/<outlet>/<yyyy-mm>/n`): Purchase Manager only, stock-tracked ingredients only, rate before GST and GST % per line. Starts as *pending*.
+- Owner approval: new dashboard item **Purchase approvals** (admin only). Approve, or reject with a reason. Nothing can be received until approved; the person who raises cannot approve (admins cannot raise).
+- Goods receipt (`GRN/...`) against an approved PO, with the supplier's bill number and date and an expiry per item. It refuses: more than the approved balance, a billed rate above the approved rate, and the same supplier bill number twice. Stock is added as a dated lot (`purchase:<line>`) with a stock movement. PO becomes *partial* / *received*; the Purchase Manager can short-close the rest or cancel an untouched PO with a reason.
+- Purchase return (`PRN/...`) against a goods receipt: reduces stock (that receipt's lot first) and the supplier due. Repeated partial returns add up exactly to the bill line.
+- Supplier payment (`SPAY/...`): **Finance at that outlet only** (bank, UPI, cheque, cash, reference required). Never more than the amount due (bills − returns − payments), serialised per supplier and outlet so two clerks can't overpay together.
+- Purchase register (date range): bills, GST input, returns, payments by mode, items bought. Every step is audited (`supplier.*`, `purchase.*`).
+
+Executed checks: `tests/purchasing.test.js` (6 checks: approval rules, role locks, idempotent replay, GST arithmetic, over-receipt, price ceiling, duplicate bill, exact partial returns, concurrent overpayment). `npm test` 46/46. `scripts/integrated-browser.mjs` 8/8: Purchase Manager raises a PO through the screen, owner approves in the dashboard, goods are received into stock, Finance's overpayment is refused and the exact payment clears the due. Migration 16 applied to `cg_next` after a backup in `..\POS app backups\2026-10-31-before-purchasing\`.
+
+Not done / for the owner:
+- Supplier payments need a **Finance** grant at Production unit (no one has one yet).
+- The older one-step "receive ingredients" API (no PO, no bill value) still exists for the production screen in non-restricted mode; the Purchase Manager screen no longer offers it.
+- Not yet: the GST split into CGST/SGST/IGST, supplier credit notes, TDS, and opening supplier balances from the original app's purchase module (that's H2 data migration).
+- Not verified with real users' sign-ins (synthetic data only).

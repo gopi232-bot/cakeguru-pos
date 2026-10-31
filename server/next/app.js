@@ -11,6 +11,7 @@ import { erase,correct,incident,incidentEvent,retentionSweep } from './privacy-l
 import { dispatchMany,reportDiscrepancy,approveDiscrepancy } from './logistics.js';
 import { localMfaKey,manageMfa,verifyMfa } from './mfa.js';
 import { recipe,ingredientReceipt } from './manufacturing.js';
+import { supplier,createOrder,decideOrder,closeOrder,receiveGoods,returnGoods,paySupplier,purchasing,approvals,purchaseReport } from './purchasing.js';
 import { requestExport,exportAccess } from './exports.js';
 import { paymentConfig,startIntent,acceptWebhook,collectIntent,recoverIntent,verifyCheckout } from './payments.js';
 import { createMetrics } from './metrics.js';
@@ -160,6 +161,16 @@ export function createApp(db,{mfaKey=localMfaKey(),payments=paymentConfig(),mess
   mutate('/api/products','post',(c,u,b,r)=>service.product(c,u,b,r));
   mutate('/api/recipes','post',(c,u,b,r)=>recipe(c,u,b,r));
   mutate('/api/ingredients/receipts','post',(c,u,b,r)=>ingredientReceipt(c,u,b,r));
+  mutate('/api/suppliers','post',(c,u,b,r)=>supplier(c,u,b,r));
+  mutate('/api/purchase-orders','post',(c,u,b,r)=>createOrder(c,u,b,r));
+  mutate('/api/purchase-orders/:id/decision','post',(c,u,b,r,req)=>decideOrder(c,u,req.params.id,b,r));
+  mutate('/api/purchase-orders/:id/close','post',(c,u,b,r,req)=>closeOrder(c,u,req.params.id,b,r));
+  mutate('/api/purchase-orders/:id/receive','post',(c,u,b,r,req)=>receiveGoods(c,u,req.params.id,b,r));
+  mutate('/api/purchase-bills/:id/return','post',(c,u,b,r,req)=>returnGoods(c,u,req.params.id,b,r));
+  mutate('/api/supplier-payments','post',(c,u,b,r)=>paySupplier(c,u,b,r));
+  app.get('/api/purchasing',handle(async(req,res)=>res.json(await db.transaction(c=>purchasing(c,req.user,req.query.outletId)))));
+  app.get('/api/purchasing/approvals',handle(async(req,res)=>res.json(await db.transaction(c=>approvals(c,req.user)))));
+  app.get('/api/purchasing/report',handle(async(req,res)=>res.json(await db.transaction(c=>purchaseReport(c,req.user,req.query.outletId,req.query.from,req.query.to)))));
   mutate('/api/privacy/notices','post',(c,u,b,r)=>privacy.publish(c,u,b,r));
   mutate('/api/privacy/requests','post',(c,u,b,r)=>privacy.open(c,u,b,r));
   mutate('/api/privacy/requests/:id/actions','post',(c,u,b,r,req)=>privacy.update(c,u,req.params.id,b,r));
