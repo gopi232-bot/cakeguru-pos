@@ -6533,7 +6533,9 @@ app.get('/api/report-runs/:id/xlsx', (req, res) => {
 function zReport(id) {
   const s = db.prepare('SELECT * FROM drawer_sessions WHERE id = ?').get(id);
   if (!s) throw new HttpError(404, 'Drawer session not found');
-  const pays = db.prepare(`SELECT p.*, o.type FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.drawer_session_id = ?`).all(id);
+  const pays = db.prepare(`SELECT p.*, o.type, o.fulfilled_at FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.drawer_session_id = ?`).all(id);
+  // An advance is money taken on a pre-order before it is handed over: it is not a sale until the handover bill.
+  const isAdvance = p => p.type === 'order' && p.amount > 0 && (!p.fulfilled_at || p.created_at < p.fulfilled_at);
   const moves = db.prepare('SELECT * FROM drawer_movements WHERE session_id = ? ORDER BY id').all(id);
   const byMethod = [...pays.reduce((m, p) => {
     const x = m.get(p.method) || { method: p.method.toUpperCase(), count: 0, taken: 0, refunded: 0 };
@@ -6543,16 +6545,20 @@ function zReport(id) {
   const cashPays = pays.filter(p => p.method === 'cash');
   const cash = {
     float: s.opening_float,
-    sales: round2(cashPays.filter(p => p.amount > 0).reduce((a, p) => a + p.amount, 0)),
+    sales: round2(cashPays.filter(p => p.amount > 0 && !isAdvance(p)).reduce((a, p) => a + p.amount, 0)),
+    advances: round2(cashPays.filter(isAdvance).reduce((a, p) => a + p.amount, 0)),
     refunds: round2(-cashPays.filter(p => p.amount < 0).reduce((a, p) => a + p.amount, 0)),
     paid_in: round2(moves.filter(m => m.kind === 'paid_in').reduce((a, m) => a + m.amount, 0)),
     paid_out: round2(moves.filter(m => m.kind === 'paid_out').reduce((a, m) => a + m.amount, 0)),
   };
-  cash.expected = round2(cash.float + cash.sales - cash.refunds + cash.paid_in - cash.paid_out);
+  cash.expected = round2(cash.float + cash.sales + cash.advances - cash.refunds + cash.paid_in - cash.paid_out);
+  const advances = { received: round2(pays.filter(isAdvance).reduce((a, p) => a + p.amount, 0)) };
+  advances.adjusted = round2(db.prepare(`SELECT COALESCE(SUM(p.amount),0) AS n FROM orders o JOIN payments p ON p.order_id = o.id
+    WHERE o.type = 'order' AND o.outlet_id = ? AND o.fulfilled_at >= ? AND o.fulfilled_at <= COALESCE(?, datetime('now','localtime')) AND p.created_at < o.fulfilled_at AND p.amount > 0`).get(s.outlet_id, s.opened_at, s.closed_at).n);
   const orderIds = [...new Set(pays.map(p => p.order_id))];
   const tax = orderIds.length ? db.prepare(`SELECT COALESCE(SUM(tax),0) AS tax, COALESCE(SUM(discount),0) AS discounts FROM orders WHERE id IN (${orderIds.map(() => '?').join(',')}) AND type = 'sale' AND status != 'cancelled'`).get(...orderIds) : { tax: 0, discounts: 0 };
   return {
-    ...s, counts: s.counts ? JSON.parse(s.counts) : null, by_method: byMethod, cash, movements: moves,
+    ...s, counts: s.counts ? JSON.parse(s.counts) : null, by_method: byMethod, cash, movements: moves, advances,
     transactions: orderIds.length, tax: tax.tax, discounts: tax.discounts,
     difference: s.counted_cash != null ? round2(s.counted_cash - (s.expected_cash ?? cash.expected)) : null,
     counted: s.counted_cash,

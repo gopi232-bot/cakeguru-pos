@@ -283,9 +283,9 @@ async function biller(){
 
   const [stock,menu]=await Promise.all([api(`/stock?outletId=${state.outlet}`),api(`/menu?outletId=${state.outlet}`)]);state.menu=menu;
 
-  $('#workspace').innerHTML=`<h1>Billing</h1><div class="row"><button id="new-sale">New Sale</button><button id="new-cake">Cake Builder</button></div><section class="card"><h2 id="order-title">New sale</h2><div id="order-form"></div></section><section class="card"><h2>Open order / final weight / print</h2>${form('lookup',field('orderId','Order reference','text','','required'),'Open order')}<div id="order-detail"></div></section><h2>Outlet stock</h2><div class="grid">${stock.filter(p=>!p.is_ingredient).map(p=>`<article class="card"><strong>${esc(p.name)}</strong><p>${p.track_stock?`${Number(p.eligible_available_milli)/1000} ${esc(p.unit)} available`:'Made to order'}</p></article>`).join('')}</div>`;
+  $('#workspace').innerHTML=`<h1>Billing</h1><div class="row"><button id="new-sale">New Sale</button><button id="new-cake">Cake Builder</button></div><section class="card"><h2 id="order-title">New sale</h2><div id="order-form"></div></section><section class="card"><h2>Find order · cake pickup · print</h2>${form('lookup',field('orderId','Order number or customer mobile','search','','required minlength="3"'),'Find order')}<div id="order-detail"></div></section><h2>Outlet stock</h2><div class="grid">${stock.filter(p=>!p.is_ingredient).map(p=>`<article class="card"><strong>${esc(p.name)}</strong><p>${p.track_stock?`${Number(p.eligible_available_milli)/1000} ${esc(p.unit)} available`:'Made to order'}</p></article>`).join('')}</div>`;
 
-  function orderForm(kind){$('#order-title').textContent=kind==='cake'?'Cake Builder · Save Quote':'New Sale';$('#order-form').innerHTML=form('quote',field('customerLabel','Customer / walk-in reference','text','Walk-in','required')+productSelect()+field('quantity',kind==='cake'?'Estimated weight in kg':'Quantity','number','1','min="0.001" step="0.001" required')+(kind==='cake'?field('agreedAdvance','Agreed advance (minimum 25% of estimated total)','number','','min="0.01" step="0.01" required')+field('preparationDate','Preparation date','date',localDate(),'required')+field('deliveryDate','Delivery date','date',localDate(),'required')+select('kitchenId','Assigned kitchen',state.outlets.filter(o=>o.kind==='kitchen').map(o=>[o.id,o.name]))+'<label>Chef instructions<textarea name="instructions" maxlength="2000"></textarea></label>':'')+'<label><span><input type="checkbox" name="whatsapp"> Customer opted in to WhatsApp updates</span></label>',kind==='cake'?'Save Quote':'Issue invoice');
+  function orderForm(kind,held=null){$('#order-title').textContent=(kind==='cake'?'Cake Builder · Save Quote':'New Sale')+(held?` · resumed bill for ${held.label}`:'');$('#order-form').innerHTML=form('quote',field('customerLabel',kind==='cake'?'Customer name':'Customer / walk-in reference','text',kind==='cake'?'':'Walk-in','required')+field('customerMobile',kind==='cake'?'Customer mobile (10 digits)':'Customer mobile (optional)','tel','',`${kind==='cake'?'required ':''}inputmode="numeric" pattern="(\\+91|0)?[6-9][0-9]{9}" title="10-digit mobile number"`)+productSelect()+field('quantity',kind==='cake'?'Estimated weight in kg':'Quantity','number','1','min="0.001" step="0.001" required')+(kind==='cake'?field('agreedAdvance','Agreed advance (minimum 25% of estimated total)','number','','min="0.01" step="0.01" required')+field('preparationDate','Preparation date','date',localDate(),'required')+field('deliveryDate','Delivery date','date',localDate(),'required')+select('kitchenId','Assigned kitchen',state.outlets.filter(o=>o.kind==='kitchen').map(o=>[o.id,o.name]))+'<label>Chef instructions<textarea name="instructions" maxlength="2000"></textarea></label>':'')+'<label><span><input type="checkbox" name="whatsapp"> Customer opted in to WhatsApp updates</span></label>',kind==='cake'?'Save Quote':'Issue invoice');
 
     if(kind==='cake')$('#quote > label [name=productId]').innerHTML=menuItems().filter(p=>p.unit==='kg').map(p=>`<option value="${esc(p.id)}">${esc(p.name)} - ${money(p.rate_cents)}/kg</option>`).join('');
     const notices=(state.notices||[]).filter(n=>n.purposes.includes('order_updates'));
@@ -303,7 +303,7 @@ async function biller(){
 
     if(kind==='cake')$('#extra-lines').insertAdjacentHTML('beforebegin',field('flavour','Flavour')+field('shape','Shape')+field('icing','Icing / finish')+field('cakeMessage','Message on cake','text','','maxlength="300"')+field('deliveryTime','Handover time','time'));
 
-    bind('quote',async(b,key)=>{const result=await api('/orders',{outletId:state.outlet,kind,customerLabel:b.customerLabel,whatsappOptIn:b.whatsapp==='on',customerPhone:b.customerPhone,noticeVersion:b.noticeVersion,lines:cart(),...(kind==='cake'?{agreedAdvanceCents:cents(b.agreedAdvance),preparationDate:b.preparationDate,deliveryDate:b.deliveryDate,kitchenId:b.kitchenId||null,details:{instructions:b.instructions,flavour:b.flavour,shape:b.shape,icing:b.icing,cakeMessage:b.cakeMessage,deliveryTime:b.deliveryTime}}:{})},key);if(kind==='sale')await api(`/orders/${result.order.id}/issue`,{version:result.order.version},result.order.id);await showOrder(result.order.id);if(result.preferences)$('#order-detail').insertAdjacentHTML('beforeend',`<p>Customer preference link: <a href="${esc(result.preferences.withdrawalPath)}" target="_blank" rel="noopener">Stop optional updates for this order</a></p>`);});
+    bind('quote',async(b,key)=>{const result=await api('/orders',{outletId:state.outlet,kind,heldId:held?.id,customerLabel:b.customerLabel,customerMobile:b.customerMobile,whatsappOptIn:b.whatsapp==='on',customerPhone:b.customerPhone,noticeVersion:b.noticeVersion,lines:cart(),...(kind==='cake'?{agreedAdvanceCents:cents(b.agreedAdvance),preparationDate:b.preparationDate,deliveryDate:b.deliveryDate,kitchenId:b.kitchenId||null,details:{instructions:b.instructions,flavour:b.flavour,shape:b.shape,icing:b.icing,cakeMessage:b.cakeMessage,deliveryTime:b.deliveryTime}}:{})},key);if(kind==='sale')await api(`/orders/${result.order.id}/issue`,{version:result.order.version},result.order.id);const saved=await showOrder(result.order.id);if(kind==='cake')printOrder(saved);if(result.preferences)$('#order-detail').insertAdjacentHTML('beforeend',`<p>Customer preference link: <a href="${esc(result.preferences.withdrawalPath)}" target="_blank" rel="noopener">Stop optional updates for this order</a></p>`);});
 
     if(kind==='cake'){
 
@@ -315,9 +315,32 @@ async function biller(){
 
     }
 
+    // Who the order is for comes first on the form.
+    $('#quote').prepend($('#quote [name=customerLabel]').closest('label'),$('#quote [name=customerMobile]').closest('label'));
+
+    // Hold keeps what is typed so far; any biller at this outlet can finish it later. Nothing is billed or reserved.
+    $('#quote button.primary').insertAdjacentHTML('beforebegin','<button type="button" id="hold-bill">Hold bill</button>');
+    $('#hold-bill').onclick=async()=>{try{const fields=Object.fromEntries([...new FormData($('#quote'))].filter(([k])=>!['productId','quantity'].includes(k)));
+      const lines=[{productId:$('#quote > label [name=productId]').value,quantity:$('#quote > label [name=quantity]').value},...Array.from(document.querySelectorAll('.cart-line'),row=>({productId:row.querySelector('[name=productId]').value,quantity:row.querySelector('[name=quantity]').value}))];
+      if(held)await api(`/held-bills/${held.id}/delete`,{reason:'Held again with changes'});
+      await api('/held-bills',{outletId:state.outlet,kind,label:fields.customerLabel,payload:{fields,lines}});message(`Bill held for ${fields.customerLabel||'walk-in'}`);orderForm(kind);}catch(e){message(e.message,true);}};
+    if(held){
+      const {fields={},lines=[]}=held.payload;
+      for(const [k,v] of Object.entries(fields)){const el=$('#quote').querySelector(`[name="${k}"]`);if(!el)continue;if(el.type==='checkbox')el.checked=v==='on';else el.value=v;}
+      lines.forEach((l,i)=>{if(i)$('#add-line').click();const row=i?$('#extra-lines').lastElementChild:null;(row?row.querySelector('[name=productId]'):$('#quote > label [name=productId]')).value=l.productId;(row?row.querySelector('[name=quantity]'):$('#quote > label [name=quantity]')).value=l.quantity;});
+      $('#quote').dispatchEvent(new Event('input'));
+    }
+
   }
 
-  $('#new-sale').onclick=()=>orderForm('sale');$('#new-cake').onclick=()=>orderForm('cake');orderForm('sale');bind('lookup',b=>showOrder(b.orderId));
+  $('#new-sale').onclick=()=>orderForm('sale');$('#new-cake').onclick=()=>orderForm('cake');orderForm('sale');
+  bind('lookup',async b=>{if(/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(b.orderId.trim()))return showOrder(b.orderId.trim());const rows=await api('/order-search?'+new URLSearchParams({outletId:state.outlet,q:b.orderId}));if(rows.length===1)return showOrder(rows[0].id);
+    $('#order-detail').innerHTML=rows.length?`<div class="grid">${rows.map(o=>`<button class="card" data-open-order="${o.id}"><strong>${esc(o.invoice_number||o.advance_number)}</strong><p>${esc(o.customer_label)}${o.customer_mobile?' · '+esc(o.customer_mobile):''}</p><small>${o.kind==='cake'?`Cake · deliver ${esc(o.delivery_date||'')} ${esc(o.delivery_time||'')}`:'Sale'} · ${esc(o.fulfilled_at?'Handed over':o.state)}</small></button>`).join('')}</div>`:'<p>No order matches that number or mobile.</p>';
+    document.querySelectorAll('[data-open-order]').forEach(btn=>btn.onclick=()=>showOrder(btn.dataset.openOrder));});
+  $('#new-cake').insertAdjacentHTML('afterend','<button id="held">Held bills</button>');
+  $('#held').onclick=async()=>{try{const rows=await api(`/held-bills?outletId=${state.outlet}`);$('#order-detail').innerHTML=`<h2>Held bills</h2><div class="grid">${rows.map(h=>`<article class="card"><strong>${esc(h.label)}</strong><p>${h.kind==='cake'?'Cake order':'Sale'} · held ${esc(new Date(h.held_at).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))} by ${esc(h.held_by)}</p><button data-resume="${h.id}">Resume</button> <button data-drop="${h.id}">Delete</button></article>`).join('')||'<p>No held bills.</p>'}</div>`;
+    document.querySelectorAll('[data-resume]').forEach(btn=>btn.onclick=()=>{const h=rows.find(r=>r.id===btn.dataset.resume);orderForm(h.kind,h);$('#order-title').scrollIntoView();});
+    document.querySelectorAll('[data-drop]').forEach(btn=>btn.onclick=async()=>{const reason=prompt('Why delete this held bill?');if(!reason)return;try{await api(`/held-bills/${btn.dataset.drop}/delete`,{reason});$('#held').click();}catch(e){message(e.message,true);}});}catch(e){message(e.message,true);}};
 
   $('#new-sale').insertAdjacentHTML('beforebegin','<button id="today">Today</button>');
 
@@ -327,26 +350,38 @@ async function biller(){
 
 async function showOrder(orderId){
 
-  const detail=await api(`/orders/${orderId}`),o=detail.order;
+  const detail=await api(`/orders/${orderId}`),o=detail.order,inv=detail.invoice,paid=Number(detail.paidCents||0),requested=Number(detail.advanceDocument?.amount_cents||0);
+  const due=inv?Number(inv.total_cents)-Number(inv.credit_cents)-paid:null;
+  const status=o.state==='cancelled'?'Cancelled':o.fulfilled_at?'Handed over':inv?(due>0?`Balance ${money(due)} to collect at the cashier`:due<0?`Advance was more than the bill: the cashier returns ${money(-due)}`:'Fully paid'):o.kind==='cake'?(paid>=requested?`Advance paid ${money(paid)}`:`Advance ${money(requested-paid)} still to pay at the cashier`):'';
+  const kitchen={waiting:'not started in the kitchen',inprogress:'being decorated',prepared:'ready in the kitchen'}[o.preparation_state]||'';
 
-  $('#order-detail').innerHTML=`<p>Order reference: ${esc(o.id)}</p><p>State: ${esc(o.state)} · Estimate ${money(o.estimated_cents)}</p>${detail.invoice?`<p>Invoice ${esc(detail.invoice.number)} · ${money(detail.invoice.total_cents)}</p>`:''}${detail.advanceDocument?`<p>Advance estimate ${esc(detail.advanceDocument.number)} · requested ${money(detail.advanceDocument.amount_cents)}</p>`:''}<button id="print-order">Print document</button>${o.kind==='cake'&&!detail.invoice?form('weight',detail.lines.filter(l=>l.unit==='kg').map(l=>field(l.id,`${l.name} finished weight (kg)`,'number','','min="0.001" step="0.001" required')).join(''),'Issue actual-weight invoice'):''}`;
+  $('#order-detail').innerHTML=`<h2>${esc(inv?.number||detail.advanceDocument?.number||'')}</h2><p>${esc(o.customer_label)}${o.customer_mobile?' · '+esc(o.customer_mobile):''}</p>${o.kind==='cake'?`<p>Deliver ${esc(o.delivery_date||'')} ${esc(o.details.deliveryTime||'')} · ${esc(kitchen)}${o.arrived_at?' · received at the shop':''}</p>`:''}<p>${inv?`Bill ${money(inv.total_cents)} · paid ${money(paid)}`:`Estimate ${money(o.estimated_cents)} · paid ${money(paid)}`}</p><p><b>${esc(status)}</b></p><button id="print-order">Print</button>${o.kind==='cake'&&!inv&&o.state!=='cancelled'?'<h3>Cake pickup: final bill</h3>'+form('weight',detail.lines.filter(l=>l.unit==='kg').map(l=>field(l.id,`${l.name}: weight on the scale (kg) · booked ${Number(l.qty_milli)/1000} kg at ${money(l.rate_cents)}/kg`,'number','','min="0.001" step="0.001" required')).join('')+'<div id="pickup-extras"></div><button type="button" id="pickup-add">Add item (candles, knife…)</button>','Issue final bill'):''}`;
 
   $('#order-detail').insertAdjacentHTML('beforeend',`<p><a href="${WORKFLOW_ROOT}/api/orders/${o.id}/document">Download order form PDF</a></p>`);
   $('#print-order').onclick=async()=>{try{detail.preferences=await api(`/orders/${o.id}/preferences-link`,{});printOrder(detail);}catch(e){message(e.message,true);}};
 
-  bind('weight',async(b,k)=>{const weights=Object.fromEntries(Object.entries(b).map(([line,kg])=>[line,milli(kg)]));await api(`/orders/${o.id}/issue`,{version:o.version,weights},k);await showOrder(o.id);});
+  if($('#pickup-add'))$('#pickup-add').onclick=()=>{$('#pickup-extras').insertAdjacentHTML('beforeend',`<fieldset class="pickup-extra">${productSelect()}${field('quantity','Quantity','number','1','min="0.001" step="0.001" required')}<button type="button" class="remove-line">Remove</button></fieldset>`);const row=$('#pickup-extras').lastElementChild;row.querySelector('.remove-line').onclick=()=>row.remove();};
+  // Weight-priced lines keep the booked rate; added items are charged at today's price.
+  bind('weight',async(b,k)=>{const weights=Object.fromEntries(detail.lines.filter(l=>l.unit==='kg').map(l=>[l.id,milli(b[l.id])]));const extraLines=Array.from(document.querySelectorAll('.pickup-extra'),row=>({productId:row.querySelector('[name=productId]').value,qtyMilli:milli(row.querySelector('[name=quantity]').value)}));await api(`/orders/${o.id}/issue`,{version:o.version,weights,...(extraLines.length?{extraLines}:{})},k);printOrder(await showOrder(o.id));});
 
-  if(detail.invoice&&!o.fulfilled_at){$('#order-detail').insertAdjacentHTML('beforeend','<button id="handover">Hand over paid order</button>');$('#handover').onclick=async()=>{try{await api(`/orders/${o.id}/handover`,{});await showOrder(o.id);message('Handover recorded');}catch(e){message(e.message,true);}};}
+  if(inv&&!o.fulfilled_at){$('#order-detail').insertAdjacentHTML('beforeend','<button id="handover">Hand over paid order</button>');$('#handover').onclick=async()=>{try{await api(`/orders/${o.id}/handover`,{});await showOrder(o.id);message('Handover recorded');}catch(e){message(e.message,true);}};}
+
+  return detail;
 
 }
 
 function printOrder(d){
 
-  const invoice=d.invoice,lines=invoice?.final_lines||d.lines,paid=Number(d.paidCents||0);
+  const o=d.order,invoice=d.invoice,lines=invoice?.final_lines||d.lines,paid=Number(d.paidCents||0),requested=Number(d.advanceDocument?.amount_cents||0);
 
   const preferences=d.preferences?new URL(d.preferences.withdrawalPath,location.origin).href:'';
+  const advancePaid=invoice?(d.receipts||[]).filter(r=>r.created_at<invoice.issued_at).reduce((n,r)=>n+Number(r.amount_cents),0):0;
+  const advanceDone=paid>0&&paid>=requested;
+  const labels={flavour:'Flavour',shape:'Shape',icing:'Finish',cakeMessage:'Message on cake'};
+  const cake=o.kind==='cake'?`<p>Delivery ${esc(o.delivery_date||'')} ${esc(o.details.deliveryTime||'')}${Object.keys(labels).filter(k=>o.details[k]).map(k=>`<br>${labels[k]}: ${esc(o.details[k])}`).join('')}</p>`:'';
+  const due=Number(d.outstandingCents||0);
 
-  print(`<h1>${invoice?'Tax Invoice':'Advance Receipt / Estimate'}</h1><p>${esc(invoice?.number||d.advanceDocument?.number)}</p><p>Order: ${esc(d.order.id)}<br>Customer: ${esc(d.order.customer_label)}</p><table><tr><th>Product</th><th>Quantity / weight</th><th>Amount</th></tr>${lines.map(l=>`<tr><td>${esc(l.name)}</td><td>${Number(l.qty_milli)/1000} ${esc(l.unit)}</td><td>${money(l.total_cents)}</td></tr>`).join('')}</table>${invoice?`<p>Taxable value ${money(invoice.net_cents)} · GST ${money(invoice.tax_cents)}<br>Total ${money(invoice.total_cents)} · Finance credits ${money(invoice.credit_cents)}<br>Net paid ${money(paid)} · Balance ${money(d.outstandingCents)}</p>`:`<p>Estimated total ${money(d.order.estimated_cents)}<br>Advance requested ${money(d.advanceDocument?.amount_cents)}<br>Advance collected ${money(paid)} · ${paid?'Payment recorded':'PAYMENT PENDING — amount requested'}</p><p>This is an estimate. The actual bill will be generated based on the weight of the finished product at handover.</p>`}<p>${esc(d.order.details.instructions||'')}</p>${preferences?`<p>Optional order updates can be stopped at:<br>${esc(preferences)}</p>`:''}`);
+  print(`<h1>${invoice?'Tax Invoice':advanceDone?'Advance receipt – PAID':'Advance payment slip'}</h1><h2>${esc(invoice?.number||d.advanceDocument?.number)}</h2><p>Customer: ${esc(o.customer_label)}${o.customer_mobile?`<br>Mobile: ${esc(o.customer_mobile)}`:''}</p>${cake}<table><tr><th>Product</th><th>Quantity / weight</th><th>Amount</th></tr>${lines.map(l=>`<tr><td>${esc(l.name)}</td><td>${Number(l.qty_milli)/1000} ${esc(l.unit)}</td><td>${money(l.total_cents)}</td></tr>`).join('')}</table>${invoice?`<p>Taxable value ${money(invoice.net_cents)} · GST ${money(invoice.tax_cents)}<br>Total ${money(invoice.total_cents)}${Number(invoice.credit_cents)?` · credits ${money(invoice.credit_cents)}`:''}${advancePaid?`<br>Advance already paid ${money(advancePaid)}`:''}<br>Paid ${money(paid)} · ${due>0?`<b>Balance to pay ${money(due)}</b>`:due<0?`<b>To return to the customer ${money(-due)}</b>`:'Fully paid'}</p>`:`<p>Estimated total ${money(o.estimated_cents)}</p>${advanceDone?`<p><b>Advance received ${money(paid)}</b><br>The balance is paid at pickup, on the actual weight.</p>`:`<p><b>Advance to pay ${money(requested-paid)}</b><br>Please pay at the cashier, quoting the order number above.</p>`}<p>This is an estimate. The final bill uses the weight of the finished cake at pickup.</p>`}<p>${esc(o.details.instructions||'')}</p>${preferences?`<p>Optional order updates can be stopped at:<br>${esc(preferences)}</p>`:''}`);
 
 }
 
@@ -354,17 +389,23 @@ async function queue(){
 
   const finance=state.view==='finance',tiles=await api(`/queue?outletId=${state.outlet}&role=${finance?'finance':'cashier'}`);
 
-  $('#workspace').innerHTML=`<h1>${finance?'Finance exceptions':'Pending payments'}</h1><p>${finance?'Finance only: refunds and issued unpaid-invoice cancellation.':'Select invoice/advance number, confirm mode and save collection. Paid tiles leave this queue.'}</p>${field('search','Find by invoice / advance number','search')}<div id="tiles" class="grid"></div><section id="selected" class="card"></section>${finance?`<h2>Refund by order reference</h2>${form('refund',field('orderId','Order reference','text','','required')+select('method','Refund paid through',[['cash','Cash'],['upi','UPI'],['card','Card'],['bank','Bank']])+field('amount','Refund in INR','number','','required min="0.01" step="0.01"')+field('reason','Reason','text','','required'),'Record manual refund')}`:''}`;
+  $('#workspace').innerHTML=`<h1>${finance?'Finance exceptions':'Pending payments'}</h1><p>${finance?'Finance only: refunds and issued unpaid-invoice cancellation.':'Select invoice/advance number, confirm mode and save collection. Paid tiles leave this queue.'}</p>${field('search','Find by order number, name or mobile','search')}<div id="tiles" class="grid"></div><section id="selected" class="card"></section>${finance?`<h2>Refund by order reference</h2>${form('refund',field('orderId','Order reference','text','','required')+select('method','Refund paid through',[['cash','Cash'],['upi','UPI'],['card','Card'],['bank','Bank']])+field('amount','Refund in INR','number','','required min="0.01" step="0.01"')+field('reason','Reason','text','','required'),'Record manual refund')}`:''}`;
 
-  function draw(){const term=$('[name=search]').value.toLowerCase();$('#tiles').innerHTML=tiles.filter(t=>t.number.toLowerCase().includes(term)).map(t=>`<button class="card" data-order="${t.order_id}"><strong>${esc(t.number)}</strong><p>${esc(t.customer_label)}</p><div class="amount">${money(t.outstanding_cents)}</div><small>${esc(t.biller)} · ${esc(t.document_type)}</small></button>`).join('')||'<p>No matching pending payments.</p>';document.querySelectorAll('[data-order]').forEach(btn=>btn.onclick=()=>choose(tiles.find(t=>t.order_id===btn.dataset.order)));}
+  function draw(){const term=$('[name=search]').value.toLowerCase();$('#tiles').innerHTML=tiles.filter(t=>[t.number,t.customer_label,t.customer_mobile].some(v=>String(v||'').toLowerCase().includes(term))).map(t=>`<button class="card" data-order="${t.order_id}"><strong>${esc(t.number)}</strong><p>${esc(t.customer_label)}${t.customer_mobile?' · '+esc(t.customer_mobile):''}</p><div class="amount">${money(t.outstanding_cents)}</div><small>${esc(t.biller)} · ${t.document_type==='advance'?'Cake advance':'Bill'}</small></button>`).join('')||'<p>No matching pending payments.</p>';document.querySelectorAll('[data-order]').forEach(btn=>btn.onclick=()=>choose(tiles.find(t=>t.order_id===btn.dataset.order)));}
 
   async function choose(tile){$('#selected').innerHTML=`<h2>${esc(tile.number)}</h2><p>Outstanding ${money(tile.outstanding_cents)}</p>${finance?form('cancel',field('reason','Cancellation reason','text','','required'),'Cancel unpaid document'):form('collect',select('method','Payment mode',[['cash','Cash'],['upi','UPI'],['card','Card'],['bank','Bank']])+field('amount','Collect INR','number',Number(tile.outstanding_cents)/100,'min="0.01" step="0.01" required')+select('secondMethod','Second payment mode (optional)',[['','None'],['cash','Cash'],['upi','UPI'],['card','Card']])+field('secondAmount','Second amount INR','number','0','min="0" step="0.01"'),'Save collection')}`;
 
-    bind(finance?'cancel':'collect',async(b,key)=>{if(finance)await api(`/orders/${tile.order_id}/cancel`,{reason:b.reason},key);else {const methods=[{method:b.method,amountCents:cents(b.amount)}];if(b.secondMethod&&cents(b.secondAmount)>0)methods.push({method:b.secondMethod,amountCents:cents(b.secondAmount)});await api(`/orders/${tile.order_id}/collect`,{methods},key);}await render();});
+    bind(finance?'cancel':'collect',async(b,key)=>{if(finance)await api(`/orders/${tile.order_id}/cancel`,{reason:b.reason},key);else {const methods=[{method:b.method,amountCents:cents(b.amount)}];if(b.secondMethod&&cents(b.secondAmount)>0)methods.push({method:b.secondMethod,amountCents:cents(b.secondAmount)});await api(`/orders/${tile.order_id}/collect`,{methods},key);}await render();if(!finance&&tile.document_type==='advance')printOrder(await api(`/orders/${tile.order_id}`));});
 
   }
 
   $('#workspace').insertAdjacentHTML('afterbegin','<button id=reports>Reports and day-end</button>');$('#reports').onclick=reports;
+  if(!finance){
+    // A cake that weighed less than the advance covered: the difference goes back to the customer.
+    const excess=await api(`/excess-advances?outletId=${state.outlet}`);
+    if(excess.length){$('#selected').insertAdjacentHTML('beforebegin',`<section class="card"><h2>Return extra advance</h2>${excess.map(x=>`<p><strong>${esc(x.number)}</strong> · ${esc(x.customer_label)} · return ${money(x.excess_cents)} <select data-excess-method="${x.order_id}"><option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="bank">Bank</option></select> <button data-excess="${x.order_id}">Returned</button></p>`).join('')}</section>`);
+      document.querySelectorAll('[data-excess]').forEach(btn=>btn.onclick=async()=>{try{await api(`/orders/${btn.dataset.excess}/return-excess`,{method:document.querySelector(`[data-excess-method="${btn.dataset.excess}"]`).value});message('Recorded');await render();}catch(e){message(e.message,true);}});}
+  }
   if(finance){const discrepancies=await api(`/discrepancies?outletId=${state.outlet}`);$('#workspace').insertAdjacentHTML('beforeend',`<h2>Transfer discrepancy approvals</h2>${discrepancies.map(d=>`<section class="card"><p>Transfer ${esc(d.transfer_id)}<br>Missing/damaged ${Number(d.qty_milli)/1000}<br>${esc(d.reason)}</p>${d.approved_at?'Approved':`<button data-loss="${d.transfer_id}">Approve transit loss</button>`}</section>`).join('')||'<p>No reported discrepancies.</p>'}`);document.querySelectorAll('[data-loss]').forEach(btn=>btn.onclick=async()=>{const reason=prompt('Finance approval evidence / reason');if(!reason)return;try{await api(`/transfers/${btn.dataset.loss}/approve-loss`,{reason});await render();}catch(e){message(e.message,true);}});}
 
   $('[name=search]').oninput=draw;draw();bind('refund',async(b,key)=>{await api(`/orders/${b.orderId}/refund`,{amountCents:cents(b.amount),reason:b.reason,method:b.method},key);await render();});
@@ -388,6 +429,18 @@ async function providerPanel(finance){
     const checkout=new window.Razorpay({key:config.keyId,order_id:attempt.provider_order_id,amount:Number(attempt.amount_cents),currency:'INR',name:'Cake Guru',description:attempt.document_number,handler:async result=>{try{await api(`/payment-intents/${attempt.id}/verify`,{paymentId:result.razorpay_payment_id,signature:result.razorpay_signature});message('Payment verified. Wait for reconciliation, then save the verified collection.');await render();}catch(e){message(e.message,true);}}});checkout.open();
   }catch(e){message(e.message,true);}});
 }
+// One layout for the on-screen report, the X report (mid-day, closes nothing) and the Z report (the submitted day).
+// Cake advances are shown apart from sales: a cake counts as a sale only on the day its bill is issued.
+function reportHtml(r,title,extra=''){
+  const modes=rows=>rows?.length?rows.map(x=>`<tr><td>${esc(x.method)}</td><td>${money(x.amount_cents)}</td></tr>`).join(''):'<tr><td colspan="2">None</td></tr>';
+  const sales=r.sales||{count:r.invoices.count,amount_cents:r.invoices.total_cents};
+  return `<h2>${title}</h2>${extra}<h3>Sales (bills issued)</h3><p>Bills ${esc(r.invoices.count)} · ${money(r.invoices.total_cents)} (GST ${money(r.invoices.tax_cents)})<br>Cancelled ${esc(r.cancellations.count)} · ${money(r.cancellations.amount_cents)}<br><b>Net sales ${money(sales.amount_cents)}</b></p>
+    <h3>Cake advances (not sales)</h3><table>${modes(r.advances)}</table><p><b>Advances received ${money(r.advanceTotalCents||0)}</b><br>Advances adjusted in today's cake bills ${money(r.advancesAdjusted?.amount_cents||0)} (${esc(r.advancesAdjusted?.count||0)} cakes)<br>Advances refunded ${money(r.advanceRefunds?.amount_cents||0)}</p>
+    <h3>All money received, by mode</h3><table>${modes(r.receipts)}</table>${r.advances?`<p>Of this, on bills ${money(r.collectionsOnBillsCents)} · cake advances ${money(r.advanceTotalCents)}</p>`:''}
+    <h3>Refunds by mode</h3><table>${modes(r.refunds)}</table>
+    <p>Unpaid bills (all dates): ${esc(r.unpaid.count)} · ${money(r.unpaid.amount_cents)}${r.heldBills?`<br>Held bills still open: ${esc(r.heldBills)}`:''}</p>
+    ${r.stockDifferences?.length?`<h3>Stock count differences</h3><table>${r.stockDifferences.map(x=>`<tr><td>${esc(x.day)} ${esc(x.name)}</td><td>${Number(x.difference_milli)>0?'+':''}${Number(x.difference_milli)/1000} ${esc(x.unit)} (system ${Number(x.system_milli)/1000}, counted ${Number(x.counted_milli)/1000})</td></tr>`).join('')}</table>`:''}`;
+}
 async function reports(){
 
   clearTimeout(refresh);const finance=state.view==='finance',cashier=state.view==='cashier';
@@ -400,11 +453,13 @@ async function reports(){
 
     const days=await api('/business-days?'+new URLSearchParams({outletId:state.outlet,day:b.to}));
 
-    $('#report-result').innerHTML=`<section class="card"><h2>${esc(b.from)} to ${esc(b.to)}</h2><p>Invoices issued ${esc(result.invoices.count)} · value ${money(result.invoices.total_cents)} · GST ${money(result.invoices.tax_cents)}</p><p>Cancellations in period ${esc(result.cancellations.count)} · ${money(result.cancellations.amount_cents)}</p><h3>Collections by mode</h3>${result.receipts.map(r=>`<p>${esc(r.method)}: ${money(r.amount_cents)}</p>`).join('')||'<p>No collections.</p>'}<h3>Refunds by mode</h3>${result.refunds.map(r=>`<p>${esc(r.method)}: ${money(r.amount_cents)}</p>`).join('')||'<p>No refunds.</p>'}<p>Currently unpaid across all dates: ${esc(result.unpaid.count)} invoices · ${money(result.unpaid.amount_cents)}</p><button id="print-report">Print report</button></section>`;
+    $('#report-result').innerHTML=`<section class="card">${reportHtml(result,`${esc(b.from)} to ${esc(b.to)}`)}<button id="print-report">Print report</button> <button id="x-report">Print X report (now)</button></section>`;
+    $('#x-report').onclick=async()=>{try{const day=localDate(),now=await api('/reports?'+new URLSearchParams({outletId:state.outlet,from:day,to:day}));print(reportHtml(now,`X REPORT · ${esc(day)}`,`<p>${esc(state.outlets.find(o=>o.id===state.outlet)?.name||'')} · printed ${esc(new Date().toLocaleTimeString('en-IN'))}<br>Mid-day report: the day is not closed.</p>`));}catch(e){message(e.message,true);}};
 
     $('#print-report').onclick=()=>print($('#report-result').innerHTML.replace(/<button[^>]*>.*?<\/button>/g,''));
 
-    $('#day-result').innerHTML=`<h2>Reconciliation history</h2>${days.map(d=>`<section class="card"><strong>${esc(d.day)} · ${esc(d.state)} · revision ${d.revision}</strong><p>Opening ${money(d.opening_cents)} · expected ${d.snapshot?money(d.snapshot.expectedCashCents):'Not submitted'} · counted ${d.counted_cents===null?'Not submitted':money(d.counted_cents)} · difference ${d.snapshot?money(d.snapshot.differenceCents):'—'}</p><p>${esc(d.reason)}</p></section>`).join('')||'<p>No drawer submissions.</p>'}`;
+    $('#day-result').innerHTML=`<h2>Reconciliation history</h2>${days.map(d=>`<section class="card"><strong>${esc(d.day)} · ${esc(d.state)} · revision ${d.revision}</strong><p>Opening ${money(d.opening_cents)} · expected ${d.snapshot?money(d.snapshot.expectedCashCents):'Not submitted'} · counted ${d.counted_cents===null?'Not submitted':money(d.counted_cents)} · difference ${d.snapshot?money(d.snapshot.differenceCents):'—'}</p><p>${esc(d.reason)}</p>${d.snapshot?`<button data-z="${esc(d.day)}">Print Z report</button>`:''}</section>`).join('')||'<p>No drawer submissions.</p>'}`;
+    document.querySelectorAll('[data-z]').forEach(btn=>btn.onclick=()=>{const d=days.find(x=>x.day===btn.dataset.z),z=d.snapshot;print(reportHtml(z,`Z REPORT · ${esc(d.day)}`,`<p>${esc(state.outlets.find(o=>o.id===state.outlet)?.name||'')} · revision ${d.revision} · ${esc(d.state)}</p><p>Opening cash ${money(d.opening_cents)} · expected in drawer ${money(z.expectedCashCents)} · counted ${money(d.counted_cents)} · difference ${money(z.differenceCents)}<br><small>Cash in the drawer includes cake advances taken in cash.</small></p>`));});
 
   }
 
@@ -439,12 +494,21 @@ function recipeEditor(){
 
 }
 
+// Day-end stock count: the supervisor enters what is physically on the shelf for every stock-tracked item.
+async function stockCountCard(){
+  const sheet=await api(`/stock-count?outletId=${state.outlet}`);
+  if(!sheet.items.length){$('#workspace').insertAdjacentHTML('beforeend','<section class="card"><h2>Day-end stock count</h2><p>No items are stock-tracked here, so there is nothing to count.</p></section>');return;}
+  const qty=m=>m===null||m===undefined?'':Number(m)/1000;
+  $('#workspace').insertAdjacentHTML('beforeend',`<section class="card"><h2>Day-end stock count · ${esc(sheet.day)}</h2><p>${sheet.countedAt?`Counted at ${esc(new Date(sheet.countedAt).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))}. You can count again until the day is closed.`:'Count what is physically on the shelf at close. The cashier cannot close the day until this is done.'}</p>${sheet.state!=='open'?'<p>The day is closed.</p>':form('stock-count',`<table><tr><th>Item</th><th>System</th><th>Counted</th></tr>${sheet.items.map(i=>`<tr><td>${esc(i.name)}</td><td>${qty(i.system_milli)} ${esc(i.unit)}</td><td><input name="${i.id}" type="number" min="0" step="${i.unit==='each'?1:0.001}" value="${qty(i.counted_milli)}" required aria-label="${esc(i.name)} counted"></td></tr>`).join('')}</table>`,'Save stock count')}</section>`);
+  bind('stock-count',async(b,k)=>{const items=sheet.items.map(i=>({productId:i.id,countedMilli:Math.round(Number(b[i.id])*1000)}));const r=await api('/stock-count',{outletId:state.outlet,day:sheet.day,items},k);message(r.differences.length?`Stock saved: ${r.differences.length} item(s) differed from the system`:'Stock saved: everything matched');await render();});
+}
 async function operations(){
 
   const result=await api(`/operations?outletId=${state.outlet}`),production=['production','production_manager'].includes(state.view);
 
   $('#workspace').innerHTML=`<h1>${production?'Production and dispatch':'Outlet receipt and wastage'}</h1><div class="grid">${production?`<section class="card"><h2>Post production</h2>${form('production',productSelect()+field('quantity','Quantity / kg','number','','min="0.001" step="0.001" required')+field('madeOn','Made on','date',localDate(),'required')+field('expiresOn','Expires on','date',localDate(),'required'))}</section><section class="card"><h2>Dispatch</h2>${form('dispatch',productSelect()+select('toOutlet','Destination shop',state.outlets.filter(o=>o.kind==='shop'&&o.id!==state.outlet).map(o=>[o.id,o.name]))+field('quantity','Quantity / kg','number','','min="0.001" step="0.001" required'))}</section>`:`<section class="card"><h2>Record approved wastage</h2>${form('waste',productSelect()+field('quantity','Quantity / kg','number','','min="0.001" step="0.001" required')+field('reason','Reason','text','','required'))}</section>`}</div><h2>Transfers</h2><div class="grid">${result.transfers.map(t=>`<article class="card"><strong>${esc(state.products.find(p=>p.id===t.product_id)?.name)}</strong><p>Transfer ${esc(t.id)}</p><p>Sent ${Number(t.sent_milli)/1000} · accepted ${Number(t.received_milli)/1000} | approved transit loss ${Number(t.lost_milli||0)/1000} · ${esc(t.state)}</p>${t.to_outlet===state.outlet&&t.state!=='received'?`<button data-receive="${t.id}">Accept counted quantity</button>`:''}</article>`).join('')}</div><h2>Production labels</h2><div class="grid">${result.batches.map(b=>`<article class="card"><strong>${esc(state.products.find(p=>p.id===b.product_id)?.name)}</strong><p>Batch ${esc(b.id)}</p><p>${Number(b.qty_milli)/1000} · ${esc(b.expires_on.slice(0,10))}</p><button data-label="${b.id}">Print label</button></article>`).join('')}</div><h2>Wastage slips</h2><div class="grid">${result.waste.map(w=>`<article class="card"><strong>${esc(state.products.find(p=>p.id===w.product_id)?.name)}</strong><p>Slip ${esc(w.id)}</p><p>${Number(w.qty_milli)/1000} · ${esc(w.reason)}</p><button data-waste-print="${w.id}">Print slip</button></article>`).join('')}</div>`;
 
+  if(!production)await stockCountCard();
   if(!production){$('#workspace').insertAdjacentHTML('beforeend',`<h2>Cakes awaiting physical acceptance</h2>${result.cakes.map(o=>`<article class=card><p>${esc(o.id)} · ${esc(o.preparation_state)} · ${esc(o.delivery_date)}</p>${o.arrived_at?'Physically received':o.preparation_state==='prepared'?`<button data-arrival="${o.id}">Confirm physically received</button>`:'Awaiting preparation'}</article>`).join('')}`);document.querySelectorAll('[data-arrival]').forEach(btn=>btn.onclick=async()=>{try{await api(`/orders/${btn.dataset.arrival}/arrival`,{physicallyVerified:true});await render();}catch(e){message(e.message,true);}});}
 
   if(production){

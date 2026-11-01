@@ -38,6 +38,12 @@ export async function number(c,outlet,kind) {
 async function order(c,orderId) {
   const record=await one(c,'SELECT * FROM orders WHERE id=$1 FOR UPDATE',[id(orderId)]); need(record,'Order not found',404); return record;
 }
+// Indian mobile numbers: 10 digits starting 6–9; a +91 or 0 prefix is accepted and dropped.
+export function customerMobile(value){
+  if(value===undefined||value===null||String(value).trim()==='')return null;
+  const digits=String(value).replace(/[\s-]/g,'').replace(/^(\+91|0)/,'');
+  need(/^[6-9][0-9]{9}$/.test(digits),'Mobile number must be 10 digits starting with 6, 7, 8 or 9');return digits;
+}
 async function received(c,orderId) {
   const r=await one(c,`SELECT COALESCE((SELECT SUM(amount_cents) FROM receipts WHERE order_id=$1),0)-COALESCE((SELECT SUM(amount_cents) FROM refunds WHERE order_id=$1),0) AS amount`,[orderId]);
   return Number(r.amount);
@@ -132,10 +138,13 @@ export function createService(db) {
       }
       const total=lines.reduce((n,l)=>n+l.total,0); whole(total,'Order total',{min:1});
       need(b.kind!=='cake'||lines.some(l=>l.unit==='kg'),'A custom cake must include a weight-priced cake product');
+      const mobile=customerMobile(b.customerMobile);
+      if(b.kind==='cake'){need(mobile,"Enter the customer's 10-digit mobile number");need(b.customerLabel&&!/^walk-?in$/i.test(String(b.customerLabel).trim()),"Enter the customer's name for a cake order");}
       const advance=b.kind==='cake'?whole(b.agreedAdvanceCents,'Agreed advance',{min:1}):0;
       need(b.kind!=='cake'||(advance>=Math.ceil(total/4)&&advance<=total),'Advance must be at least 25% and no more than estimated total');
-      const o=await one(c,`INSERT INTO orders(outlet_id,kind,state,created_by,customer_label,whatsapp_opt_in,estimated_cents,agreed_advance_cents,details,preparation_date,delivery_date,kitchen_id)
-        VALUES($1,$2,'quote',$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,[outlet,b.kind,user.id,text(b.customerLabel||'Walk-in','Customer label'),b.whatsappOptIn===true,total,advance,JSON.stringify(b.details||{}),b.preparationDate||null,b.deliveryDate||null,b.kitchenId?id(b.kitchenId):null]);
+      const o=await one(c,`INSERT INTO orders(outlet_id,kind,state,created_by,customer_label,whatsapp_opt_in,estimated_cents,agreed_advance_cents,details,preparation_date,delivery_date,kitchen_id,customer_mobile)
+        VALUES($1,$2,'quote',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,[outlet,b.kind,user.id,text(b.customerLabel||'Walk-in','Customer label'),b.whatsappOptIn===true,total,advance,JSON.stringify(b.details||{}),b.preparationDate||null,b.deliveryDate||null,b.kitchenId?id(b.kitchenId):null,mobile]);
+      if(b.heldId){const held=await c.query("UPDATE held_bills SET closed_at=clock_timestamp(),closed_by=$3,outcome='completed',payload='{}'::jsonb WHERE id=$1 AND outlet_id=$2 AND closed_at IS NULL",[id(b.heldId),outlet,user.id]);need(held.rowCount,'This held bill was already completed or deleted',409);}
       for(const l of lines) await c.query(`INSERT INTO order_lines(order_id,product_id,name,unit,rate_cents,tax_bps,qty_milli,net_cents,tax_cents,total_cents) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[o.id,l.id,l.name,l.unit,l.rate_cents,l.tax_bps,l.qty,l.net,l.tax,l.total]);
       await c.query('UPDATE order_lines l SET price_includes_tax=p.price_includes_tax FROM products p WHERE l.product_id=p.id AND l.order_id=$1',[o.id]);
       let document=null;
@@ -151,6 +160,16 @@ export function createService(db) {
       need(o.state!=='cancelled','Order is cancelled',409);
       need(b.version===o.version,'Order version changed',409);
       if(o.kind==='cake') need(await received(c,o.id)>=Math.ceil(Number(o.estimated_cents)/4),'Collect minimum advance before final cake invoice',409);
+      if(b.extraLines!==undefined){
+        // Items the customer adds at cake pickup (candles, knife) are charged at today's outlet price.
+        need(o.kind==='cake'&&Array.isArray(b.extraLines)&&b.extraLines.length<=20,'Extra items can be added only to a cake at pickup');
+        for(const input of b.extraLines){
+          const p=await one(c,'SELECT * FROM products WHERE id=$1',[id(input.productId)]);need(p&&!p.is_ingredient,'Product not found');
+          const qty=whole(input.qtyMilli,'Quantity',{min:1,max:1_000_000});need(p.unit!=='each'||qty%1000===0,'Whole items require whole quantities');
+          const rate=await sellingPrice(c,o.outlet_id,p),price=priceLine(rate,qty,p.tax_bps,p.price_includes_tax);
+          await c.query(`INSERT INTO order_lines(order_id,product_id,name,unit,rate_cents,tax_bps,qty_milli,net_cents,tax_cents,total_cents,price_includes_tax) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,[o.id,p.id,p.name,p.unit,rate,p.tax_bps,qty,price.net,price.tax,price.total,p.price_includes_tax]);
+        }
+      }
       const lines=(await c.query('SELECT l.*,p.track_stock FROM order_lines l JOIN products p ON p.id=l.product_id WHERE l.order_id=$1 ORDER BY l.product_id,l.id',[o.id])).rows;
       let net=0,tax=0;
       for(const l of lines) {

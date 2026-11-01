@@ -4,7 +4,7 @@ import { audit } from './service.js';
 const one=async(c,q,p=[])=>(await c.query(q,p)).rows[0];
 export async function redactOrder(c,orderId){
   // Keep financial snapshots, quantities and consent evidence; remove optional customer content.
-  await c.query("UPDATE orders SET customer_label='[erased]',customer_phone=NULL,details='{}'::jsonb,whatsapp_opt_in=false WHERE id=$1",[orderId]);
+  await c.query("UPDATE orders SET customer_label='[erased]',customer_phone=NULL,customer_mobile=NULL,details='{}'::jsonb,whatsapp_opt_in=false WHERE id=$1",[orderId]);
   await c.query("UPDATE outbox SET payload='{}'::jsonb,state='suppressed',lease_token=NULL,lease_until=NULL,last_error=NULL WHERE order_id=$1",[orderId]);
   await c.query('DELETE FROM withdrawal_links WHERE order_id=$1',[orderId]);
   // Preserve the deduplication keys: deleting keys could repeat a financial command on retry.

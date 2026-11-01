@@ -1,5 +1,6 @@
 import { authorize, identifier as id, requireValue as need, whole, text, passwordHash, passwordMatches } from './security.js';
 import { audit, effectiveAccess } from './service.js';
+import { dayBlockers } from './counter.js';
 const one=async(c,q,p=[])=>(await c.query(q,p)).rows[0];
 export async function moneyDay(c,outlet){
   const day=(await one(c,"SELECT to_char(transaction_timestamp() AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD') AS day")).day;
@@ -26,7 +27,24 @@ export async function report(c,user,outlet,from,to){
   const unpaid=await one(c,`SELECT count(*) AS count,COALESCE(sum(balance),0) AS amount_cents FROM (SELECT i.total_cents-i.credit_cents
     -COALESCE((SELECT sum(amount_cents) FROM receipts WHERE order_id=o.id),0)+COALESCE((SELECT sum(amount_cents) FROM refunds WHERE order_id=o.id),0) AS balance
     FROM invoices i JOIN orders o ON o.id=i.order_id WHERE o.outlet_id=$1 AND i.cancelled_at IS NULL) x WHERE balance>0`,[outlet]);
-  return {outletId:outlet,from,to,invoices,cancellations,receipts,refunds,unpaid,unpaidScope:'Current outstanding across all dates; never automatically cancelled',timezone:'Asia/Kolkata'};
+  // Advances are money for cakes not yet billed: kept out of sales, which count only on the invoice day.
+  const beforeInvoice=(alias,col)=>`NOT EXISTS (SELECT 1 FROM invoices x WHERE x.order_id=${alias}.order_id AND x.issued_at<=${col} AND x.cancelled_at IS NULL)`;
+  const advances=(await c.query(`SELECT m->>'method' AS method,sum((m->>'amountCents')::bigint) AS amount_cents FROM receipts r JOIN orders o ON o.id=r.order_id CROSS JOIN LATERAL jsonb_array_elements(r.methods) m
+    WHERE o.outlet_id=$1 AND o.kind='cake' AND ${range('r.created_at')} AND ${beforeInvoice('r','r.created_at')} GROUP BY m->>'method' ORDER BY method`,bounds)).rows;
+  const advanceRefunds=await one(c,`SELECT count(*) AS count,COALESCE(sum(r.amount_cents),0) AS amount_cents FROM refunds r JOIN orders o ON o.id=r.order_id
+    WHERE o.outlet_id=$1 AND o.kind='cake' AND ${range('r.created_at')} AND ${beforeInvoice('r','r.created_at')}`,bounds);
+  const advancesAdjusted=await one(c,`SELECT count(*) AS count,COALESCE(sum(LEAST(i.total_cents,
+      COALESCE((SELECT sum(amount_cents) FROM receipts WHERE order_id=o.id AND created_at<i.issued_at),0)-COALESCE((SELECT sum(amount_cents) FROM refunds WHERE order_id=o.id AND created_at<i.issued_at),0))),0) AS amount_cents
+    FROM invoices i JOIN orders o ON o.id=i.order_id WHERE o.outlet_id=$1 AND o.kind='cake' AND ${range('i.issued_at')}`,bounds);
+  const sum=rows=>rows.reduce((n,r)=>n+Number(r.amount_cents),0);
+  const advanceTotal=sum(advances);
+  const held=await one(c,'SELECT count(*) AS count FROM held_bills WHERE outlet_id=$1 AND closed_at IS NULL',[outlet]);
+  const stockDifferences=(await c.query(`SELECT k.day,p.name,p.unit,k.system_milli,k.counted_milli,k.counted_milli-k.system_milli AS difference_milli FROM stock_counts k JOIN products p ON p.id=k.product_id
+    WHERE k.outlet_id=$1 AND k.day BETWEEN $2::date AND $3::date AND k.counted_milli<>k.system_milli ORDER BY k.day,p.name LIMIT 500`,bounds)).rows;
+  return {outletId:outlet,from,to,invoices,cancellations,receipts,refunds,unpaid,unpaidScope:'Current outstanding across all dates; never automatically cancelled',timezone:'Asia/Kolkata',
+    sales:{count:Number(invoices.count)-Number(cancellations.count),amount_cents:Number(invoices.total_cents)-Number(cancellations.amount_cents)},
+    advances,advanceTotalCents:advanceTotal,advanceRefunds,advancesAdjusted,
+    collectionsOnBillsCents:sum(receipts)-advanceTotal,heldBills:Number(held.count),stockDifferences};
 }
 export function createOperations(){return {
   async arrival(c,u,orderId,b,rid){
@@ -66,11 +84,12 @@ export function createOperations(){return {
       await c.query('UPDATE business_days SET opening_cents=$3 WHERE outlet_id=$1 AND day=$2',[outlet,day,whole(b.openingCents,'Opening float')]);
     }else if(b.action==='submit'){
       need(current.state==='open','Day is already submitted/closed',409);
+      const blockers=await dayBlockers(c,outlet,day);need(!blockers.length,blockers.join('. '),409);
       const snapshot=await report(c,u,outlet,day,day);
       const cash=Number(snapshot.receipts.find(x=>x.method==='cash')?.amount_cents||0)-Number(snapshot.refunds.find(x=>x.method==='cash')?.amount_cents||0)+Number(current.opening_cents);
       const counted=whole(b.countedCents,'Counted cash');const difference=counted-cash;
       const reason=difference?text(b.reason,'Explain the cash difference'):String(b.reason||'Balanced');
-      snapshot.expectedCashCents=cash;snapshot.differenceCents=difference;
+      snapshot.expectedCashCents=cash;snapshot.differenceCents=difference;snapshot.openingCents=Number(current.opening_cents);snapshot.countedCents=counted;snapshot.zAt=new Date().toISOString();
       await c.query("UPDATE business_days SET state='submitted',counted_cents=$3,snapshot=$4,submitted_by=$5,submitted_at=clock_timestamp(),reason=$6 WHERE outlet_id=$1 AND day=$2",[outlet,day,counted,JSON.stringify(snapshot),u.id,reason]);
     }else if(b.action==='approve'){
       need(current.state==='submitted','Cashier must submit the count first',409);need(current.submitted_by!==u.id,'A different Finance staff member must approve the day',403);

@@ -79,7 +79,7 @@ export function createPrivacyService(){return {
   async access(c,user,requestId,rid){
     const request=await one(c,'SELECT r.*,o.outlet_id FROM privacy_requests r LEFT JOIN orders o ON o.id=r.order_id WHERE r.id=$1',[identifier(requestId)]);need(request,'Request not found',404);await privacyOfficer(c,user,request.outlet_id);
     need(request.kind==='access'&&request.verified_by,'Verified access request required',403);
-    const order=await one(c,'SELECT id,customer_label,customer_phone,details,delivery_date,estimated_cents,state FROM orders WHERE id=$1',[request.order_id]);
+    const order=await one(c,'SELECT id,customer_label,customer_phone,customer_mobile,details,delivery_date,estimated_cents,state FROM orders WHERE id=$1',[request.order_id]);
     const receipts=(await c.query('SELECT amount_cents,methods,created_at FROM receipts WHERE order_id=$1 ORDER BY created_at',[request.order_id])).rows;
     const consent=(await c.query('SELECT purpose,action,created_at FROM consent_events WHERE order_id=$1 ORDER BY id',[request.order_id])).rows;
     await event(c,user,request.outlet_id,'privacy.subject.accessed',request.id,{},rid);

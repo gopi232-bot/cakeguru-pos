@@ -13,6 +13,7 @@ import { localMfaKey,manageMfa,verifyMfa } from './mfa.js';
 import { recipe,ingredientReceipt } from './manufacturing.js';
 import { updateProduct,setOutletMenu,changeOutletCode,outletMenu } from './catalogue.js';
 import { supplier,createOrder,decideOrder,closeOrder,receiveGoods,returnGoods,paySupplier,purchasing,approvals,purchaseReport } from './purchasing.js';
+import { holdBill,heldBills,deleteHeld,findOrders,returnExcess,excessDue,countSheet,stockCount } from './counter.js';
 import { requestExport,exportAccess } from './exports.js';
 import { paymentConfig,startIntent,acceptWebhook,collectIntent,recoverIntent,verifyCheckout } from './payments.js';
 import { createMetrics } from './metrics.js';
@@ -224,6 +225,14 @@ export function createApp(db,{mfaKey=localMfaKey(),payments=paymentConfig(),mess
   }))));
   mutate('/api/orders/:id/cancel','post',(c,u,b,r,req)=>service.cancel(c,u,req.params.id,b,r));
   mutate('/api/orders/:id/refund','post',(c,u,b,r,req)=>service.refund(c,u,req.params.id,b,r));
+  mutate('/api/held-bills','post',(c,u,b,r)=>holdBill(c,u,b,r));
+  mutate('/api/held-bills/:id/delete','post',(c,u,b,r,req)=>deleteHeld(c,u,req.params.id,b,r));
+  app.get('/api/held-bills',handle(async(req,res)=>res.json(await db.transaction(c=>heldBills(c,req.user,req.query.outletId)))));
+  app.get('/api/order-search',handle(async(req,res)=>res.json(await db.transaction(c=>findOrders(c,req.user,req.query.outletId,req.query.q)))));
+  mutate('/api/orders/:id/return-excess','post',(c,u,b,r,req)=>returnExcess(c,u,req.params.id,b,r));
+  app.get('/api/excess-advances',handle(async(req,res)=>res.json(await db.transaction(c=>excessDue(c,req.user,req.query.outletId)))));
+  app.get('/api/stock-count',handle(async(req,res)=>res.json(await db.transaction(c=>countSheet(c,req.user,req.query.outletId,req.query.day)))));
+  mutate('/api/stock-count','post',(c,u,b,r)=>stockCount(c,u,b,r));
   mutate('/api/orders/:id/handover','post',(c,u,b,r,req)=>service.handover(c,u,req.params.id,b,r));
   mutate('/api/production','post',(c,u,b,r)=>service.production(c,u,b,r));
   mutate('/api/transfers','post',(c,u,b,r)=>service.dispatch(c,u,b,r));
@@ -269,7 +278,7 @@ export function createApp(db,{mfaKey=localMfaKey(),payments=paymentConfig(),mess
     const result=await db.transaction(async c=>{
       const role=req.query.role==='finance'?'finance':'cashier'; await authorize(c,req.user,outlet,role);
       return (await c.query(`WITH paid AS (SELECT order_id,SUM(amount_cents) AS amount FROM receipts GROUP BY order_id), returned AS (SELECT order_id,SUM(amount_cents) AS amount FROM refunds GROUP BY order_id)
-        SELECT o.id AS order_id,o.customer_label,s.name AS biller,COALESCE(i.number,a.number) AS number,CASE WHEN i.id IS NULL THEN 'advance' ELSE 'invoice' END AS document_type,
+        SELECT o.id AS order_id,o.customer_label,o.customer_mobile,o.kind,s.name AS biller,COALESCE(i.number,a.number) AS number,CASE WHEN i.id IS NULL THEN 'advance' ELSE 'invoice' END AS document_type,
         COALESCE(i.total_cents-i.credit_cents,a.amount_cents)-COALESCE(p.amount,0)+COALESCE(r.amount,0) AS outstanding_cents,o.created_at
         FROM orders o JOIN staff s ON s.id=o.created_by LEFT JOIN invoices i ON i.order_id=o.id LEFT JOIN advance_documents a ON a.order_id=o.id
         LEFT JOIN paid p ON p.order_id=o.id LEFT JOIN returned r ON r.order_id=o.id

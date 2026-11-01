@@ -1,14 +1,16 @@
 {
-  "capturedAt": "2026-10-30T17:44:08.896Z",
+  "capturedAt": "2026-11-01T10:40:35.237Z",
   "scope": "Headless browser against disposable synthetic database; no external messages, real trading or physical printing",
   "checks": [
     "First-login HO wizard creates arbitrary outlets",
     "Biller multi-item sale issues before payment; unchanged resubmit creates no duplicate",
+    "Biller holds a bill and another visit resumes and completes it",
     "Cashier tile is removed after collection",
     "Finance refund workspace records the selected disbursement mode",
     "Icing sees a restricted preparation queue and marks the cake prepared",
     "Cake advance, physical arrival, actual weight, final balance and handover",
     "Recipe production, multi-row dispatch, physical stock receipt and wastage acknowledgment",
+    "Supervisor saves the day-end stock count before the cashier closes the day",
     "Cashier submits day-end and a separate Finance user approves it",
     "Combined Biller/Cashier workspace switches and expired access disappears",
     "Admin privacy desk registers a scoped request"

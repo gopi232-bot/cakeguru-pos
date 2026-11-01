@@ -3805,8 +3805,10 @@ async function showZ(id, z, autoPrint = false) {
     <div>Opened ${esc(fmtDateTime(z.opened_at))} · ${esc(z.opened_by || '')}</div>
     ${closed ? `<div>Closed ${esc(fmtDateTime(z.closed_at))} · ${esc(z.closed_by || '')}</div>` : `<div>Read at ${esc(new Date().toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</div>`}<hr>
     <table>${z.by_method.map(b => `<tr><td>${esc(b.method)} (${b.count})</td><td class="right">${money(b.net)}</td></tr>${b.refunded ? `<tr><td>&nbsp;incl. refunds</td><td class="right">−${money(b.refunded)}</td></tr>` : ''}`).join('') || '<tr><td>No payments</td><td></td></tr>'}
-      <tr><td><strong>Total taken</strong></td><td class="right"><strong>${money(z.by_method.reduce((s, b) => s + b.net, 0))}</strong></td></tr></table><hr>
-    <table><tr><td>Opening float</td><td class="right">${money(z.cash.float)}</td></tr><tr><td>+ Cash sales</td><td class="right">${money(z.cash.sales)}</td></tr>
+      <tr><td><strong>Total taken</strong></td><td class="right"><strong>${money(z.by_method.reduce((s, b) => s + b.net, 0))}</strong></td></tr>
+      ${z.advances ? `<tr><td>&nbsp;of which cake-order advances</td><td class="right">${money(z.advances.received)}</td></tr><tr><td>&nbsp;Advances used in orders handed over</td><td class="right">${money(z.advances.adjusted)}</td></tr>` : ''}</table>
+    ${z.advances ? '<div class="muted">Advances are not sales: an order counts as a sale when it is handed over and billed.</div>' : ''}<hr>
+    <table><tr><td>Opening float</td><td class="right">${money(z.cash.float)}</td></tr><tr><td>+ Cash sales</td><td class="right">${money(z.cash.sales)}</td></tr>${z.cash.advances ? `<tr><td>+ Cash advances</td><td class="right">${money(z.cash.advances)}</td></tr>` : ''}
       <tr><td>− Cash refunds</td><td class="right">${money(z.cash.refunds)}</td></tr><tr><td>+ Paid in</td><td class="right">${money(z.cash.paid_in)}</td></tr>
       <tr><td>− Paid out</td><td class="right">${money(z.cash.paid_out)}</td></tr><tr><td><strong>Expected cash</strong></td><td class="right"><strong>${money(z.cash.expected)}</strong></td></tr>
       ${closed ? `<tr><td><strong>Counted</strong></td><td class="right"><strong>${money(z.counted)}</strong></td></tr>

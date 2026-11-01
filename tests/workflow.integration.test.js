@@ -40,7 +40,7 @@ test('PostgreSQL workflows preserve money, stock and outlet permissions', {timeo
     await db.transaction(c=>privacy.publish(c,owner,{version:'synthetic-v1',language:'en',title:'Synthetic test notice',body:'Synthetic order updates only; no actual communications are sent.',contact:'Synthetic privacy desk',categories:['Order reference','Payment status'],purposes:['order_updates'],confirmReviewed:true},randomUUID()));
     product=await invoke(owner,'product',{name:'Synthetic pastry',unit:'each',rateCents:10000,taxBps:500});
     cake=await invoke(owner,'product',{name:'Synthetic cake',unit:'kg',rateCents:200000,taxBps:0,trackStock:false});
-    const quote=(user=biller,kind='sale',agreedAdvanceCents=0)=>invoke(user,'quote',{outletId:shop.id,kind,customerLabel:'Synthetic customer',customerPhone:'+919000000000',whatsappOptIn:true,noticeVersion:'synthetic-v1',agreedAdvanceCents,deliveryDate:'2026-11-04',preparationDate:'2026-11-03',kitchenId:kitchen.id,lines:[{productId:kind==='cake'?cake.id:product.id,qtyMilli:1000}]});
+    const quote=(user=biller,kind='sale',agreedAdvanceCents=0)=>invoke(user,'quote',{outletId:shop.id,kind,customerLabel:'Synthetic customer',customerMobile:'9000000000',customerPhone:'+919000000000',whatsappOptIn:true,noticeVersion:'synthetic-v1',agreedAdvanceCents,deliveryDate:'2026-11-04',preparationDate:'2026-11-03',kitchenId:kitchen.id,lines:[{productId:kind==='cake'?cake.id:product.id,qtyMilli:1000}]});
     await t.test('produce, dispatch and partial receipt conserve quantities with replay protection',async()=>{
       const batch=await invoke(production,'production',{outletId:kitchen.id,productId:product.id,qtyMilli:20000,madeOn:'2026-11-01',expiresOn:'2026-11-05'});
       const transfer=await invoke(production,'dispatch',{outletId:kitchen.id,toOutlet:shop.id,productId:product.id,batchId:batch.id,qtyMilli:20000});
@@ -178,10 +178,42 @@ test('PostgreSQL workflows preserve money, stock and outlet permissions', {timeo
     });
     await t.test('cake cart keeps each-priced addons fixed while repricing only weight lines',async()=>{
       const addon=await invoke(owner,'product',{name:'Synthetic topper',unit:'each',rateCents:5000,taxBps:0,trackStock:false});
-      const saved=await invoke(biller,'quote',{outletId:shop.id,kind:'cake',customerLabel:'Synthetic multi-line cake',agreedAdvanceCents:51250,preparationDate:'2026-11-03',deliveryDate:'2026-11-04',kitchenId:kitchen.id,lines:[{productId:cake.id,qtyMilli:1000},{productId:addon.id,qtyMilli:1000}],details:{flavour:'Vanilla',cakeMessage:'Synthetic'}});
+      const saved=await invoke(biller,'quote',{outletId:shop.id,kind:'cake',customerLabel:'Synthetic multi-line cake',customerMobile:'9000000001',agreedAdvanceCents:51250,preparationDate:'2026-11-03',deliveryDate:'2026-11-04',kitchenId:kitchen.id,lines:[{productId:cake.id,qtyMilli:1000},{productId:addon.id,qtyMilli:1000}],details:{flavour:'Vanilla',cakeMessage:'Synthetic'}});
       await invoke(cashier,'collect',{methods:[{method:'cash',amountCents:51250}]},saved.order.id);
       const line=(await db.pool.query("SELECT id FROM order_lines WHERE order_id=$1 AND unit='kg'",[saved.order.id])).rows[0];
       const issued=await invoke(biller,'issue',{version:1,weights:{[line.id]:1100}},saved.order.id);assert.equal(Number(issued.total_cents),225000);
+    });
+    await t.test('counter: held bills, mobile search, pickup extras, excess advance, and advances kept out of sales',async()=>{
+      const counter=await import('../server/next/counter.js'),day=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+      const cakeBody={outletId:shop.id,kind:'cake',customerLabel:'Synthetic pickup',customerMobile:'+91 98765 43210',agreedAdvanceCents:150000,preparationDate:'2026-11-03',deliveryDate:'2026-11-04',kitchenId:kitchen.id,lines:[{productId:cake.id,qtyMilli:1000}]};
+      await assert.rejects(invoke(biller,'quote',{...cakeBody,customerLabel:'Walk-in'}),/name/);
+      await assert.rejects(invoke(biller,'quote',{...cakeBody,customerMobile:''}),/mobile/);
+      await assert.rejects(invoke(biller,'quote',{...cakeBody,customerMobile:'12345'}),/10 digits/);
+      const held=await db.transaction(c=>counter.holdBill(c,biller,{outletId:shop.id,kind:'sale',label:'Synthetic table',payload:{fields:{customerLabel:'Synthetic table'},lines:[{productId:product.id,quantity:'1'}]}},randomUUID()));
+      assert.equal((await db.transaction(c=>counter.heldBills(c,biller,shop.id))).length,1);
+      const sale={outletId:shop.id,kind:'sale',customerLabel:'Synthetic table',heldId:held.id,lines:[{productId:product.id,qtyMilli:1000}]};
+      await invoke(biller,'quote',sale);await assert.rejects(invoke(biller,'quote',sale),/already completed/);
+      assert.equal((await db.transaction(c=>counter.heldBills(c,biller,shop.id))).length,0);
+      assert.deepEqual((await db.pool.query('SELECT payload FROM held_bills WHERE id=$1',[held.id])).rows[0].payload,{});
+      const report0=await db.transaction(c=>report(c,finance,shop.id,day,day));
+      const o=(await invoke(biller,'quote',cakeBody)).order;assert.equal(o.customer_mobile,'9876543210');
+      await invoke(cashier,'collect',{methods:[{method:'cash',amountCents:150000}]},o.id);
+      const report1=await db.transaction(c=>report(c,finance,shop.id,day,day));
+      assert.equal(report1.advanceTotalCents-report0.advanceTotalCents,150000);assert.equal(report1.sales.amount_cents,report0.sales.amount_cents);
+      const found=await db.transaction(c=>counter.findOrders(c,biller,shop.id,'98765 43210'));assert.deepEqual(found.map(f=>f.id),[o.id]);
+      const line=(await db.pool.query("SELECT id FROM order_lines WHERE order_id=$1 AND unit='kg'",[o.id])).rows[0];
+      await assert.rejects(invoke(biller,'issue',{version:1,weights:{[line.id]:600},extraLines:[{productId:product.id,qtyMilli:1500}]},o.id),/Whole items/);
+      const issued=await invoke(biller,'issue',{version:1,weights:{[line.id]:600},extraLines:[{productId:product.id,qtyMilli:1000}]},o.id);
+      assert.equal(Number(issued.total_cents),120000+10500);
+      const report2=await db.transaction(c=>report(c,finance,shop.id,day,day));
+      assert.equal(report2.sales.amount_cents-report1.sales.amount_cents,130500);assert.equal(report2.advanceTotalCents,report1.advanceTotalCents);
+      assert.equal(Number(report2.advancesAdjusted.amount_cents)-Number(report1.advancesAdjusted.amount_cents),130500);
+      assert.deepEqual((await db.transaction(c=>counter.excessDue(c,cashier,shop.id))).map(x=>[x.order_id,Number(x.excess_cents)]),[[o.id,19500]]);
+      await assert.rejects(db.transaction(c=>counter.returnExcess(c,biller,o.id,{method:'cash'},randomUUID())),/cashier/);
+      await db.transaction(c=>counter.returnExcess(c,cashier,o.id,{method:'cash'},randomUUID()));
+      await assert.rejects(db.transaction(c=>counter.returnExcess(c,cashier,o.id,{method:'cash'},randomUUID())),/Nothing to return/);
+      const report3=await db.transaction(c=>report(c,finance,shop.id,day,day));
+      assert.equal(Number(report3.advanceRefunds.amount_cents),Number(report2.advanceRefunds.amount_cents));
     });
     await t.test('reviewed erasure respects retention and holds, redacts copies and preserves deduplication and money',async()=>{
       const saved=await quote(),o=saved.order;await invoke(biller,'issue',{version:1},o.id);await invoke(cashier,'collect',{methods:[{method:'cash',amountCents:10500}]},o.id);await invoke(biller,'handover',{},o.id);
@@ -276,7 +308,22 @@ test('PostgreSQL workflows preserve money, stock and outlet permissions', {timeo
       const day=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
       const totals=await db.transaction(c=>report(c,finance,shop.id,day,day));assert.ok(Number(totals.unpaid.count)>0);
       await db.transaction(c=>operations.day(c,cashier,{outletId:shop.id,day,action:'open',openingCents:10000},randomUUID()));
+      const counter=await import('../server/next/counter.js');
+      await assert.rejects(db.transaction(c=>operations.day(c,cashier,{outletId:shop.id,day,action:'submit',countedCents:0,reason:'Synthetic'},randomUUID())),/stock count/);
+      const sheet=await db.transaction(c=>counter.countSheet(c,supervisor,shop.id,day));
+      const before=sheet.items.find(i=>i.id===product.id);assert.ok(Number(before.system_milli)-1000>=Number(before.reserved_milli));
+      await assert.rejects(db.transaction(c=>counter.stockCount(c,supervisor,{outletId:shop.id,day,items:[{productId:product.id,countedMilli:0}]},randomUUID())),/every stock-tracked/);
+      const items=sheet.items.map(i=>({productId:i.id,countedMilli:i.id===product.id?Number(i.system_milli)-1000:Number(i.system_milli)}));
+      const counted=await db.transaction(c=>counter.stockCount(c,supervisor,{outletId:shop.id,day,items},randomUUID()));
+      assert.deepEqual(counted.differences.map(d=>d.changeMilli),[-1000]);
+      assert.equal(Number((await db.pool.query('SELECT qty_milli FROM stock_balances WHERE outlet_id=$1 AND product_id=$2',[shop.id,product.id])).rows[0].qty_milli),Number(before.system_milli)-1000);
+      assert.equal(Number((await db.pool.query('SELECT sum(qty_milli) AS n FROM stock_lots WHERE outlet_id=$1 AND product_id=$2',[shop.id,product.id])).rows[0].n),Number(before.system_milli)-1000);
+      const held=await db.transaction(c=>counter.holdBill(c,biller,{outletId:shop.id,kind:'sale',label:'Late guest',payload:{fields:{}}},randomUUID()));
+      await assert.rejects(db.transaction(c=>operations.day(c,cashier,{outletId:shop.id,day,action:'submit',countedCents:0,reason:'Synthetic'},randomUUID())),/held bill/);
+      await db.transaction(c=>counter.deleteHeld(c,biller,held.id,{reason:'Guest left'},randomUUID()));
       const submitted=await db.transaction(c=>operations.day(c,cashier,{outletId:shop.id,day,action:'submit',countedCents:0,reason:'Synthetic count difference'},randomUUID()));
+      assert.deepEqual(submitted.snapshot.stockDifferences.map(d=>Number(d.difference_milli)),[-1000]);
+      await assert.rejects(db.transaction(c=>counter.stockCount(c,supervisor,{outletId:shop.id,day,items},randomUUID())),/submitted/);
       assert.equal(submitted.state,'submitted');assert.ok(submitted.snapshot.differenceCents<0);
       const late=(await quote()).order;
       await assert.rejects(invoke(biller,'issue',{version:1},late.id),/Finance must reopen/);

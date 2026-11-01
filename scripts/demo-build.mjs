@@ -164,7 +164,7 @@ try {
     ['Divya', 'Black forest cake (per kg)', 2000, 1, 'Happy Anniversary', 'Square, cherries on top', '11 am'], ['Joseph', 'Pineapple cake (per kg)', 1000, 1, 'Get well soon', 'Round', '4 pm']];
   for (const [who, cake, grams, offset, message, shape, time] of cakeOrders) {
     const total = Math.round(products[cake].rate_cents * grams / 1000), advance = Math.ceil(total / 2);
-    const { order: o } = await db.transaction(c => service.quote(c, people.biller, { outletId: MG.id, kind: 'cake', lines: [{ productId: products[cake].id, qtyMilli: grams }], customerLabel: who,
+    const { order: o } = await db.transaction(c => service.quote(c, people.biller, { outletId: MG.id, kind: 'cake', lines: [{ productId: products[cake].id, qtyMilli: grams }], customerLabel: who, customerMobile: `98450000${10 + cakeOrders.findIndex(c => c[0] === who)}`,
       deliveryDate: day(offset), preparationDate: day(0), kitchenId: SK.id, agreedAdvanceCents: advance,
       details: { flavour: cake.replace(' (per kg)', ''), shape, cakeMessage: message, deliveryTime: time, instructions: 'Less sugar in the cream' } }, rid()));
     await db.transaction(c => service.collect(c, people.cashier, o.id, { methods: [{ method: 'upi', amountCents: advance }] }, rid()));
