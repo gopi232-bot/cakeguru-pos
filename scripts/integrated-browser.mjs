@@ -80,8 +80,8 @@ try{
   const seller=await login('biller');await seller.page.frameLocator('#workflow-frame').getByRole('heading',{name:'Billing',exact:true}).waitFor();
   assert.equal((await request(seller.context,'/api/dashboard')).status,403);
   assert.equal((await request(seller.context,'/workflows/api/operations?outletId='+kitchen.id)).status,403);
-  {const bf=seller.page.frameLocator('#workflow-frame');await bf.locator('#quote .menu-search').fill('777');
-    assert.match(await bf.locator('#quote > label [name=productId] option:checked').textContent(),/777 · Synthetic pastry · ₹55\.00/);}
+  {const bf=seller.page.frameLocator('#workflow-frame');await bf.locator('#till-q').fill('777');
+    assert.match(await bf.locator('#till-grid .tile').first().textContent(),/777 Synthetic pastry.*₹55\.00/s);}
   record('Biller receives workflow navigation and cannot read original office or kitchen data');
   const buyer=await login('purchaser');await buyer.page.frameLocator('#workflow-frame').getByRole('heading',{name:'Purchasing',exact:true}).waitFor();
   const ingredient=await request(buyer.context,'/workflows/api/products',{name:'Synthetic flour',unit:'kg',rateCents:0,taxBps:0,trackStock:true,isIngredient:true,outletId:kitchen.id});assert.equal(ingredient.status,200);

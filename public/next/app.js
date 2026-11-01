@@ -294,7 +294,55 @@ async function biller(){
 
   const [stock,menu]=await Promise.all([api(`/stock?outletId=${state.outlet}`),api(`/menu?outletId=${state.outlet}`)]);state.menu=menu;
 
-  $('#workspace').innerHTML=`<h1>Billing</h1><div class="row"><button id="new-sale">New Sale</button><button id="new-cake">Cake Builder</button></div><section class="card"><h2 id="order-title">New sale</h2><div id="order-form"></div></section><section class="card"><h2>Find order · cake pickup · print</h2>${form('lookup',field('orderId','Order number or customer mobile','search','','required minlength="3"'),'Find order')}<div id="order-detail"></div></section><h2>Outlet stock</h2><div class="grid">${stock.filter(p=>!p.is_ingredient).map(p=>`<article class="card"><strong>${esc(p.name)}</strong><p>${p.track_stock?`${Number(p.eligible_available_milli)/1000} ${esc(p.unit)} available`:'Made to order'}</p></article>`).join('')}</div>`;
+  $('#workspace').innerHTML=`<h1>Billing</h1><div class="row"><button id="new-sale">New Sale</button><button id="new-cake">Cake Builder</button></div><section class="card"><h2 id="order-title">New sale</h2><div id="order-form"></div></section><section class="card"><h2>Find order · cake pickup · print</h2>${form('lookup',field('orderId','Order number or customer mobile','search','','required minlength="3"'),'Find order')}<div id="order-detail"></div></section>`;
+  const stockOf=Object.fromEntries(stock.map(p=>[p.id,p])),product=id=>menuItems().find(p=>p.id===id);
+  const refreshHeld=async()=>{try{const rows=await api(`/held-bills?outletId=${state.outlet}`);if($('#held'))$('#held').textContent=`Held bills (${rows.length})`;}catch{}};
+  let saleCat='All';
+
+  // Walk-in sale with the counter till's look: tap a tile (or type a code and press Enter) to fill the cart.
+  // The biller never takes money here (R2): "Send to cashier" issues the invoice and the cashier collects it (R3).
+  function saleScreen(held=null){
+    const cart=[],notices=(state.notices||[]).filter(n=>n.purposes.includes('order_updates')),cats=['All',...new Set(menuItems().map(p=>p.category||'Other'))];
+    $('#order-title').textContent='New sale'+(held?` · resumed bill for ${held.label}`:'');
+    $('#order-form').innerHTML=`<div class="till"><div class="till-left"><input id="till-q" type="search" placeholder="Code or name, e.g. 101 ↵" autocomplete="off" aria-label="Find item by code or name"><div class="till-cats" id="till-cats">${cats.map(c=>`<button type="button" data-cat="${esc(c)}" class="${c===saleCat?'active':''}">${esc(c)}</button>`).join('')}</div><div class="till-grid" id="till-grid"></div></div>
+      <form id="sale" class="till-cart">${field('customerLabel','Customer','text','Walk-in','required')}${field('customerMobile','Mobile (optional)','tel','',`inputmode="numeric" pattern="(\\+91|0)?[6-9][0-9]{9}" title="10-digit mobile number"`)}<div id="till-lines"></div><div id="till-total"></div>
+      <details class="till-more"><summary>WhatsApp updates for the customer</summary><label><span><input type="checkbox" name="whatsapp"${notices.length?'':' disabled'}> Customer opted in to WhatsApp updates</span></label>${notices.length?select('noticeVersion','Notice presented to customer',notices.map(n=>[n.version,`${n.title} · ${n.language} · ${n.version}`])):'<p class="muted">No reviewed order-update notice is published, so optional messaging is off.</p>'}${field('customerPhone','WhatsApp number with country code (opt-in only)','tel','','placeholder="+91..."')}<p><a href="/privacy.html" target="_blank" rel="noopener">Privacy notice and contact</a></p></details>
+      <div class="row"><button type="button" id="till-clear">Clear</button><button type="button" id="hold-bill">⏸ Hold</button></div><button class="primary" id="sale-send">Send to cashier</button></form></div>`;
+    const lineTotal=l=>{const p=product(l.productId),net=Math.round(Number(p?.rate_cents||0)*(Number(l.quantity)||0));return net+(p?.price_includes_tax?0:Math.round(net*Number(p?.tax_bps||0)/10000));};
+    const paintTotal=()=>{$('#till-total').innerHTML=`<span>Estimated total</span><span>${money(cart.reduce((s,l)=>s+lineTotal(l),0))}</span>`;$('#sale-send').disabled=!cart.length;};
+    function paintCart(){
+      $('#till-lines').innerHTML=cart.map((l,i)=>{const p=product(l.productId)||{name:'Item not on this menu',unit:''};
+        return `<div class="till-line"><span>${p.code?`<b>${esc(p.code)}</b> `:''}${esc(p.name)}</span>${p.unit==='kg'?`<label class="till-kg"><input type="number" data-kg="${i}" value="${esc(l.quantity)}" min="0.001" step="0.001" aria-label="Weight in kg for ${esc(p.name)}">kg</label>`:`<span class="till-qty"><button type="button" data-dec="${i}" aria-label="One less ${esc(p.name)}">−</button><b>${esc(l.quantity)}</b><button type="button" data-inc="${i}" aria-label="One more ${esc(p.name)}">+</button></span>`}<span class="till-amt">${money(lineTotal(l))}</span><button type="button" data-del="${i}" aria-label="Remove ${esc(p.name)}">×</button></div>`;}).join('')||'<p class="muted">Tap an item or type its code.</p>';
+      paintTotal();
+    }
+    // Any change to the cart is a new bill, so a fresh idempotency key is used when it is sent.
+    const changed=()=>{paintCart();$('#sale').dispatchEvent(new Event('input'));};
+    const add=p=>{const line=p.unit!=='kg'&&cart.find(l=>l.productId===p.id);if(line)line.quantity=String(Number(line.quantity)+1);else cart.push({productId:p.id,quantity:'1'});changed();if(p.unit==='kg')$(`[data-kg="${cart.length-1}"]`)?.select();};
+    function paintGrid(){const q=$('#till-q').value.trim().toLowerCase();
+      const list=menuItems().filter(p=>q?String(p.code||'').toLowerCase().startsWith(q)||p.name.toLowerCase().includes(q):saleCat==='All'||(p.category||'Other')===saleCat);
+      $('#till-grid').innerHTML=list.map(p=>{const s=stockOf[p.id],left=s?.track_stock?Number(s.eligible_available_milli)/1000:null;
+        return `<button type="button" class="tile${left!==null&&left<=0?' out':''}" data-add="${esc(p.id)}"><span class="tile-name">${p.code?`<b>${esc(p.code)}</b> `:''}${esc(p.name)}</span><small>${left===null?'Made to order':`${left} ${esc(p.unit)} in stock`}</small><span class="tile-price">${money(p.rate_cents)}${p.unit==='kg'?'/kg':''}</span></button>`;}).join('')||'<p class="muted">No item matches.</p>';}
+    $('#till-cats').onclick=e=>{const b=e.target.closest('[data-cat]');if(!b)return;saleCat=b.dataset.cat;document.querySelectorAll('#till-cats button').forEach(x=>x.classList.toggle('active',x===b));paintGrid();};
+    $('#till-q').oninput=paintGrid;
+    $('#till-q').onkeydown=e=>{if(e.key!=='Enter')return;e.preventDefault();const q=e.target.value.trim().toLowerCase(),p=menuItems().find(p=>String(p.code||'').toLowerCase()===q);if(!p)return q&&message(`No item with code ${e.target.value.trim()}`,true);e.target.value='';paintGrid();add(p);};
+    $('#till-grid').onclick=e=>{const b=e.target.closest('[data-add]');if(b)add(product(b.dataset.add));};
+    $('#till-lines').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i=Number(b.dataset.inc??b.dataset.dec??b.dataset.del);
+      if(b.dataset.inc!==undefined)cart[i].quantity=String(Number(cart[i].quantity)+1);else if(b.dataset.dec!==undefined&&Number(cart[i].quantity)>1)cart[i].quantity=String(Number(cart[i].quantity)-1);else cart.splice(i,1);changed();};
+    $('#till-lines').oninput=e=>{const i=e.target.dataset.kg;if(i===undefined)return;cart[i].quantity=e.target.value;e.target.closest('.till-line').querySelector('.till-amt').textContent=money(lineTotal(cart[i]));paintTotal();};
+    $('#till-clear').onclick=()=>{cart.length=0;changed();};
+    // Hold keeps the cart; any biller at this outlet can finish it later. No invoice, no payment, no stock change (R4).
+    $('#hold-bill').onclick=async()=>{try{if(!cart.length)throw Error('Add an item before holding the bill');const fields=Object.fromEntries(new FormData($('#sale')));
+      if(held)await api(`/held-bills/${held.id}/delete`,{reason:'Held again with changes'});
+      await api('/held-bills',{outletId:state.outlet,kind:'sale',label:fields.customerLabel,payload:{fields,lines:cart}});message(`Bill held for ${fields.customerLabel||'walk-in'}`);saleScreen();refreshHeld();}catch(e){message(e.message,true);}};
+    bind('sale',async(b,key)=>{if(!cart.length)throw Error('Add an item first');const result=await api('/orders',{outletId:state.outlet,kind:'sale',heldId:held?.id,customerLabel:b.customerLabel,customerMobile:b.customerMobile,whatsappOptIn:b.whatsapp==='on',customerPhone:b.customerPhone,noticeVersion:b.noticeVersion,lines:cart.map(l=>({productId:l.productId,qtyMilli:milli(l.quantity)}))},key);
+      await api(`/orders/${result.order.id}/issue`,{version:result.order.version},result.order.id);const saved=await showOrder(result.order.id);if(saved.kots?.length)printOrder(saved,{kots:true});
+      if(result.preferences)$('#order-detail').insertAdjacentHTML('beforeend',`<p>Customer preference link: <a href="${esc(result.preferences.withdrawalPath)}" target="_blank" rel="noopener">Stop optional updates for this order</a></p>`);
+      saleScreen();if(held)refreshHeld();});
+    if(held){const {fields={},lines=[]}=held.payload;
+      for(const [k,v] of Object.entries(fields)){const el=$('#sale').querySelector(`[name="${k}"]`);if(!el)continue;if(el.type==='checkbox')el.checked=v==='on';else el.value=v;}
+      cart.push(...lines.filter(l=>l.productId));}
+    paintGrid();paintCart();
+  }
 
   function orderForm(kind,held=null){$('#order-title').textContent=(kind==='cake'?'Cake Builder · Save Quote':'New Sale')+(held?` · resumed bill for ${held.label}`:'');$('#order-form').innerHTML=form('quote',field('customerLabel',kind==='cake'?'Customer name':'Customer / walk-in reference','text',kind==='cake'?'':'Walk-in','required')+field('customerMobile',kind==='cake'?'Customer mobile (10 digits)':'Customer mobile (optional)','tel','',`${kind==='cake'?'required ':''}inputmode="numeric" pattern="(\\+91|0)?[6-9][0-9]{9}" title="10-digit mobile number"`)+productSelect()+field('quantity',kind==='cake'?'Estimated weight in kg':'Quantity','number','1','min="0.001" step="0.001" required')+(kind==='cake'?field('agreedAdvance','Agreed advance (minimum 25% of estimated total)','number','','min="0.01" step="0.01" required')+field('preparationDate','Preparation date','date',localDate(),'required')+field('deliveryDate','Delivery date','date',localDate(),'required')+select('kitchenId','Assigned kitchen',state.outlets.filter(o=>o.kind==='kitchen').map(o=>[o.id,o.name]))+'<label>Chef instructions<textarea name="instructions" maxlength="2000"></textarea></label>':'')+'<label><span><input type="checkbox" name="whatsapp"> Customer opted in to WhatsApp updates</span></label>',kind==='cake'?'Save Quote':'Issue invoice');
 
@@ -344,14 +392,14 @@ async function biller(){
 
   }
 
-  $('#new-sale').onclick=()=>orderForm('sale');$('#new-cake').onclick=()=>orderForm('cake');orderForm('sale');
+  $('#new-sale').onclick=()=>saleScreen();$('#new-cake').onclick=()=>orderForm('cake');saleScreen();
   bind('lookup',async b=>{if(/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(b.orderId.trim()))return showOrder(b.orderId.trim());const rows=await api('/order-search?'+new URLSearchParams({outletId:state.outlet,q:b.orderId}));if(rows.length===1)return showOrder(rows[0].id);
     $('#order-detail').innerHTML=rows.length?`<div class="grid">${rows.map(o=>`<button class="card" data-open-order="${o.id}"><strong>${esc(o.invoice_number||o.advance_number)}</strong><p>${esc(o.customer_label)}${o.customer_mobile?' · '+esc(o.customer_mobile):''}</p><small>${o.kind==='cake'?`Cake · deliver ${esc(o.delivery_date||'')} ${esc(o.delivery_time||'')}`:'Sale'} · ${esc(o.fulfilled_at?'Handed over':o.state)}</small></button>`).join('')}</div>`:'<p>No order matches that number or mobile.</p>';
     document.querySelectorAll('[data-open-order]').forEach(btn=>btn.onclick=()=>showOrder(btn.dataset.openOrder));});
-  $('#new-cake').insertAdjacentHTML('afterend','<button id="held">Held bills</button>');
-  $('#held').onclick=async()=>{try{const rows=await api(`/held-bills?outletId=${state.outlet}`);$('#order-detail').innerHTML=`<h2>Held bills</h2><div class="grid">${rows.map(h=>`<article class="card"><strong>${esc(h.label)}</strong><p>${h.kind==='cake'?'Cake order':'Sale'} · held ${esc(new Date(h.held_at).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))} by ${esc(h.held_by)}</p><button data-resume="${h.id}">Resume</button> <button data-drop="${h.id}">Delete</button></article>`).join('')||'<p>No held bills.</p>'}</div>`;
-    document.querySelectorAll('[data-resume]').forEach(btn=>btn.onclick=()=>{const h=rows.find(r=>r.id===btn.dataset.resume);orderForm(h.kind,h);$('#order-title').scrollIntoView();});
-    document.querySelectorAll('[data-drop]').forEach(btn=>btn.onclick=async()=>{const reason=prompt('Why delete this held bill?');if(!reason)return;try{await api(`/held-bills/${btn.dataset.drop}/delete`,{reason});$('#held').click();}catch(e){message(e.message,true);}});}catch(e){message(e.message,true);}};
+  $('#new-cake').insertAdjacentHTML('afterend','<button id="held">Held bills</button>');refreshHeld();
+  $('#held').onclick=async()=>{try{const rows=await api(`/held-bills?outletId=${state.outlet}`);$('#order-detail').innerHTML=`<h2>Held bills</h2><div class="grid">${rows.map(h=>`<article class="card"><strong>${esc(h.label)}</strong><p>${h.kind==='cake'?'Cake order':'Sale'} · ${(h.payload?.lines||[]).length} item(s) · held ${esc(new Date(h.held_at).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))} by ${esc(h.held_by)}</p><button data-resume="${h.id}">Resume</button> <button data-drop="${h.id}">Delete</button></article>`).join('')||'<p>No held bills.</p>'}</div>`;
+    document.querySelectorAll('[data-resume]').forEach(btn=>btn.onclick=()=>{const h=rows.find(r=>r.id===btn.dataset.resume);if(h.kind==='sale')saleScreen(h);else orderForm(h.kind,h);$('#order-title').scrollIntoView();});
+    document.querySelectorAll('[data-drop]').forEach(btn=>btn.onclick=async()=>{const reason=prompt('Why delete this held bill?');if(!reason)return;try{await api(`/held-bills/${btn.dataset.drop}/delete`,{reason});$('#held').click();refreshHeld();}catch(e){message(e.message,true);}});}catch(e){message(e.message,true);}};
 
   $('#new-sale').insertAdjacentHTML('beforebegin','<button id="today">Today</button>');
 

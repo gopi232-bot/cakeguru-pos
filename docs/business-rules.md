@@ -92,7 +92,7 @@ Order of work, smallest risk first. Each step: you confirm the rules for it → 
 
 | Step | What | Till has it | Workflow has it |
 |---|---|---|---|
-| 1 | **Till look for the biller**: product grid by category, item codes, cart on the right, Hold/Held, "Send to cashier" issues the bill (R3) | ✅ | Plain form |
+| 1 | **Till look for the biller**: product grid by category, item codes, cart on the right, Hold/Held, "Send to cashier" issues the bill (R3) | ✅ | ✅ Built 1 Nov 2026 (walk-in sale; the cake form is step 3) |
 | 2 | **Till look for the cashier**: pending payments as cards, cash/UPI/card split, advance and balance collection, receipt print | ✅ | Plain list |
 | 3 | **Cake form**: flavour price list per kg with eggless, add-ons, design album and photo upload, message, voice note; the same add-on list at pickup | ✅ | Text fields only |
 | 4 | **Discount codes**, applied only by a manager (R8) | ✅ (codes, but billers can also type discounts) | ❌ |
@@ -118,3 +118,4 @@ Order of work, smallest risk first. Each step: you confirm the rules for it → 
 ## Part 6 — Decisions log
 
 - 1 Nov 2026: one billing app (workflow app, with the till's look). All "(to confirm)" rules confirmed as drafted, except R8, rewritten to pre-created discount codes applied only by a manager. Features kept: wholesale, online shop, customer records and dues, loyalty / gift cards / wallet, expenses and paid in/out. Dropped: dine-in tables, bundles, time clock.
+- 1 Nov 2026: step 1 built. The workflow biller's New Sale has the till's item grid, categories, code search, cart with −/+ and kg weights, Hold / Held bills (n) and "Send to cashier". No payment fields on the biller's screen. The "Outlet stock" list under billing was removed; each tile shows its stock.
