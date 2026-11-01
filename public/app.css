@@ -51,6 +51,23 @@ nav a {
 }
 nav a:hover { background: var(--bg); }
 nav a.active { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+/* Dashboard menu: headings that open one at a time; the menu scrolls on its own if a short screen still needs it. */
+body[data-app="dash"] #nav { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; }
+body[data-app="dash"] .brand { padding: 14px 16px 10px; }
+body[data-app="dash"] nav a { padding: 8px 14px; }
+.nav-head {
+  display: flex; gap: 10px; align-items: center; width: calc(100% - 16px); margin: 2px 8px; padding: 8px 14px; border: 0; border-radius: 10px;
+  background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+}
+.nav-head:hover { background: var(--bg); }
+.nav-head span { flex: 1; }
+.nav-head::after { content: '›'; color: var(--muted); font-size: 1.1rem; transition: transform .15s; }
+.nav-group.open > .nav-head::after { transform: rotate(90deg); }
+.nav-group.has-active > .nav-head { color: var(--brand); font-weight: 600; }
+.nav-sub { display: none; margin: 0 0 4px 22px; border-left: 1px solid var(--line); }
+.nav-group.open > .nav-sub { display: block; }
+.nav-sub a { padding: 6px 12px; margin: 1px 8px 1px 6px; font-size: .94rem; }
+body[data-app="dash"] .user-box { margin-top: 8px; }
 .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100vh; }
 main { flex: 1; min-width: 0; min-height: 0; padding: 22px 26px; overflow: auto; }
 
@@ -59,7 +76,10 @@ main { flex: 1; min-width: 0; min-height: 0; padding: 22px 26px; overflow: auto;
   .sidebar { width: 100%; height: auto; position: static; flex-direction: row; overflow-x: auto; }
   .brand { display: none; }
   nav { display: flex; }
-  nav a { white-space: nowrap; padding: 10px 12px; }
+  body[data-app="dash"] #nav { overflow: visible; }
+  .nav-group, .nav-group .nav-sub { display: contents; }
+  .nav-head { display: none; }
+  nav a, body[data-app="dash"] nav a, .nav-sub a { white-space: nowrap; padding: 10px 12px; margin: 2px 4px; font-size: inherit; }
   nav a span { display: none; }
   .main-col { height: auto; }
   main { padding: 16px; }

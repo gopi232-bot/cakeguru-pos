@@ -17,6 +17,8 @@ const {chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE||'C:/U
 const db=createDatabase({schema}),service=createService(db),password='Synthetic-Integration-Only-2026';
 const checks=[],errors=[];let browser,server;
 const record=text=>{checks.push(text);console.log('PASS: '+text);};
+// Menu items sit under headings that open one at a time; open the heading before clicking the item.
+const openNav=async(page,view)=>{const item=page.locator(`#nav [data-view=${view}]`);if(!await item.isVisible()){const head=page.locator('#nav .nav-group',{has:page.locator(`[data-view=${view}]`)}).locator('.nav-head');if(await head.count())await head.click();}await item.click();};
 try{
   await db.migrate();const hash=await passwordHash(password);
   const staff=async(login,admin=false)=>(await db.pool.query('INSERT INTO staff(login,name,password_hash,is_admin) VALUES($1,$1,$2,$3) RETURNING *',[login,hash,admin])).rows[0];
@@ -53,16 +55,22 @@ try{
     assert.equal(await admin.page.locator('#od-pay,#od-cancel,#od-fulfil,#od-return,#od-waive,[data-paymod]').count(),0);
     assert.ok(await admin.page.locator('.modal [data-print=receipt]').count());await admin.page.keyboard.press('Escape');}
   record(`Money, stock and day screens hidden; products have no stock buttons${legacyOrder?'; earlier orders open read-only with printing kept':''}`);
-  await admin.page.locator('#nav [data-view=workflow-office]').click();
+  await openNav(admin.page,'workflow-office');
   await admin.page.frameLocator('#workflow-frame').getByRole('heading',{name:'Current workflow orders'}).waitFor();
   record('Current orders opens within the original dashboard without another sign-in');
-  await admin.page.locator('#nav [data-view=workflow-access]').click();
+  await openNav(admin.page,'workflow-access');
+  {// Grouped menu fits a laptop screen without scrolling; only the open heading lists its screens.
+    await admin.page.setViewportSize({width:1366,height:680});
+    const nav=await admin.page.locator('#nav').evaluate(n=>({fits:n.scrollHeight<=n.clientHeight+1,open:n.querySelectorAll('.nav-group.open').length,heads:n.querySelectorAll('.nav-head').length}));
+    await admin.page.screenshot({path:fileURLToPath(new URL('grouped-menu.png',folder))});
+    assert.ok(nav.fits,'menu taller than the screen');assert.equal(nav.open,1);assert.ok(nav.heads>=3);
+    await admin.page.setViewportSize({width:1440,height:1100});record('Dashboard menu grouped under headings and fits a 680px-high screen');}
   await admin.page.frameLocator('#workflow-frame').getByRole('heading',{name:'Staff roles & access'}).waitFor();
   assert.equal(await admin.page.locator('#nav [data-view=workflow-production]').count(),0);
   record('Owner manages staff access but cannot open manager production data or record legacy payments');
   {// HO & outlet menu: owner sets a Synthetic shop price; the biller sees it and can find the item by code.
     const pastry=await db.transaction(c=>service.product(c,owner,{name:'Synthetic pastry',code:'777',category:'Pastries',rateCents:5000,taxBps:500,unit:'each',priceIncludesTax:true,trackStock:false},randomUUID()));
-    await admin.page.locator('#nav [data-view=workflow-catalog]').click();const mf=admin.page.frameLocator('#workflow-frame');
+    await openNav(admin.page,'workflow-catalog');const mf=admin.page.frameLocator('#workflow-frame');
     await mf.getByRole('heading',{name:'HO & outlet menu'}).waitFor();await mf.locator('[name=scope]').selectOption({label:'Synthetic shop (S)'});await mf.getByText('Outlet price (blank = HO)').waitFor();
     const row=mf.locator(`tr[data-row="${pastry.id}"]`);await row.locator('[name=rate]').fill('55');await row.locator('[data-save]').click();
     await mf.locator('#message.success',{hasText:'Saved'}).waitFor();
@@ -95,7 +103,7 @@ try{
     await bf.locator('.po-line [name=quantity]').fill('10');await bf.locator('.po-line [name=rate]').fill('40');await bf.locator('.po-line [name=gst]').fill('5');
     await bf.locator('#po button.primary').click();await bf.getByText('Waiting for owner approval').waitFor();
     assert.equal((await request(buyer.context,'/workflows/api/purchasing/approvals')).status,403);
-    await admin.page.locator('#nav [data-view=workflow-approvals]').click();const af=admin.page.frameLocator('#workflow-frame');
+    await openNav(admin.page,'workflow-approvals');const af=admin.page.frameLocator('#workflow-frame');
     await af.getByRole('heading',{name:'Purchase approvals',exact:true}).waitFor();await af.getByText('₹420.00').first().waitFor();
     await admin.page.screenshot({path:fileURLToPath(new URL('purchase-approval.png',folder)),fullPage:true});
     await af.locator('[data-po-approve]').click();await af.getByText('No purchase orders are waiting.').waitFor();

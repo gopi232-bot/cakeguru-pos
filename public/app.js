@@ -552,7 +552,7 @@ const NAV = [
   { view: 'reports', icon: '📈', label: 'Reports', perm: 'manage', app: 'dash' },
   { view: 'eod', icon: '🌙', label: 'Days', perm: 'manage', app: 'both', menu: 'dash', href: '#/eod/history' },
   { view: 'staff', icon: '🧑‍🍳', label: 'Staff', perm: 'manage', app: 'dash' },
-  { view: 'settings', icon: '⚙️', label: 'Settings', perm: 'admin', app: 'dash' },
+  { view: 'settings', icon: '⚙️', label: 'Business settings', perm: 'admin', app: 'dash' },
   { view: 'sod', perm: 'sell', app: 'pos', menu: 'none' },
   ...(workflowUI?.workflowNav||[]),
 ];
@@ -563,11 +563,39 @@ function navItems() {
     .filter(n => (n.workflow?workflowUI.workflowAllowed(n,S.user):!S.user?.workflow_only&&!(INTEGRATED&&INTEGRATED_HIDDEN.includes(n.view))&&can(n.perm)) && (DASH || !n.at || (n.at === 'kitchen') === atKitchen())
       && (!n.multi || S.multi) && (!n.multiOrAdmin || S.multi || can('admin')));
 }
+// Dashboard menu headings; a screen not listed here stays at the top level (Home).
+const NAV_GROUPS = [
+  { id: 'work', icon: '🧑‍🍳', label: 'My work', views: ['workflow-today', 'workflow-sale', 'workflow-cake', 'workflow-cashier', 'workflow-finance', 'workflow-production', 'workflow-purchasing', 'workflow-icing', 'workflow-receipt'] },
+  { id: 'sales', icon: '🧾', label: 'Sales', views: ['orders', 'workflow-office', 'customers', 'giftcards', 'expenses', 'wholesale'] },
+  { id: 'menu', icon: '🥐', label: 'Menu & stock', views: ['products', 'cakemenu', 'workflow-catalog', 'inventory', 'workflow-approvals'] },
+  { id: 'people', icon: '🏬', label: 'Outlets & staff', views: ['outlets', 'workflow-locations', 'staff', 'workflow-access'] },
+  { id: 'reports', icon: '📈', label: 'Reports', views: ['reports', 'eod'] },
+  { id: 'settings', icon: '⚙️', label: 'Settings', views: ['settings', 'workflow-privacy', 'workflow-security'] },
+];
 function paintNav() {
   const other = INTEGRATED?'':DASH ? (can('sell') ? '<a href="/" class="nav-switch">🛒 <span>Open the POS</span></a>' : '')
     : (S.user?.can_dashboard ? '<a href="/dashboard" class="nav-switch">📊 <span>Dashboard</span></a>' : '');
-  $('#nav').innerHTML = navItems().map(n => `<a href="${n.href || `#/${n.view}`}" data-view="${n.view}">${n.icon} <span>${esc(n.label)}</span></a>`).join('') + other;
+  const items = navItems(), link = n => `<a href="${n.href || `#/${n.view}`}" data-view="${n.view}">${n.icon} <span>${esc(n.label)}</span></a>`;
+  if (!DASH) { $('#nav').innerHTML = items.map(link).join('') + other; syncNav(); return; }
+  const grouped = new Set(NAV_GROUPS.flatMap(g => g.views));
+  // A heading with a single screen would only add a click, so that screen is shown on its own.
+  $('#nav').innerHTML = items.filter(n => !grouped.has(n.view)).map(link).join('') + NAV_GROUPS.map(g => {
+    const own = g.views.map(v => items.find(n => n.view === v)).filter(Boolean);
+    if (own.length < 2) return own.map(link).join('');
+    return `<div class="nav-group" data-group="${g.id}"><button type="button" class="nav-head" aria-expanded="false">${g.icon} <span>${esc(g.label)}</span></button><div class="nav-sub">${own.map(link).join('')}</div></div>`;
+  }).join('') + other;
+  $$('#nav .nav-head').forEach(b => b.onclick = () => openNavGroup(b.closest('.nav-group'), b.getAttribute('aria-expanded') !== 'true'));
+  syncNav();
+}
+// One heading open at a time, so the menu fits the screen.
+function openNavGroup(group, open) {
+  $$('#nav .nav-group').forEach(g => { const on = open && g === group; g.classList.toggle('open', on); g.querySelector('.nav-head').setAttribute('aria-expanded', on); });
+}
+function syncNav() {
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.view === currentView));
+  const active = $('#nav .nav-group a.active');
+  if (active) openNavGroup(active.closest('.nav-group'), true);
+  $$('#nav .nav-group').forEach(g => g.classList.toggle('has-active', !!g.querySelector('a.active')));
 }
 
 // ---------- Router ----------
@@ -585,7 +613,7 @@ async function route() {
     return;
   }
   currentView = name;
-  $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.view === currentView));
+  syncNav();
   const main = $('#view');
   // Each view installs its own handlers; drop the previous view's.
   main.onclick = main.oninput = main.onchange = null;
