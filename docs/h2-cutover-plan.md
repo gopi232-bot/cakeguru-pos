@@ -1,6 +1,6 @@
 # H2: one master for outlets, staff and products
 
-Status: **built and rehearsed (1 Nov 2026); live import not yet applied, waiting for the owner to review the dry run.** Migration 17 is on the live workflow database. Profiled read-only on 31 Oct / 1 Nov 2026 (`tmp/h2-profile.mjs`, `tmp/h2-extra.mjs`).
+Status: **applied to live on 1 Nov 2026** at the owner's go-ahead, snapshot fingerprint `009df27a…0f9c94` (import `d0bb68c8-c277-4a84-ba07-00afe71cba0a`). 558 menu items created (552 at 5 % GST included, 6 zero-rated breads), outlets now GN/TN/PU with both shops supplied by PU, 2 orders and 4 payments (₹3,210 each side) archived read-only. A second apply reported "already applied". The original dashboard now refuses product, bundle, outlet and staff edits (`masterLocked: true`). Backup taken just before: `..\POS app backups\2026-11-01-before-h2-apply\`. Migration 17 is on the live workflow database. Profiled read-only on 31 Oct / 1 Nov 2026 (`tmp/h2-profile.mjs`, `tmp/h2-extra.mjs`).
 
 Goal: the workflow system (PostgreSQL) becomes the only place where outlets, staff and the product catalogue are created or changed. The original app keeps its history readable.
 
