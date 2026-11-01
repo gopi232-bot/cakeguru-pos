@@ -3,7 +3,8 @@
 // Every run starts from scratch, so dates follow today and each prospect sees the same tidy bakery.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
 
 const folder = fileURLToPath(new URL('../data/demo/', import.meta.url));
 const dbFile = folder + 'bakewise-demo.sqlite';
@@ -307,5 +308,11 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dde3e0;
 <li>Morning bake dispatched from the kitchen; Jayanagar has not received it yet.</li><li>A Coastal Dairy purchase order waiting for the owner's approval.</li></ul></body></html>`;
 writeFileSync(folder + 'DEMO-LOGINS.html', page);
 writeFileSync(folder + 'DEMO-LOGINS.txt', card);
-console.log(`Sunrise Bakes demo is ready.\n  Database: ${dbFile}\n  Workflow schema: ${schema}\n  Logins: ${folder}DEMO-LOGINS.txt (printable: DEMO-LOGINS.html)`);
+// A PDF of the same page, printed by Edge or Chrome in headless mode. An old PDF is removed first so it never shows stale logins.
+const pdf = folder + 'DEMO-LOGINS.pdf';
+rmSync(pdf, { force: true });
+const browser = [process.env.DEMO_PDF_BROWSER, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(b => b && existsSync(b));
+if (browser) spawnSync(browser, ['--headless', '--disable-gpu', '--no-pdf-header-footer', `--print-to-pdf=${pdf}`, pathToFileURL(folder + 'DEMO-LOGINS.html').href], { stdio: 'ignore', timeout: 60000 });
+console.log(`Sunrise Bakes demo is ready.\n  Database: ${dbFile}\n  Workflow schema: ${schema}\n  Logins: ${folder}DEMO-LOGINS.txt (printable: DEMO-LOGINS.html${existsSync(pdf) ? ', DEMO-LOGINS.pdf' : '; no PDF, Edge or Chrome not found'})`);
 if (!existsSync(dbFile)) process.exitCode = 1;
