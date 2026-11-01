@@ -23,4 +23,4 @@ console.log(`Sunrise Bakes demo is running. Press Ctrl+C to stop.
   Counter till:      http://localhost:3300
   Owner dashboard:   http://localhost:3310/dashboard
 
-${readFileSync(root + 'data/demo/DEMO-LOGINS.txt', 'utf8').split('\n').slice(4, 26).join('\n')}`);
+${readFileSync(root + 'data/demo/DEMO-LOGINS.txt', 'utf8').split('\n').slice(4).join('\n')}`);
