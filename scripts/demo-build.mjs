@@ -12,9 +12,15 @@ if (!/^[a-z_][a-z0-9_]*$/.test(schema) || schema === 'cg_next') throw new Error(
 const DEMO = { dbFile, schema, tillPort: 3300, dashPort: 3310, password: 'Sunrise-Demo-2026' };
 
 mkdirSync(folder, { recursive: true });
-for (const f of [dbFile, dbFile + '-wal', dbFile + '-shm']) rmSync(f, { force: true });
-rmSync(folder + 'uploads', { recursive: true, force: true });
-rmSync(folder + 'backups', { recursive: true, force: true });
+try {
+  for (const f of [dbFile, dbFile + '-wal', dbFile + '-shm']) rmSync(f, { force: true });
+  rmSync(folder + 'uploads', { recursive: true, force: true });
+  rmSync(folder + 'backups', { recursive: true, force: true });
+} catch (e) {
+  if (!['EBUSY', 'EPERM'].includes(e.code)) throw e;
+  console.error('The demo is still running and has its database open. Stop it first (Ctrl+C in its window), or use "Reset demo.cmd", which stops it for you.');
+  process.exit(1);
+}
 process.env.DB_PATH = dbFile;
 process.env.CG_SCHEMA = schema;
 
