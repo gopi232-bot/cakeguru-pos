@@ -22,6 +22,8 @@
     "restore": "node scripts/restore.js",
     "device-code": "node scripts/device-code.js",
     "set-login": "node scripts/set-login.js",
+    "demo": "node scripts/demo-start.mjs",
+    "demo:reset": "node scripts/demo-build.mjs",
     "link-owner": "node scripts/link-owner.mjs",
     "h2:import": "node scripts/h2-import.mjs"
   },

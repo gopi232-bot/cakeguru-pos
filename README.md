@@ -19,7 +19,11 @@ Give the owner a dashboard sign-in once: sign in to the POS with the Owner PIN, 
 
 The first start creates `data/cakeguru.db` with demo products, cake options, customers and wholesale accounts. Delete that file to start over.
 
-**Quick demo online (free):** double-click **`Start demo.cmd`**. It starts the app and a temporary Cloudflare link, copies the shop link and opens it. The link changes each time and works until you press Enter in that window. It needs `cloudflared` (`winget install --id Cloudflare.cloudflared`). Use it for showing people, not for real customers.
+**Demo bakery for prospects:** "Sunrise Bakes" is a made-up bakery with three outlets, two weeks of sales, cake orders, kitchen stock and purchasing, kept in `data/demo/` and the `bakewise_demo` PostgreSQL schema. It never opens the shop's own data.
+
+- `npm run demo:reset` (or double-click **`Reset demo.cmd`**) rebuilds it from scratch with today's dates. Do this before every demo.
+- `npm run demo` runs it: the till on http://localhost:3300 and the owner dashboard on http://localhost:3310/dashboard. The logins for each role are in `data/demo/DEMO-LOGINS.txt`.
+- **Online (free):** double-click **`Start demo.cmd`**. It runs the demo bakery behind a temporary Cloudflare link, copies the shop link and opens it. The link changes each time and works until you press Enter in that window. It needs `cloudflared` (`winget install --id Cloudflare.cloudflared`).
 
 **WhatsApp updates:** order confirmed, payment link, payment received, ready and a reminder the day before, sent through the official WhatsApp Cloud API to customers who agreed. Set up in Settings → WhatsApp updates; templates and steps in [docs/WHATSAPP.md](docs/WHATSAPP.md).
 

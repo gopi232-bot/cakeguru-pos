@@ -1,3 +1,3 @@
 @echo off
-rem Double-click to put Cake Guru online for a demo (free temporary link). Close the window to stop.
+rem Double-click to put the Sunrise Bakes demo online (free temporary link). It never uses the shop's own data. Close the window to stop.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0deploy\windows\start-demo.ps1"
