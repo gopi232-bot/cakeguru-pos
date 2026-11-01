@@ -44,6 +44,22 @@ app.get('/healthz', (req, res) => {
   try { db.prepare('SELECT 1').get(); res.json({ ok: true }); } catch { res.status(500).json({ ok: false }); }
 });
 
+// TILL_RETIRED (set by the demo): billing has moved to the dashboard, so the till's staff screens and APIs are closed.
+// The online shop, wholesale portal and payment webhooks still run here until they move too.
+if (process.env.TILL_RETIRED) {
+  const dashboard = process.env.TILL_RETIRED.startsWith('http') ? process.env.TILL_RETIRED : '/dashboard';
+  const moved = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Billing has moved</title>
+<body style="font-family:system-ui,sans-serif;max-width:34rem;margin:15vh auto;padding:0 16px;line-height:1.5"><h1>Billing has moved</h1>
+<p>The counter till is no longer used. Billers, cashiers and the kitchen now sign in on the dashboard.</p>
+<p><a href="${dashboard}" style="font-size:1.2rem">Open the dashboard</a></p></body>`;
+  app.use((req, res, next) => {
+    const p = req.path;
+    if (p === '/' || p === '/index.html' || p === '/dashboard' || p === '/dashboard.html') return res.status(410).type('html').send(moved);
+    if (p.startsWith('/api/') && !/^\/api\/(shop|portal)(\/|$)/.test(p)) return res.status(410).json({ error: 'Billing has moved to the dashboard.' });
+    next();
+  });
+}
+
 // Cookies are Secure whenever the visitor came in over HTTPS (directly or through the proxy).
 function setCookie(req, res, name, value, maxAge) {
   const cookie = `${name}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${req.secure ? '; Secure' : ''}`;

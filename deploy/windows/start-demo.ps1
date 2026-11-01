@@ -46,9 +46,11 @@ try {
     Write-Host 'The demo is already running.'
   } else {
     Write-Host 'Starting the demo...'
-    # The owner dashboard needs Docker (PostgreSQL); the till below works without it.
+    # The dashboard needs Docker (PostgreSQL); the online shop below works without it.
     $started += Start-Process node -ArgumentList 'server\integrated\start.js' -WorkingDirectory $root -WindowStyle Hidden -PassThru `
       -RedirectStandardOutput 'data\demo-dashboard.log' -RedirectStandardError 'data\demo-dashboard-errors.log'
+    # The old counter till is retired in the demo: this process serves only the online shop and wholesale portal.
+    $env:TILL_RETIRED = 'http://localhost:3310/dashboard'
     $started += Start-Process node -ArgumentList 'server\index.js' -WorkingDirectory $root -WindowStyle Hidden -PassThru `
       -RedirectStandardOutput 'data\demo-server.log' -RedirectStandardError 'data\demo-server-errors.log'
     Save-Pids
@@ -83,8 +85,7 @@ try {
   Write-Host ''
   Write-Host "  Online shop:       $url/shop" -ForegroundColor Cyan
   Write-Host "  Wholesale portal:  $url/portal"
-  Write-Host '  Counter till:      http://localhost:3300 on this PC'
-  Write-Host '  Owner dashboard:   http://localhost:3310/dashboard on this PC'
+  Write-Host '  Dashboard/billing: http://localhost:3310/dashboard on this PC'
   Write-Host '  Demo logins:       data\demo\DEMO-LOGINS.txt'
   Write-Host '                     (elsewhere it asks for a setup code: Staff > Devices)'
   Write-Host ''
