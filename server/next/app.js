@@ -13,7 +13,7 @@ import { localMfaKey,manageMfa,verifyMfa } from './mfa.js';
 import { recipe,ingredientReceipt } from './manufacturing.js';
 import { updateProduct,setOutletMenu,changeOutletCode,outletMenu } from './catalogue.js';
 import { supplier,createOrder,decideOrder,closeOrder,receiveGoods,returnGoods,paySupplier,purchasing,approvals,purchaseReport } from './purchasing.js';
-import { holdBill,heldBills,deleteHeld,findOrders,returnExcess,excessDue,countSheet,stockCount } from './counter.js';
+import { holdBill,heldBills,deleteHeld,findOrders,returnExcess,excessDue,countSheet,stockCount,kitchenSections,saveKitchenSection,orderKots } from './counter.js';
 import { requestExport,exportAccess } from './exports.js';
 import { paymentConfig,startIntent,acceptWebhook,collectIntent,recoverIntent,verifyCheckout } from './payments.js';
 import { createMetrics } from './metrics.js';
@@ -227,6 +227,8 @@ export function createApp(db,{mfaKey=localMfaKey(),payments=paymentConfig(),mess
   mutate('/api/orders/:id/refund','post',(c,u,b,r,req)=>service.refund(c,u,req.params.id,b,r));
   mutate('/api/held-bills','post',(c,u,b,r)=>holdBill(c,u,b,r));
   mutate('/api/held-bills/:id/delete','post',(c,u,b,r,req)=>deleteHeld(c,u,req.params.id,b,r));
+  app.get('/api/kitchen-sections',handle(async(req,res)=>res.json(await kitchenSections(db.pool))));
+  mutate('/api/kitchen-sections','post',(c,u,b,r)=>saveKitchenSection(c,u,b,r));
   app.get('/api/held-bills',handle(async(req,res)=>res.json(await db.transaction(c=>heldBills(c,req.user,req.query.outletId)))));
   app.get('/api/order-search',handle(async(req,res)=>res.json(await db.transaction(c=>findOrders(c,req.user,req.query.outletId,req.query.q)))));
   mutate('/api/orders/:id/return-excess','post',(c,u,b,r,req)=>returnExcess(c,u,req.params.id,b,r));
@@ -257,7 +259,8 @@ export function createApp(db,{mfaKey=localMfaKey(),payments=paymentConfig(),mess
     const receipts=(await db.pool.query('SELECT id,amount_cents,methods,created_at FROM receipts WHERE order_id=$1 ORDER BY created_at',[o.id])).rows;
     const refunds=(await db.pool.query('SELECT amount_cents,created_at FROM refunds WHERE order_id=$1',[o.id])).rows;
     const paidCents=receipts.reduce((n,r)=>n+Number(r.amount_cents),0)-refunds.reduce((n,r)=>n+Number(r.amount_cents),0);
-    res.json({order:o,lines,invoice,advanceDocument:advance,receipts,paidCents,outstandingCents:invoice?Number(invoice.total_cents)-Number(invoice.credit_cents)-paidCents:null});
+    const kots=invoice?await orderKots(db.pool,o.id):[];
+    res.json({order:o,lines,invoice,advanceDocument:advance,receipts,paidCents,kots,outstandingCents:invoice?Number(invoice.total_cents)-Number(invoice.credit_cents)-paidCents:null});
   }));
   app.get('/api/summary',handle(async(req,res)=>{
     await authorize(db.pool,req.user,null,'admin');

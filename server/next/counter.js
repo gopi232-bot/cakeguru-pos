@@ -111,3 +111,31 @@ export async function dayBlockers(c,outlet,day){
   if(tracked&&!counted?.stock_counted_at)blockers.push('The supervisor has not done the day-end stock count');
   return blockers;
 }
+
+// Live-kitchen sections. A category belongs to one active section; its items on a bill print on that section's KOT.
+export async function kitchenSections(c){
+  return (await c.query('SELECT id,name,categories,active,sort FROM kitchen_sections ORDER BY sort,name')).rows;
+}
+export async function saveKitchenSection(c,u,b,rid){
+  await authorize(c,u,null,'admin');
+  const name=text(b.name,'Section name',60),active=b.active!==false;
+  const categories=[...new Set((Array.isArray(b.categories)?b.categories:String(b.categories||'').split(',')).map(x=>String(x).trim()).filter(Boolean))];
+  need(categories.length&&categories.every(x=>x.length<=60),'Name at least one menu category');
+  const sectionId=b.id?id(b.id):null;
+  if(active){
+    const clash=(await c.query('SELECT name,categories FROM kitchen_sections WHERE active AND id IS DISTINCT FROM $1',[sectionId])).rows
+      .find(s=>s.categories.some(x=>categories.some(y=>x.toLowerCase()===y.toLowerCase())));
+    need(!clash,`A category is already sent to ${clash?.name}`);
+  }
+  const saved=sectionId
+    ?await one(c,'UPDATE kitchen_sections SET name=$2,categories=$3,active=$4 WHERE id=$1 RETURNING id,name,categories,active,sort',[sectionId,name,categories,active])
+    :await one(c,'INSERT INTO kitchen_sections(name,categories,active,sort,created_by) VALUES($1,$2,$3,(SELECT COALESCE(MAX(sort),0)+1 FROM kitchen_sections),$4) RETURNING id,name,categories,active,sort',[name,categories,active,u.id]);
+  need(saved,'Section not found',404);
+  await audit(c,u,null,sectionId?'kitchen.section.updated':'kitchen.section.created',saved.id,{name,categories,active},rid);return saved;
+}
+// One KOT per active section that has items on this order, in section order.
+export async function orderKots(c,orderId){
+  const lines=(await c.query('SELECT l.name,l.qty_milli,l.unit,lower(p.category) AS category FROM order_lines l JOIN products p ON p.id=l.product_id WHERE l.order_id=$1 ORDER BY l.id',[orderId])).rows;
+  return (await kitchenSections(c)).filter(s=>s.active).map(s=>{const cats=s.categories.map(x=>x.toLowerCase());
+    return {section:s.name,lines:lines.filter(l=>cats.includes(l.category)).map(({name,qty_milli,unit})=>({name,qty_milli,unit}))};}).filter(k=>k.lines.length);
+}

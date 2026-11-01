@@ -24,6 +24,7 @@ const { createDatabase } = await import('../server/next/database.js');
 const { createService } = await import('../server/next/service.js');
 const { passwordHash } = await import('../server/next/security.js');
 const { setOutletMenu } = await import('../server/next/catalogue.js');
+const { saveKitchenSection } = await import('../server/next/counter.js');
 const purchasing = await import('../server/next/purchasing.js');
 
 // Repeatable "random" numbers, so every rebuild tells the same story.
@@ -152,6 +153,10 @@ try {
   await db.transaction(c => setOutletMenu(c, owner, { outletId: JN.id, productId: products['Cappuccino'].id, rateCents: 13000 }, rid()));
   await db.transaction(c => setOutletMenu(c, owner, { outletId: JN.id, productId: products['Garlic Baguette'].id, available: false }, rid()));
 
+  // Live kitchen sections: a bill with ice cream or pizza prints a KOT for each section.
+  await db.transaction(c => saveKitchenSection(c, owner, { name: 'Ice cream counter', categories: ['Ice cream'] }, rid()));
+  await db.transaction(c => saveKitchenSection(c, owner, { name: 'Pizza oven', categories: ['Pizza'] }, rid()));
+
   // This morning's bake at the kitchen, sent to both shops. MG Road has received it; Jayanagar's is still on the way.
   for (const p of menu.filter(m => !['Beverages', ...LIVE].includes(m.category))) {
     const made = between(30, 60), keep = p.category === 'Cookies' ? 7 : 2;
@@ -221,7 +226,7 @@ OWNER DASHBOARD AND WORKFLOWS  http://localhost:${DEMO.dashPort}/dashboard
 ${logins.map(([l, r, what]) => `  ${l.padEnd(11)} ${r.padEnd(36)} ${what}`).join('\n')}
   Billers, cashiers and supervisors: pick "MG Road shop" at the top; the demo's cake orders and sales are there.
 
-LIVE KITCHEN (separate KOTs)   On the counter till
+LIVE KITCHEN (separate KOTs)   On the counter till and in the workflow billing app
   Ice cream counter makes the Ice cream items; Pizza oven makes the Pizza items.
   Bill one ice cream, one pizza and a pastry together: the bill prints, then one KOT for each counter.
 ${live.map(([code, name, category, price]) => `  ${String(code).padEnd(5)} ${name.padEnd(26)} ${category.padEnd(10)} Rs ${price}`).join('\n')}
@@ -248,7 +253,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dde3e0;
 <table><tr><th>Login</th><th>Role</th><th>Shows</th></tr>${logins.map(([l, r, what]) => `<tr><td><code>${esc(l)}</code></td><td>${esc(r)}</td><td>${esc(what)}</td></tr>`).join('')}</table>
 <p class="note">Billers, cashiers and supervisors: choose "MG Road shop" at the top. The demo's cake orders and sales are there.</p>
 <h2>Live kitchen · separate KOTs</h2>
-<p>On the counter till, bill one ice cream, one pizza and a pastry together. The bill prints, then one KOT for the <b>Ice cream counter</b> and one for the <b>Pizza oven</b>, each with only its own items. Type the code to add an item.</p>
+<p>On the counter till or as a workflow biller, bill one ice cream, one pizza and a pastry together. The bill prints, then one KOT for the <b>Ice cream counter</b> and one for the <b>Pizza oven</b>, each with only its own items. Type the code to add an item.</p>
 <table><tr><th>Code</th><th>Item</th><th>Section</th><th>Price</th></tr>${rows(live.map(([c, n, cat, p]) => [c, n, cat, '₹' + p]), [0, 1, 2, 3])}</table>
 <h2>Ready to show</h2><ul><li>13 days of sales history at both shops; the till starts with Start of Day.</li><li>Cake orders due today and tomorrow with advances taken. Find Ananya's by mobile <code>9845000010</code>.</li>
 <li>Morning bake dispatched from the kitchen; Jayanagar has not received it yet.</li><li>A Coastal Dairy purchase order waiting for the owner's approval.</li></ul></body></html>`;

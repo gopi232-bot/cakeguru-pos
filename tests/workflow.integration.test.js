@@ -183,6 +183,19 @@ test('PostgreSQL workflows preserve money, stock and outlet permissions', {timeo
       const line=(await db.pool.query("SELECT id FROM order_lines WHERE order_id=$1 AND unit='kg'",[saved.order.id])).rows[0];
       const issued=await invoke(biller,'issue',{version:1,weights:{[line.id]:1100}},saved.order.id);assert.equal(Number(issued.total_cents),225000);
     });
+    await t.test('live kitchen: a bill prints one KOT per section with only its own items',async()=>{
+      const counter=await import('../server/next/counter.js');
+      const pizza=await invoke(owner,'product',{name:'Synthetic pizza',unit:'each',rateCents:24900,taxBps:500,trackStock:false,category:'Pizza'});
+      const scoop=await invoke(owner,'product',{name:'Synthetic scoop',unit:'each',rateCents:8000,taxBps:500,trackStock:false,category:'Ice cream'});
+      await assert.rejects(db.transaction(c=>counter.saveKitchenSection(c,biller,{name:'Pizza oven',categories:'Pizza'},randomUUID())));
+      await db.transaction(c=>counter.saveKitchenSection(c,owner,{name:'Pizza oven',categories:'Pizza'},randomUUID()));
+      await db.transaction(c=>counter.saveKitchenSection(c,owner,{name:'Ice cream counter',categories:' ice cream , '},randomUUID()));
+      await assert.rejects(db.transaction(c=>counter.saveKitchenSection(c,owner,{name:'Second oven',categories:'pizza'},randomUUID())),/already sent to Pizza oven/);
+      const q=(await invoke(biller,'quote',{outletId:shop.id,kind:'sale',customerLabel:'Synthetic table',lines:[{productId:pizza.id,qtyMilli:2000},{productId:scoop.id,qtyMilli:1000},{productId:product.id,qtyMilli:1000}]})).order;
+      await invoke(biller,'issue',{version:q.version},q.id);
+      const kots=await counter.orderKots(db.pool,q.id);
+      assert.deepEqual(kots.map(k=>[k.section,k.lines.map(l=>l.name+' x'+Number(l.qty_milli)/1000)]),[['Pizza oven',['Synthetic pizza x2']],['Ice cream counter',['Synthetic scoop x1']]]);
+    });
     await t.test('counter: held bills, mobile search, pickup extras, excess advance, and advances kept out of sales',async()=>{
       const counter=await import('../server/next/counter.js'),day=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
       const cakeBody={outletId:shop.id,kind:'cake',customerLabel:'Synthetic pickup',customerMobile:'+91 98765 43210',agreedAdvanceCents:150000,preparationDate:'2026-11-03',deliveryDate:'2026-11-04',kitchenId:kitchen.id,lines:[{productId:cake.id,qtyMilli:1000}]};
