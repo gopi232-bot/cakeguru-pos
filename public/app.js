@@ -5051,10 +5051,12 @@ views.cakeorder = async (main, [editId] = []) => {
   }
   const d = order?.items.find(i => i.details?.kind === 'cake')?.details || {};
   const flav = id => menu.flavours.find(f => f.id === Number(id));
+  // R17a: each row is Egg or Eggless, priced at that flavour's own rate.
+  const rate = r => { const f = flav(r.flavour_id); return f ? (r.eggless && f.eggless_price != null ? f.eggless_price : f.price) : 0; };
   const addon = id => menu.addons.find(a => a.id === Number(id));
   const st = {
-    flavours: d.flavours?.map(f => ({ flavour_id: f.id, qty: f.qty, uom: f.uom })) || [{ flavour_id: '', qty: 1, uom: 'kg' }],
-    cake_type: d.cake_type || '', photos: [...(d.photos || [])], album: (d.album || []).map(a => a.id).filter(id => menu.album.some(x => x.id === id)),
+    flavours: d.flavours?.map(f => ({ flavour_id: f.id, qty: f.qty, uom: f.uom, eggless: !!f.eggless })) || [{ flavour_id: '', qty: 1, uom: 'kg', eggless: false }],
+    cake_type: d.cake_type === 'Vegan' ? 'Vegan' : 'Regular', photos: [...(d.photos || [])], album: (d.album || []).map(a => a.id).filter(id => menu.album.some(x => x.id === id)),
     voice: [...(d.voice_notes || [])], fulfillment: order?.fulfillment || 'pickup', pay: 'cash',
     // Per-unit add-ons follow the cake's quantity until someone types their own.
     addons: (order?.items || []).filter(i => i.details?.kind === 'cake_addon' && addon(i.details.addon_id))
@@ -5076,7 +5078,7 @@ views.cakeorder = async (main, [editId] = []) => {
     <div class="cake-order">
       <div class="co-main">
         <div class="card"><h2>Cake</h2>
-          <div class="table-wrap"><table class="co-flav"><thead><tr><th>Flavour *</th><th style="width:100px">Qty *</th><th style="width:120px">Unit</th><th class="num" style="width:110px">Price / unit</th><th class="num" style="width:100px">Amount</th><th style="width:40px"></th></tr></thead>
+          <div class="table-wrap"><table class="co-flav"><thead><tr><th>Flavour *</th><th style="width:120px">Egg / Eggless</th><th style="width:100px">Qty *</th><th style="width:120px">Unit</th><th class="num" style="width:110px">Price / unit</th><th class="num" style="width:100px">Amount</th><th style="width:40px"></th></tr></thead>
             <tbody id="co-flav"></tbody></table></div>
           <button type="button" class="btn sm" id="co-addflav">+ Add flavour</button>
           <div class="spacer"></div>
@@ -5139,7 +5141,7 @@ views.cakeorder = async (main, [editId] = []) => {
 
   // Mirrors the server: GST per line (cake at the shop's rate, each add-on at its own), the discount shared by value.
   const totals = () => {
-    const cake = round2(st.flavours.reduce((s, r) => s + (flav(r.flavour_id) ? round2((Number(r.qty) || 0) * flav(r.flavour_id).price) : 0), 0));
+    const cake = round2(st.flavours.reduce((s, r) => s + (flav(r.flavour_id) ? round2((Number(r.qty) || 0) * rate(r)) : 0), 0));
     const ls = [{ total: cake, rate: Number(S.settings.tax_rate) || 0 }, ...st.addons.map(a => ({ total: round2(addonQty(a) * addonPrice(a)), rate: addon(a.addon_id).gst_rate }))];
     const sub = round2(ls.reduce((s, l) => s + l.total, 0));
     const disc = order?.bill_kind === 'comp' ? sub : codeAmount(code(), sub);
@@ -5160,10 +5162,12 @@ views.cakeorder = async (main, [editId] = []) => {
   const paintFlav = () => {
     $('#co-flav', main).innerHTML = st.flavours.map((r, i) => {
       const f = flav(r.flavour_id);
+      if (r.eggless && f && f.eggless_price == null) r.eggless = false;
       return `<tr data-row="${i}"><td><select data-k="flavour_id">${flavOpts(r.flavour_id)}</select></td>
+        <td><select data-k="eggless"><option value="">Egg</option><option value="1" ${r.eggless ? 'selected' : ''} ${f && f.eggless_price == null ? 'disabled' : ''}>Eggless${f?.eggless_price != null ? ` · ${money(f.eggless_price)}` : ''}</option></select></td>
         <td><input type="number" data-k="qty" min="0" step="0.25" inputmode="decimal" value="${esc(r.qty)}"></td>
         <td><select data-k="uom">${menu.uoms.map(u => `<option ${u === r.uom ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></td>
-        <td class="num">${f ? money(f.price) : '—'}</td><td class="num" data-amt>${f ? money((Number(r.qty) || 0) * f.price) : '—'}</td>
+        <td class="num">${f ? money(rate(r)) : '—'}</td><td class="num" data-amt>${f ? money((Number(r.qty) || 0) * rate(r)) : '—'}</td>
         <td>${st.flavours.length > 1 ? `<button type="button" class="btn sm danger" data-delflav="${i}" aria-label="Delete flavour">×</button>` : ''}</td></tr>`;
     }).join('');
   };
@@ -5199,7 +5203,7 @@ views.cakeorder = async (main, [editId] = []) => {
   };
   const paintRows = () => {
     // Update amounts in place so typing in a quantity keeps its focus.
-    st.flavours.forEach((r, i) => { const f = flav(r.flavour_id); const c = $(`[data-row="${i}"] [data-amt]`, main); if (c) c.textContent = f ? money((Number(r.qty) || 0) * f.price) : '—'; });
+    st.flavours.forEach((r, i) => { const f = flav(r.flavour_id); const c = $(`[data-row="${i}"] [data-amt]`, main); if (c) c.textContent = f ? money((Number(r.qty) || 0) * rate(r)) : '—'; });
     st.addons.forEach((a, i) => {
       const row = $(`[data-ad="${i}"]`, main); if (!row) return;
       $('[data-aamt]', row).textContent = money(addonQty(a) * addonPrice(a));
@@ -5217,7 +5221,7 @@ views.cakeorder = async (main, [editId] = []) => {
 
   main.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.id === 'co-addflav') { st.flavours.push({ flavour_id: '', qty: 1, uom: st.flavours[st.flavours.length - 1]?.uom || 'kg' }); paintFlav(); return paintRows(); }
+    if (b.id === 'co-addflav') { st.flavours.push({ flavour_id: '', qty: 1, uom: st.flavours[st.flavours.length - 1]?.uom || 'kg', eggless: false }); paintFlav(); return paintRows(); }
     if (b.dataset.delflav !== undefined) { st.flavours.splice(Number(b.dataset.delflav), 1); paintFlav(); return paintRows(); }
     if (b.dataset.delad !== undefined) { st.addons.splice(Number(b.dataset.delad), 1); paintAddons(); return paintCost(); }
     if (b.dataset.type) { st.cake_type = b.dataset.type; $$('[data-type]', main).forEach(x => x.classList.toggle('sel', x === b)); return; }
@@ -5245,8 +5249,8 @@ views.cakeorder = async (main, [editId] = []) => {
     const row = el.closest('[data-row]');
     if (row && el.dataset.k) {
       const r = st.flavours[Number(row.dataset.row)];
-      r[el.dataset.k] = el.value;
-      if (el.dataset.k === 'flavour_id') paintFlav();
+      r[el.dataset.k] = el.dataset.k === 'eggless' ? el.value === '1' : el.value;
+      if (el.dataset.k === 'flavour_id' || el.dataset.k === 'eggless') paintFlav();
       return paintRows();
     }
     if (el.id === 'co-addon' && el.value) {
@@ -5296,7 +5300,7 @@ views.cakeorder = async (main, [editId] = []) => {
 
   const body = () => ({
     order_taken_by: Number(val('co-taker')) || null,
-    flavours: st.flavours.filter(r => r.flavour_id).map(r => ({ flavour_id: Number(r.flavour_id), qty: Number(r.qty), uom: r.uom })),
+    flavours: st.flavours.filter(r => r.flavour_id).map(r => ({ flavour_id: Number(r.flavour_id), qty: Number(r.qty), uom: r.uom, eggless: !!r.eggless })),
     cake_type: st.cake_type, message: val('co-msg').trim(), photos: st.photos, album_ids: st.album,
     guest_note: val('co-gnote').trim(), chef_note: val('co-cnote').trim(), voice_notes: st.voice,
     addons: st.addons.map(a => ({ addon_id: a.addon_id, qty: a.auto ? undefined : Number(a.qty), price: addon(a.addon_id).charge === 'dynamic' ? Number(a.price) : undefined })),
@@ -5429,10 +5433,10 @@ views.cakemenu = async main => {
   const tabs = [['flavours', `Flavours (${menu.flavours.length})`], ['addons', `Additional options (${menu.addons.length})`], ['album', `Album (${menu.album.length})`]];
   const off = x => (x.active ? '' : ' <span class="badge cancelled">Off</span>');
   const body = {
-    flavours: () => `<div class="toolbar"><span class="muted small grow">Put the weight and egg/eggless in the name, e.g. “Black Forest 1kg Eggless”. The price is per unit; the order multiplies it by the quantity.</span>
+    flavours: () => `<div class="toolbar"><span class="muted small grow">One row per flavour, with its price and its own eggless price per unit (leave eggless empty if it isn't made eggless). The biller picks Egg or Eggless on each cake.</span>
         <button class="btn" id="cm-paste">📋 Paste a list</button><button class="btn primary" data-new="flavours">+ Add flavour</button></div>
-      <div class="card table-wrap" style="padding:0">${menu.flavours.length ? `<table><thead><tr><th>Flavour</th><th class="num">Price per unit</th></tr></thead><tbody>
-        ${menu.flavours.map(f => `<tr class="click" data-edit="${f.id}"><td>${esc(f.name)}${off(f)}</td><td class="num">${money(f.price)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No flavours yet.</div>'}</div>`,
+      <div class="card table-wrap" style="padding:0">${menu.flavours.length ? `<table><thead><tr><th>Flavour</th><th class="num">Price per unit</th><th class="num">Eggless per unit</th></tr></thead><tbody>
+        ${menu.flavours.map(f => `<tr class="click" data-edit="${f.id}"><td>${esc(f.name)}${off(f)}</td><td class="num">${money(f.price)}</td><td class="num">${f.eggless_price != null ? money(f.eggless_price) : '<span class="muted">not made</span>'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No flavours yet.</div>'}</div>`,
     addons: () => `<div class="toolbar"><span class="muted small grow">Fixed: a set price. Per unit: price × the cake's quantity (e.g. ₹2000 per kg). Price at order: staff type the price each time.</span>
         <button class="btn primary" data-new="addons">+ Add option</button></div>
       <div class="card table-wrap" style="padding:0">${menu.addons.length ? `<table><thead><tr><th>Option</th><th>Type</th><th class="num">Price</th><th>Unit</th><th class="num">GST</th></tr></thead><tbody>
@@ -5451,8 +5455,9 @@ views.cakemenu = async main => {
   const edit = x => {
     const isNew = !x.id;
     const fields = {
-      flavours: `<label class="field full">Flavour *<input name="name" value="${esc(x.name)}" maxlength="80" placeholder="Black Forest 1kg Eggless"></label>
-        <label class="field">Price per unit *<input name="price" type="number" min="0" step="1" value="${esc(x.price ?? '')}"></label>`,
+      flavours: `<label class="field full">Flavour *<input name="name" value="${esc(x.name)}" maxlength="80" placeholder="Black Forest"></label>
+        <label class="field">Price per unit *<input name="price" type="number" min="0" step="1" value="${esc(x.price ?? '')}"></label>
+        <label class="field">Eggless price per unit<input name="eggless_price" type="number" min="0" step="1" placeholder="Not made eggless" value="${esc(x.eggless_price ?? '')}"></label>`,
       addons: `<label class="field full">Option *<input name="name" value="${esc(x.name)}" maxlength="80"></label>
         <label class="field">Charge<select name="charge">${Object.entries(ADDON_CHARGE).map(([k, l]) => `<option value="${k}" ${k === (x.charge || 'fixed') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="field">Price<input name="price" type="number" min="0" step="1" value="${esc(x.price ?? '')}"></label>
@@ -5485,12 +5490,13 @@ views.cakemenu = async main => {
     if (e.target.closest('#cm-paste')) {
       const m = modal({
         title: 'Paste flavours',
-        body: `<p class="small muted">One per line: the name, then @ and the price per unit. For example:<br><code>Black Forest 1kg@700</code><br><code>Black Forest 500g Eggless@450</code></p>
+        body: `<p class="small muted">One per line: the name, @ the price per unit, and optionally @ the eggless price. For example:<br><code>Black Forest@700@850</code><br><code>Rasmalai@1100</code></p>
           <textarea id="cm-list" rows="12" class="block"></textarea>`,
         foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="cm-add">Add them</button>',
       });
       $('#cm-add', m.el).onclick = async () => {
-        const rows = lines($('#cm-list', m.el).value).map(l => l.split('@')).map(([nm, p]) => ({ name: (nm || '').trim().replace(/\s*-\s*$/, ''), price: Number(String(p || '').replace(/[^\d.]/g, '')) }));
+        const rows = lines($('#cm-list', m.el).value).map(l => l.split('@')).map(([nm, p, e]) => ({ name: (nm || '').trim().replace(/\s*-\s*$/, ''), price: Number(String(p || '').replace(/[^\d.]/g, '')),
+          eggless_price: String(e || '').replace(/[^\d.]/g, '') === '' ? null : Number(String(e).replace(/[^\d.]/g, '')) }));
         const bad = rows.filter(r => !r.name || !(r.price >= 0) || Number.isNaN(r.price));
         if (!rows.length || bad.length) return toast(bad.length ? `Check: ${bad[0].name || '(no name)'}` : 'Paste at least one line', true);
         const have = new Set(menu.flavours.map(f => f.name.toLowerCase()));

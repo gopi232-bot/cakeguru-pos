@@ -46,7 +46,7 @@ test('Z report shows advances apart from sales and still counts their cash in th
     const again = await fetch(`${base}/api/held-carts/${held.id}/resume`, { method: 'POST', headers: { cookie } });
     assert.equal(again.status, 404);
     // Cake settlement: only the weight and new add-ons change; the booked rate, design and payments stay.
-    const flav = Number(db.prepare("INSERT INTO cake_flavours (name, price) VALUES ('Synthetic truffle (per kg)', 1000)").run().lastInsertRowid);
+    const flav = Number(db.prepare("INSERT INTO cake_flavours (name, price, eggless_price) VALUES ('Synthetic truffle', 1000, 1200)").run().lastInsertRowid);
     const fondant = Number(db.prepare("INSERT INTO cake_addons (name, charge, price, unit, gst_rate) VALUES ('Synthetic fondant', 'per_unit', 400, 'kg', 5)").run().lastInsertRowid);
     const topper = Number(db.prepare("INSERT INTO cake_addons (name, charge, price, unit, gst_rate) VALUES ('Synthetic topper', 'fixed', 150, 'pcs', 5)").run().lastInsertRowid);
     db.prepare('UPDATE cake_flavours SET price = 1000 WHERE id = ?').run(flav);
@@ -54,14 +54,24 @@ test('Z report shows advances apart from sales and still counts their cash in th
     const me = db.prepare("SELECT id FROM users WHERE name = 'Ravi'").get().id;
     const when = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
     const booked = await call('POST', '/api/cake-orders', { guest_name: 'Synthetic guest', guest_phone: '9000000002', date: when, time: '17:00', order_taken_by: me,
-      flavours: [{ flavour_id: flav, qty: 2, uom: 'kg' }], cake_type: 'Eggless', message: 'Synthetic message', addons: [{ addon_id: fondant }], advance: 1000, pay_method: 'cash' });
+      flavours: [{ flavour_id: flav, qty: 2, uom: 'kg' }], cake_type: 'Regular', message: 'Synthetic message', addons: [{ addon_id: fondant }], advance: 1000, pay_method: 'cash' });
     // Booking takes no money: the order waits for the cashier and is not in the kitchen yet.
     assert.equal(booked.status, 'quote');
     assert.equal(booked.paid, 0);
     // R18: the kitchen's deadline is 1 hour before delivery, and a typed one is ignored.
     assert.equal(db.prepare('SELECT kitchen_by FROM orders WHERE id = ?').get(booked.id).kitchen_by, `${when} 16:00`);
     const late = await call('POST', '/api/cake-orders', { guest_name: 'Synthetic guest', guest_phone: '9000000002', date: when, time: '00:30', order_taken_by: me,
-      kitchen_date: when, kitchen_time: '00:30', flavours: [{ flavour_id: flav, qty: 1, uom: 'kg' }], cake_type: 'Regular', advance: 500 });
+      kitchen_date: when, kitchen_time: '00:30', flavours: [{ flavour_id: flav, qty: 1, uom: 'kg', eggless: true }, { flavour_id: flav, qty: 0.5, uom: 'kg' }], cake_type: 'Regular', advance: 500 });
+    // R17a, R17b: two rows of one flavour, one eggless at its own rate: 1 kg × 1,200 + 0.5 kg × 1,000.
+    const lateCake = late.items.find(i => i.details?.kind === 'cake');
+    assert.equal(lateCake.unit_price, 1700);
+    assert.deepEqual(lateCake.details.flavours.map(f => [f.name, f.price, f.eggless]), [['Synthetic truffle · Eggless', 1200, true], ['Synthetic truffle', 1000, false]]);
+    assert.equal(lateCake.details.cake_type, 'Egg + eggless');
+    const plain = Number(db.prepare("INSERT INTO cake_flavours (name, price) VALUES ('Synthetic sponge', 800)").run().lastInsertRowid);
+    const noEggless = await fetch(`${base}/api/cake-orders`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ guest_name: 'Synthetic guest', guest_phone: '9000000002',
+      date: when, time: '17:00', order_taken_by: me, flavours: [{ flavour_id: plain, qty: 1, uom: 'kg', eggless: true }], cake_type: 'Regular', advance: 500 }) });
+    assert.equal(noEggless.status, 400);
+    assert.match((await noEggless.json()).error, /isn't made eggless/);
     const dayBefore = new Date(Date.parse(when) - 86400000).toISOString().slice(0, 10);
     assert.equal(db.prepare('SELECT kitchen_by FROM orders WHERE id = ?').get(late.id).kitchen_by, `${dayBefore} 23:30`);
     assert.equal(booked.advance_due, 1000);

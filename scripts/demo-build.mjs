@@ -69,8 +69,8 @@ set('kot_auto_print', '1');
 // Custom cake form: flavours priced per kg (eggless costs more), add-ons and a design album to pick from.
 const flavours = [['Vanilla', 650], ['Pineapple', 700], ['Butterscotch', 750], ['Black Forest', 750], ['White Forest', 800], ['Chocolate Truffle', 900],
   ['Red Velvet', 1000], ['Fresh Fruit', 950], ['Mango Delight', 900], ['Rasmalai', 1100], ['Belgian Chocolate', 1200], ['Blueberry Cheesecake', 1400]];
-const addFlavour = legacy.prepare('INSERT INTO cake_flavours (name, price, sort) VALUES (?, ?, ?)');
-flavours.forEach(([name, price], i) => { addFlavour.run(`${name} (per kg)`, price, i * 2); addFlavour.run(`${name} Eggless (per kg)`, price + 150, i * 2 + 1); });
+const addFlavour = legacy.prepare('INSERT INTO cake_flavours (name, price, eggless_price, sort) VALUES (?, ?, ?, ?)');
+flavours.forEach(([name, price], i) => addFlavour.run(name, price, price + 150, i));
 const addons = [['Photo print on cake', 'fixed', 250, 'pcs'], ['Edible photo (full sheet)', 'fixed', 450, 'Full Sheet'], ['Fondant topper', 'fixed', 350, 'pcs'],
   ['Fondant covering', 'per_unit', 400, 'kg'], ['Golden fondant finish', 'per_unit', 900, 'kg'], ['Fresh flowers', 'fixed', 300, 'pcs'], ['Chocolate drip and Ferrero', 'fixed', 400, 'pcs'],
   ['Number candle', 'fixed', 40, 'pcs'], ['Sparkle candles (set of 6)', 'fixed', 90, 'pcs'], ['Cake topper (Happy Birthday)', 'fixed', 120, 'pcs'], ['Toy figurine', 'fixed', 250, 'pcs'],
@@ -109,11 +109,12 @@ const upcoming = [[0, '11:00-12:00', 1], [0, '16:00-17:00', 1], [0, '18:00-19:00
 const cakeItem = legacy.prepare('INSERT INTO order_items (order_id, product_id, name, qty, unit_price, line_total, details, tax_rate, tax_amount) VALUES (?, NULL, ?, ?, ?, ?, ?, 5, ?)');
 let readyShown = false;
 function takeUpcoming(shop) {
-  const flavourRows = legacy.prepare('SELECT id, name, price FROM cake_flavours ORDER BY sort').all();
+  const flavourRows = legacy.prepare('SELECT id, name, price, eggless_price FROM cake_flavours ORDER BY sort').all();
   const designs = legacy.prepare('SELECT id, category, name, photo FROM cake_album').all();
   const topperAddon = legacy.prepare("SELECT * FROM cake_addons WHERE name LIKE 'Cake topper%'").get();
   for (const [offset, window] of upcoming.filter(u => u[2] === shop)) {
-    const c = pick(customers), f = pick(flavourRows), qty = pick([1, 1, 1.5, 2, 0.5]), design = pick(designs), first = c.name.split(' ')[0];
+    const c = pick(customers), base = pick(flavourRows), qty = pick([1, 1, 1.5, 2, 0.5]), design = pick(designs), first = c.name.split(' ')[0];
+    const eggless = pick([false, false, true]), f = { ...base, name: eggless ? `${base.name} · Eggless` : base.name, price: eggless ? base.eggless_price : base.price };
     const amount = Math.round(qty * f.price), topper = topperAddon.price, subtotal = amount + topper, tax = Math.round(subtotal * 5) / 100, total = Math.round((subtotal + tax) * 100) / 100;
     const advance = Math.round(total * 0.5), ready = !readyShown && shop === 1 && offset === 0;
     if (ready) readyShown = true;
@@ -121,7 +122,7 @@ function takeUpcoming(shop) {
       ready ? `${day(0)} 09:30:00` : null, null, shop, ready ? 'inprocess' : 'punched').lastInsertRowid);
     legacy.prepare('UPDATE orders SET tax = ?, order_taken_by = ?, kitchen_by = ? WHERE id = ?').run(tax, staffByShop[shop][0], `${day(offset)} ${window.slice(0, 5)}`, id);
     if (ready) legacy.prepare("UPDATE orders SET chef = 'Arjun', chef_at = ? WHERE id = ?").run(`${day(0)} 07:00:00`, id);
-    const details = { kind: 'cake', version: 3, flavours: [{ id: f.id, name: f.name, qty, uom: 'kg', price: f.price, amount }], weight: qty, cake_type: f.name.includes('Eggless') ? 'Eggless' : 'Regular',
+    const details = { kind: 'cake', version: 3, flavours: [{ id: f.id, name: f.name, eggless, qty, uom: 'kg', price: f.price, amount }], weight: qty, cake_type: eggless ? 'Eggless' : 'Regular',
       message: `Happy Birthday ${first}`, photos: [], album: [design], voice_notes: [], guest_note: '', chef_note: '' };
     cakeItem.run(id, `Custom cake · ${f.name}`, 1, amount, amount, JSON.stringify(details), Math.round(amount * 5) / 100);
     cakeItem.run(id, topperAddon.name, 1, topper, topper, JSON.stringify({ kind: 'cake_addon', addon_id: topperAddon.id, charge: topperAddon.charge, unit: topperAddon.unit, gst_rate: 5 }), Math.round(topper * 5) / 100);

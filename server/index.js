@@ -1851,7 +1851,7 @@ app.post('/api/manager-check', h(req => {
 // or album picks, guest and chef instructions, voice notes, add-ons, the guest, delivery and the advance.
 // Prices always come from the flavour and add-on lists here, never from the till.
 const CAKE_UOMS = ['kg', 'lb', 'Half Sheet', 'Full Sheet', 'ltr', 'Nos', 'pcs'];
-const CAKE_TYPES = ['Regular', 'Vegan', 'Eggless'];
+const CAKE_TYPES = ['Regular', 'Vegan'];   // eggless is chosen per flavour (R17a)
 const ADDON_CHARGES = ['fixed', 'per_unit', 'dynamic'];
 const qty3 = v => Math.round(Number(v) * 1000) / 1000;
 const isTime = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ''));
@@ -1874,10 +1874,12 @@ app.get('/api/cake-menu', h(req => {
 const cakeMenuTables = {
   'cake-flavours': { table: 'cake_flavours', body: b => {
     const name = cleanText(b.name, 80);
-    need(name, 'Enter the flavour, e.g. Black Forest 1kg Eggless');
+    need(name, 'Enter the flavour, e.g. Black Forest');
     const price = round2(b.price);
     need(price >= 0, 'Enter the price per unit');
-    return { name, price, active: b.active === false || b.active === 0 ? 0 : 1 };
+    const eggless = b.eggless_price === '' || b.eggless_price == null ? null : round2(b.eggless_price);
+    need(eggless === null || eggless >= 0, 'Enter the eggless price, or leave it empty if it is not made eggless');
+    return { name, price, eggless_price: eggless, active: b.active === false || b.active === 0 ? 0 : 1 };
   } },
   'cake-addons': { table: 'cake_addons', body: b => {
     const name = cleanText(b.name, 80);
@@ -1925,17 +1927,23 @@ function cakeItems(b) {
     need(f, `Flavour ${i + 1} isn't on the flavour list`);
     const qty = qty3(r.qty);
     need(qty > 0 && qty <= 1000, `${f.name}: enter the quantity`);
-    return { id: f.id, name: f.name, qty, uom: CAKE_UOMS.includes(r.uom) ? r.uom : 'kg', price: f.price, amount: round2(qty * f.price) };
+    // R17a: Egg or Eggless per flavour, each at its own rate; the booked rate stays with the order (R21).
+    const eggless = r.eggless === true;
+    need(!eggless || f.eggless_price != null, `${f.name} isn't made eggless. Choose Egg, or ask a manager to set its eggless price`);
+    const price = eggless ? f.eggless_price : f.price;
+    return { id: f.id, name: eggless ? `${f.name} · Eggless` : f.name, eggless, qty, uom: CAKE_UOMS.includes(r.uom) ? r.uom : 'kg', price, amount: round2(qty * price) };
   });
   const weight = qty3(flavours.reduce((s, f) => s + f.qty, 0));
-  need(CAKE_TYPES.includes(b.cake_type), 'Choose the cake type: Regular, Vegan or Eggless');
+  need(CAKE_TYPES.includes(b.cake_type), 'Choose the cake type: Regular or Vegan');
+  const egglessRows = flavours.filter(f => f.eggless).length;
+  const cakeType = b.cake_type === 'Vegan' ? 'Vegan' : !egglessRows ? 'Regular' : egglessRows === flavours.length ? 'Eggless' : 'Egg + eggless';
   const photos = (Array.isArray(b.photos) ? b.photos : []).map(u => uploadUrl(u, 'jpg|png|webp')).filter(Boolean).slice(0, 6);
   const albumIds = (Array.isArray(b.album_ids) ? b.album_ids : []).map(Number).slice(0, 6);
   const album = albumIds.map(id => db.prepare('SELECT id, category, name, photo FROM cake_album WHERE id = ?').get(id)).filter(Boolean);
   const voice = (Array.isArray(b.voice_notes) ? b.voice_notes : []).slice(0, 3)
     .map(v => ({ url: uploadUrl(v?.url, 'webm|ogg|m4a|mp3|wav'), secs: Math.max(0, Math.round(Number(v?.secs) || 0)) })).filter(v => v.url);
   const details = {
-    kind: 'cake', version: 3, flavours, weight, cake_type: b.cake_type,
+    kind: 'cake', version: 3, flavours, weight, cake_type: cakeType,
     message: cleanText(b.message, 120), photos, album, voice_notes: voice,
     guest_note: cleanText(b.guest_note, 500), chef_note: cleanText(b.chef_note, 500),
   };

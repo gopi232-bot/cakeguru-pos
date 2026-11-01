@@ -1041,6 +1041,7 @@ CREATE TABLE IF NOT EXISTS cake_album (
 )`);
 // Cake orders move punched → inprocess (allocated to the kitchen) → ready (prepared) → fulfilled (delivered).
 addColumn('orders', 'stage', 'TEXT');
+addColumn('cake_flavours', 'eggless_price', 'REAL');  // R17a: its own eggless rate; empty means it isn't made eggless
 addColumn('orders', 'kitchen_by', 'TEXT');           // 'YYYY-MM-DD HH:MM' the kitchen must finish by
 addColumn('orders', 'order_taken_by', 'TEXT');       // the staff member who took the order (may differ from who keyed it)
 addColumn('orders', 'recipient_name', 'TEXT');
