@@ -36,7 +36,7 @@ export async function integratedAuth(path,options){
 }
 export function mountWorkflow(main,item){
   const params=new URLSearchParams({embed:'1',view:item.target,...(item.section?{section:item.section}:{})});
-  main.innerHTML=`<iframe id="workflow-frame" class="workflow-frame" title="${esc(item.label)}" src="/workflows/?${params}" referrerpolicy="same-origin"></iframe>`;
+  main.innerHTML=`<iframe id="workflow-frame" class="workflow-frame" allow="microphone" title="${esc(item.label)}" src="/workflows/?${params}" referrerpolicy="same-origin"></iframe>`;
 }
 export async function addWorkflowSummary(main){
   const [summary,me]=await Promise.all([request('/workflows/api/summary'),request('/workflows/api/me')]);

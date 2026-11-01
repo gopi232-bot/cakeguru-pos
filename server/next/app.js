@@ -15,6 +15,7 @@ import { updateProduct,setOutletMenu,changeOutletCode,outletMenu } from './catal
 import { supplier,createOrder,decideOrder,closeOrder,receiveGoods,returnGoods,paySupplier,purchasing,approvals,purchaseReport } from './purchasing.js';
 import { holdBill,heldBills,deleteHeld,findOrders,returnExcess,excessDue,countSheet,stockCount,kitchenSections,saveKitchenSection,orderKots } from './counter.js';
 import { requestExport,exportAccess } from './exports.js';
+import { cakeCatalogue,saveCakeItem,saveCakeDesign,saveMedia,readMedia,kitchenView,MEDIA_LIMIT } from './cakes.js';
 import { paymentConfig,startIntent,acceptWebhook,collectIntent,recoverIntent,verifyCheckout } from './payments.js';
 import { createMetrics } from './metrics.js';
 import { orderDocument,renderOrderPdf } from './order-document.js';
@@ -229,6 +230,12 @@ export function createApp(db,{mfaKey=localMfaKey(),payments=paymentConfig(),mess
   mutate('/api/held-bills/:id/delete','post',(c,u,b,r,req)=>deleteHeld(c,u,req.params.id,b,r));
   app.get('/api/kitchen-sections',handle(async(req,res)=>res.json(await kitchenSections(db.pool))));
   mutate('/api/kitchen-sections','post',(c,u,b,r)=>saveKitchenSection(c,u,b,r));
+  // Cake price list, design album, and the customer's photos and voice notes (R17).
+  app.get('/api/cake-catalogue',handle(async(req,res)=>res.json(await cakeCatalogue(db.pool,req.query.all==='1'&&req.user.is_admin))));
+  mutate('/api/cake-items','post',(c,u,b,r)=>saveCakeItem(c,u,b,r));
+  mutate('/api/cake-designs','post',(c,u,b,r)=>saveCakeDesign(c,u,b,r));
+  app.post('/api/cake-media',express.raw({type:['image/*','audio/*','application/octet-stream'],limit:MEDIA_LIMIT}),handle(async(req,res)=>res.json(await db.transaction(c=>saveMedia(c,req.user,req.query.kind,req.query.outletId,req.body)))));
+  app.get('/api/cake-media/:id',handle(async(req,res)=>{const m=await readMedia(db.pool,req.params.id);need(m,'Not found',404);res.set({'Content-Type':m.mime,'Cache-Control':'private, max-age=86400','X-Content-Type-Options':'nosniff'}).send(m.bytes);}));
   app.get('/api/held-bills',handle(async(req,res)=>res.json(await db.transaction(c=>heldBills(c,req.user,req.query.outletId)))));
   app.get('/api/order-search',handle(async(req,res)=>res.json(await db.transaction(c=>findOrders(c,req.user,req.query.outletId,req.query.q)))));
   mutate('/api/orders/:id/return-excess','post',(c,u,b,r,req)=>returnExcess(c,u,req.params.id,b,r));
@@ -315,7 +322,7 @@ export function createApp(db,{mfaKey=localMfaKey(),payments=paymentConfig(),mess
         FROM orders o JOIN outlets s ON s.id=o.outlet_id LEFT JOIN advance_documents a ON a.order_id=o.id WHERE o.kitchen_id=$1 AND o.kind='cake'
         AND o.state IN ('confirmed','issued') AND ($2::date IS NULL OR o.preparation_date=$2::date) AND ($3::date IS NULL OR o.delivery_date=$3::date)
         ORDER BY o.delivery_date,o.details->>'deliveryTime',o.id LIMIT 200`,[req.query.outletId,req.query.preparationDate||null,req.query.deliveryDate||null])).rows;
-    });res.json(result);
+    });res.json(result.map(t=>({...t,details:kitchenView(t.details)})));
   }));
   app.get('/api/operations',handle(async(req,res)=>{
     const outlet=id(req.query.outletId), grants=await effectiveAccess(db.pool,req.user);

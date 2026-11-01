@@ -44,7 +44,11 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 - R14 **(you said)** The kitchen never sees an unpaid cake order.
 - R15 **(confirmed)** The minimum advance is 25 % of the estimate; the biller may ask for more.
 - R16 **(confirmed)** A manager's PIN can confirm an order without the advance; this is recorded.
-- R17 **(confirmed)** The cake is priced from a flavour price list per kg (with an eggless rate), plus add-ons (fixed, per kg, or priced at order), plus a design chosen from the album or a photo.
+- R17 **(confirmed)** The cake is priced from a flavour price list per kg, plus add-ons (fixed, per kg, or priced at order), plus a design chosen from the album or a photo.
+  - R17a **(you said)** Each flavour has its own eggless rate per kg; the biller picks Egg or Eggless for each flavour.
+  - R17b **(you said)** One cake can have several flavours (e.g. two tiers), each with its own weight.
+- R18 **(you said)** The kitchen's deadline is always 1 hour before the delivery time. Nobody types it in.
+- R19 **(you said)** A cake can be picked up or delivered home (address and instructions), can be for someone else (recipient's name and mobile), and can carry voice notes for the decorator. The kitchen never sees phone numbers, the address or prices.
 
 ### Cake pickup (settlement)
 - R20 **(you said)** When the finished cake comes back, the biller opens the order, enters the actual weight and adds any add-ons used. **Nothing else changes**: flavour, rate per kg, design, message, customer, dates and payments stay.
@@ -77,8 +81,8 @@ Columns are every way into billing. ✅ built and tested · ❌ missing · — n
 | R7 KOT per section | ✅ | — | ✅ | — | ✅ | — | ? | — |
 | R8 discount codes, manager only | ❌ | ❌ | ❌ | — | — | — | ? | ? |
 | R10–R14 cake advance at cashier | — | ✅ | — | ✅ | ✅ | — | ? | — |
-| R17 cake price list, add-ons, album | — | ❌ | ❌ | — | — | — | ? | — |
-| R20–R24 pickup settlement | — | — | ✅ (weight + extra items; add-on list ❌) | ✅ | — | — | — | — |
+| R17–R19 cake price list, add-ons, album, kitchen time, delivery | — | ✅ | ✅ | — | ✅ | — | ? | — |
+| R20–R24 pickup settlement | — | — | ✅ | ✅ | — | — | — | — |
 | R30–R31 advances apart from sales | — | — | — | ✅ | — | ✅ | ? | ? |
 | R40–R41 day-end count | — | — | — | — | — | ✅ | — | — |
 
@@ -94,7 +98,7 @@ Order of work, smallest risk first. Each step: you confirm the rules for it → 
 |---|---|---|---|
 | 1 | **Till look for the biller**: product grid by category, item codes, cart on the right, Hold/Held, "Send to cashier" issues the bill (R3) | ✅ | ✅ Built 1 Nov 2026 (walk-in sale; the cake form is step 3) |
 | 2 | **Till look for the cashier**: pending payments as cards, cash/UPI/card split, advance and balance collection, receipt print | ✅ | ✅ Built 1 Nov 2026 |
-| 3 | **Cake form**: flavour price list per kg with eggless, add-ons, design album and photo upload, message, voice note; the same add-on list at pickup | ✅ | Text fields only |
+| 3 | **Cake form**: flavour price list per kg with eggless, add-ons, design album and photo upload, message, voice note; the same add-on list at pickup | ✅ | ✅ Built 1 Nov 2026 |
 | 4 | **Discount codes**, applied only by a manager (R8) | ✅ (codes, but billers can also type discounts) | ❌ |
 | 5 | **Customer records and dues**: find by mobile, history, credit dues | ✅ | Name and mobile on the order only |
 | 6 | **Expenses, paid in / paid out**, counted in expected cash (R32) | ✅ | ❌ |
@@ -120,3 +124,4 @@ Order of work, smallest risk first. Each step: you confirm the rules for it → 
 - 1 Nov 2026: one billing app (workflow app, with the till's look). All "(to confirm)" rules confirmed as drafted, except R8, rewritten to pre-created discount codes applied only by a manager. Features kept: wholesale, online shop, customer records and dues, loyalty / gift cards / wallet, expenses and paid in/out. Dropped: dine-in tables, bundles, time clock.
 - 1 Nov 2026: step 1 built. The workflow biller's New Sale has the till's item grid, categories, code search, cart with −/+ and kg weights, Hold / Held bills (n) and "Send to cashier". No payment fields on the biller's screen. The "Outlet stock" list under billing was removed; each tile shows its stock.
 - 1 Nov 2026: step 2 built. The cashier sees pending bills and advances as cards; the pay panel shows the bill's items (read-only), Cash / UPI / Card / Bank, cash given and change to give, split payments, and prints the receipt. **Gap found and fixed (R13, R15):** the workflow app sent a cake to the kitchen once 25 % was paid, even when the biller had asked for more. It now waits for the whole advance asked for (never less than 25 %). A test checks it.
+- 1 Nov 2026: step 3 built (R17–R22). The owner keeps the cake price list and album under Menu → Cake price list. The biller's Custom cake form has flavour rows (egg or eggless, a weight each), the album and the customer's photos, add-ons (fixed, per kg, priced at order), message, chef instructions and voice notes, pickup or home delivery, and a recipient. Saving prints the advance payment slip. The decorator's card shows "Ready by" (1 hour before delivery), the design, photos and voice notes, with no phone, address or prices. At pickup the biller enters each flavour's weight and adds add-ons from the same list; per-kg add-ons follow the final weight. Cake price-list items can no longer be sold on a walk-in bill. Chef instructions are no longer printed on the customer's slip.

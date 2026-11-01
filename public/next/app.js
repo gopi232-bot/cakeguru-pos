@@ -144,7 +144,7 @@ async function menuScreen(){
   let scope=menuScreen.scope||'',category='',term='';
   $('#workspace').innerHTML=`<h1>HO &amp; outlet menu</h1><p class="muted">HO prices apply at every outlet unless that outlet has its own price. Switch an item off to stop selling it at one outlet. Bills already issued keep the price they were billed at.</p>
     <div class="row">${select('scope','Menu for',[['','HO menu (all outlets)'],...outlets.filter(o=>o.kind==='shop').map(o=>[o.id,`${o.name} (${o.code})`])])}<label>Category<select name="category"></select></label><label>Find<input name="find" type="search" placeholder="Code or name"></label></div>
-    <div id="menu-table"></div><section class="card" id="kitchen-sections" style="margin-top:22px"></section>
+    <div id="menu-table"></div><section class="card" id="kitchen-sections" style="margin-top:22px"></section><section class="card" id="cake-list"></section>
     <section class="card"><h2>Add menu item</h2>${form('menu-add',field('name','Product name','text','','required')+field('code','Code (optional, unique)','text','','maxlength="20"')+field('category','Category')+field('rate','HO price INR','number','','required min="0" step="0.01"')+select('unit','Sold by',[['each','Piece'],['kg','Kilogram']])+field('tax','GST %','number','5','min="0" max="100" step="0.01"')+select('priceIncludesTax','Price',[['yes','GST included in price'],['no','GST added to price']])+field('hsn','HSN (optional)','text','','maxlength="8"')+select('trackStock','Stock',[['no','Not stock-tracked'],['yes','Track stock']]),'Add to HO menu')}</section>`;
   $('#workspace [name=scope]').value=scope;
   bind('menu-add',async(b,k)=>{await api('/products',{name:b.name,code:b.code||undefined,category:b.category||undefined,hsn:b.hsn||undefined,rateCents:cents(b.rate),unit:b.unit,taxBps:Math.round(Number(b.tax||0)*100),priceIncludesTax:b.priceIncludesTax==='yes',trackStock:b.trackStock==='yes'},k);state.products=await api('/products');await load();});
@@ -161,11 +161,32 @@ async function menuScreen(){
       else await api(`/products/${btn.dataset.save}`,{rateCents:cents(v('rate').value),taxBps:Math.round(Number(v('tax').value||0)*100),hsn:v('hsn').value.trim(),active:v('active').checked});
       message('Saved');await load();}catch(e){message(e.message,true);btn.disabled=false;}});
   }
-  await kitchenSectionsCard();
+  await kitchenSectionsCard();await cakePriceCard();
   $('#workspace [name=scope]').onchange=async e=>{scope=menuScreen.scope=e.target.value;await load();};$('#workspace [name=category]').onchange=e=>{category=e.target.value;draw();};$('#workspace [name=find]').oninput=e=>{term=e.target.value.trim();draw();};
   await load();
 }
 // Live kitchen: each section gets its own KOT, with the items from its menu categories, when a bill is issued.
+// The owner's cake price list (R17): flavours per kg each with an eggless rate, add-ons, and the design album.
+async function cakePriceCard(){
+  const cat=await api('/cake-catalogue?all=1'),charges={fixed:'Fixed price each',per_kg:'Per kg of cake',at_order:'Price agreed when ordering'};
+  const money0=c=>Number(c||0)/100,taxed='<label class="check"><input type="checkbox" name="incl" checked> Prices include GST</label>';
+  $('#cake-list').innerHTML=`<h2>Cake price list</h2><p class="muted">Used by the biller's custom cake form. Flavours are priced per kg, each with its own eggless rate. A booked cake keeps the rate it was booked at.</p>
+    <h3>Flavours</h3><table><thead><tr><th>Flavour</th><th>With egg ₹/kg</th><th>Eggless ₹/kg</th><th>GST %</th><th>On sale</th><th></th></tr></thead><tbody>${cat.flavours.map(f=>`<tr data-item="${f.id}" data-role="flavour"><td><input name="name" value="${esc(f.name)}" maxlength="80" aria-label="Flavour name"></td><td><input name="rate" type="number" min="1" step="1" value="${money0(f.rate_cents)}" aria-label="Price with egg"></td><td><input name="eggless" type="number" min="1" step="1" value="${money0(f.eggless_rate_cents)}" aria-label="Eggless price"></td><td><input name="tax" type="number" min="0" max="28" step="0.01" value="${f.tax_bps/100}" aria-label="GST percent"></td><td><input type="checkbox" name="active" ${f.active?'checked':''} aria-label="On sale"></td><td><button data-save-item>Save</button></td></tr>`).join('')||'<tr><td colspan="6">No flavours yet.</td></tr>'}</tbody></table>
+    ${form('flavour-add',`<div class="row">${field('name','New flavour','text','','required maxlength="80" placeholder="Rasmalai"')}${field('rate','With egg ₹/kg','number','','required min="1" step="1"')}${field('eggless','Eggless ₹/kg','number','','required min="1" step="1"')}${field('tax','GST %','number','5','min="0" max="28" step="0.01"')}</div>${taxed}`,'Add flavour')}
+    <h3>Add-ons</h3><table><thead><tr><th>Add-on</th><th>Charged</th><th>Price ₹</th><th>GST %</th><th>On sale</th><th></th></tr></thead><tbody>${cat.addons.map(a=>`<tr data-item="${a.id}" data-role="addon" data-charge="${a.addon_charge}"><td><input name="name" value="${esc(a.name)}" maxlength="80" aria-label="Add-on name"></td><td>${charges[a.addon_charge]}</td><td>${a.addon_charge==='at_order'?'—':`<input name="rate" type="number" min="1" step="1" value="${money0(a.rate_cents)}" aria-label="Price">`}</td><td><input name="tax" type="number" min="0" max="28" step="0.01" value="${a.tax_bps/100}" aria-label="GST percent"></td><td><input type="checkbox" name="active" ${a.active?'checked':''} aria-label="On sale"></td><td><button data-save-item>Save</button></td></tr>`).join('')||'<tr><td colspan="6">No add-ons yet.</td></tr>'}</tbody></table>
+    ${form('addon-add',`<div class="row">${field('name','New add-on','text','','required maxlength="80" placeholder="Fondant covering"')}${select('charge','Charged',Object.entries(charges))}${field('rate','Price ₹ (blank if agreed when ordering)','number','','min="1" step="1"')}${field('tax','GST %','number','5','min="0" max="28" step="0.01"')}</div>${taxed}`,'Add add-on')}
+    <h3>Design album</h3><div class="design-grid">${cat.designs.map(d=>`<div class="design-edit" data-design="${d.id}"><img src="${mediaUrl(d.media_id)}" alt=""><input name="name" value="${esc(d.name)}" maxlength="80" aria-label="Design name"><input name="category" value="${esc(d.category)}" maxlength="40" placeholder="Category" aria-label="Category"><label class="check"><input type="checkbox" name="active" ${d.active?'checked':''}> In the album</label><button data-save-design>Save</button></div>`).join('')||'<p class="muted">No designs yet.</p>'}</div>
+    ${form('design-add',`<div class="row">${field('name','Design name','text','','required maxlength="80" placeholder="Two-tier floral"')}${field('category','Category','text','','maxlength="40" placeholder="Birthday"')}</div><label>Picture (JPEG, PNG or WebP, up to 3 MB)<input type="file" name="picture" accept="image/jpeg,image/png,image/webp" required></label>`,'Add to the album')}`;
+  const tax=v=>Math.round(Number(v||0)*100),reload=()=>cakePriceCard();
+  bind('flavour-add',async(b,k)=>{await api('/cake-items',{role:'flavour',name:b.name,rateCents:cents(b.rate),egglessRateCents:cents(b.eggless),taxBps:tax(b.tax),priceIncludesTax:b.incl==='on'},k);await reload();});
+  bind('addon-add',async(b,k)=>{await api('/cake-items',{role:'addon',charge:b.charge,name:b.name,rateCents:b.charge==='at_order'?0:cents(b.rate),taxBps:tax(b.tax),priceIncludesTax:b.incl==='on'},k);await reload();});
+  bind('design-add',async(b,k)=>{const file=$('#design-add [name=picture]').files[0];const res=await fetch(`${WORKFLOW_ROOT}/api/cake-media?kind=design`,{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream'},body:file});const m=await res.json();if(!res.ok)throw Error(m.error);
+    await api('/cake-designs',{name:b.name,category:b.category,mediaId:m.id},k);await reload();});
+  $('#cake-list').querySelectorAll('[data-save-item]').forEach(btn=>btn.onclick=async()=>{const row=btn.closest('tr'),v=n=>row.querySelector(`[name=${n}]`);btn.disabled=true;
+    try{const role=row.dataset.role;await api('/cake-items',{id:row.dataset.item,role,charge:row.dataset.charge,name:v('name').value,rateCents:row.dataset.charge==='at_order'?0:cents(v('rate').value),...(role==='flavour'?{egglessRateCents:cents(v('eggless').value)}:{}),taxBps:tax(v('tax').value),active:v('active').checked});message('Saved');await reload();}catch(e){message(e.message,true);btn.disabled=false;}});
+  $('#cake-list').querySelectorAll('[data-save-design]').forEach(btn=>btn.onclick=async()=>{const box=btn.closest('[data-design]'),v=n=>box.querySelector(`[name=${n}]`);btn.disabled=true;
+    try{await api('/cake-designs',{id:box.dataset.design,name:v('name').value,category:v('category').value,active:v('active').checked});message('Saved');await reload();}catch(e){message(e.message,true);btn.disabled=false;}});
+}
 async function kitchenSectionsCard(){
   const sections=await api('/kitchen-sections');
   $('#kitchen-sections').innerHTML=`<h2>Live kitchen sections (KOTs)</h2><p class="muted">When a bill has items from these menu categories, a separate KOT prints for each section along with the bill. Separate categories with commas.</p>
@@ -294,7 +315,7 @@ async function biller(){
 
   const [stock,menu]=await Promise.all([api(`/stock?outletId=${state.outlet}`),api(`/menu?outletId=${state.outlet}`)]);state.menu=menu;
 
-  $('#workspace').innerHTML=`<h1>Billing</h1><div class="row"><button id="new-sale">New Sale</button><button id="new-cake">Cake Builder</button></div><section class="card"><h2 id="order-title">New sale</h2><div id="order-form"></div></section><section class="card"><h2>Find order · cake pickup · print</h2>${form('lookup',field('orderId','Order number or customer mobile','search','','required minlength="3"'),'Find order')}<div id="order-detail"></div></section>`;
+  $('#workspace').innerHTML=`<h1>Billing</h1><div class="row"><button id="new-sale">New Sale</button><button id="new-cake">Custom cake</button></div><section class="card"><h2 id="order-title">New sale</h2><div id="order-form"></div></section><section class="card"><h2>Find order · cake pickup · print</h2>${form('lookup',field('orderId','Order number or customer mobile','search','','required minlength="3"'),'Find order')}<div id="order-detail"></div></section>`;
   const stockOf=Object.fromEntries(stock.map(p=>[p.id,p])),product=id=>menuItems().find(p=>p.id===id);
   const refreshHeld=async()=>{try{const rows=await api(`/held-bills?outletId=${state.outlet}`);if($('#held'))$('#held').textContent=`Held bills (${rows.length})`;}catch{}};
   let saleCat='All';
@@ -344,61 +365,108 @@ async function biller(){
     paintGrid();paintCart();
   }
 
-  function orderForm(kind,held=null){$('#order-title').textContent=(kind==='cake'?'Cake Builder · Save Quote':'New Sale')+(held?` · resumed bill for ${held.label}`:'');$('#order-form').innerHTML=form('quote',field('customerLabel',kind==='cake'?'Customer name':'Customer / walk-in reference','text',kind==='cake'?'':'Walk-in','required')+field('customerMobile',kind==='cake'?'Customer mobile (10 digits)':'Customer mobile (optional)','tel','',`${kind==='cake'?'required ':''}inputmode="numeric" pattern="(\\+91|0)?[6-9][0-9]{9}" title="10-digit mobile number"`)+productSelect()+field('quantity',kind==='cake'?'Estimated weight in kg':'Quantity','number','1','min="0.001" step="0.001" required')+(kind==='cake'?field('agreedAdvance','Agreed advance (minimum 25% of estimated total)','number','','min="0.01" step="0.01" required')+field('preparationDate','Preparation date','date',localDate(),'required')+field('deliveryDate','Delivery date','date',localDate(),'required')+select('kitchenId','Assigned kitchen',state.outlets.filter(o=>o.kind==='kitchen').map(o=>[o.id,o.name]))+'<label>Chef instructions<textarea name="instructions" maxlength="2000"></textarea></label>':'')+'<label><span><input type="checkbox" name="whatsapp"> Customer opted in to WhatsApp updates</span></label>',kind==='cake'?'Save Quote':'Issue invoice');
-
-    if(kind==='cake')$('#quote > label [name=productId]').innerHTML=menuItems().filter(p=>p.unit==='kg').map(p=>`<option value="${esc(p.id)}">${esc(p.name)} - ${money(p.rate_cents)}/kg</option>`).join('');
-    const notices=(state.notices||[]).filter(n=>n.purposes.includes('order_updates'));
-
-    $('#quote').insertAdjacentHTML('beforeend',`<p><a href="/privacy.html" target="_blank" rel="noopener">Privacy notice and contact</a></p>${notices.length?select('noticeVersion','Notice presented to customer',notices.map(n=>[n.version,`${n.title} · ${n.language} · ${n.version}`])):'<p class="notice">No reviewed order-update notice is published. Optional messaging is disabled; you can still take the order and print its documents.</p>'}`);
-
-    if(!notices.length)$('#quote [name=whatsapp]').disabled=true;
-    $('#quote').insertAdjacentHTML('beforeend',field('customerPhone','WhatsApp number with country code (opt-in only)','tel','','placeholder="+91..."'));$('#quote [name=whatsapp]').onchange=e=>{$('#quote [name=customerPhone]').required=e.target.checked;};
-
-    $('#quote').insertAdjacentHTML('afterbegin','<div id="extra-lines"></div><button type="button" id="add-line">Add product / addon</button>');menuSearch($('#quote'));
-
-    $('#add-line').onclick=()=>{if(document.querySelectorAll('.cart-line').length>=49)return;$('#extra-lines').insertAdjacentHTML('beforeend',`<fieldset class="cart-line">${productSelect()}${field('quantity','Quantity / kg','number','1','min="0.001" step="0.001" required')}<button type="button" class="remove-line">Remove</button></fieldset>`);$('#extra-lines').lastElementChild.querySelector('.remove-line').onclick=e=>{e.target.closest('.cart-line').remove();$('#quote').dispatchEvent(new Event('input'));};};
-
-    const cart=()=>[{productId:$('#quote > label [name=productId]').value,qtyMilli:milli($('#quote > label [name=quantity]').value)},...Array.from(document.querySelectorAll('.cart-line'),row=>({productId:row.querySelector('[name=productId]').value,qtyMilli:milli(row.querySelector('[name=quantity]').value)}))];
-
-    if(kind==='cake')$('#extra-lines').insertAdjacentHTML('beforebegin',field('flavour','Flavour')+field('shape','Shape')+field('icing','Icing / finish')+field('cakeMessage','Message on cake','text','','maxlength="300"')+field('deliveryTime','Handover time','time'));
-
-    bind('quote',async(b,key)=>{const result=await api('/orders',{outletId:state.outlet,kind,heldId:held?.id,customerLabel:b.customerLabel,customerMobile:b.customerMobile,whatsappOptIn:b.whatsapp==='on',customerPhone:b.customerPhone,noticeVersion:b.noticeVersion,lines:cart(),...(kind==='cake'?{agreedAdvanceCents:cents(b.agreedAdvance),preparationDate:b.preparationDate,deliveryDate:b.deliveryDate,kitchenId:b.kitchenId||null,details:{instructions:b.instructions,flavour:b.flavour,shape:b.shape,icing:b.icing,cakeMessage:b.cakeMessage,deliveryTime:b.deliveryTime}}:{})},key);if(kind==='sale')await api(`/orders/${result.order.id}/issue`,{version:result.order.version},result.order.id);const saved=await showOrder(result.order.id);if(kind==='cake')printOrder(saved);else if(saved.kots?.length)printOrder(saved,{kots:true});if(result.preferences)$('#order-detail').insertAdjacentHTML('beforeend',`<p>Customer preference link: <a href="${esc(result.preferences.withdrawalPath)}" target="_blank" rel="noopener">Stop optional updates for this order</a></p>`);});
-
-    if(kind==='cake'){
-
-      $('#quote').insertAdjacentHTML('afterbegin','<p id="advance-preview" class="notice"></p>');
-
-      function preview(){try{const total=cart().reduce((sum,l)=>{const p=menuItems().find(p=>p.id===l.productId),net=Math.round(Number(p?.rate_cents||0)*l.qtyMilli/1000);return sum+net+(p?.price_includes_tax?0:Math.round(net*Number(p?.tax_bps||0)/10000));},0),minimum=Math.ceil(total/4);$('#advance-preview').textContent=`Estimated total ${money(total)} · minimum advance ${money(minimum)} (25%)`;$('#quote [name=agreedAdvance]').min=String(minimum/100);}catch{$('#advance-preview').textContent='Enter valid quantities to preview the advance.';}}
-
-      $('#quote').addEventListener('input',preview);preview();
-
-    }
-
-    // Who the order is for comes first on the form.
-    $('#quote').prepend($('#quote [name=customerLabel]').closest('label'),$('#quote [name=customerMobile]').closest('label'));
-
-    // Hold keeps what is typed so far; any biller at this outlet can finish it later. Nothing is billed or reserved.
-    $('#quote button.primary').insertAdjacentHTML('beforebegin','<button type="button" id="hold-bill">Hold bill</button>');
-    $('#hold-bill').onclick=async()=>{try{const fields=Object.fromEntries([...new FormData($('#quote'))].filter(([k])=>!['productId','quantity'].includes(k)));
-      const lines=[{productId:$('#quote > label [name=productId]').value,quantity:$('#quote > label [name=quantity]').value},...Array.from(document.querySelectorAll('.cart-line'),row=>({productId:row.querySelector('[name=productId]').value,quantity:row.querySelector('[name=quantity]').value}))];
-      if(held)await api(`/held-bills/${held.id}/delete`,{reason:'Held again with changes'});
-      await api('/held-bills',{outletId:state.outlet,kind,label:fields.customerLabel,payload:{fields,lines}});message(`Bill held for ${fields.customerLabel||'walk-in'}`);orderForm(kind);}catch(e){message(e.message,true);}};
-    if(held){
-      const {fields={},lines=[]}=held.payload;
-      for(const [k,v] of Object.entries(fields)){const el=$('#quote').querySelector(`[name="${k}"]`);if(!el)continue;if(el.type==='checkbox')el.checked=v==='on';else el.value=v;}
-      lines.forEach((l,i)=>{if(i)$('#add-line').click();const row=i?$('#extra-lines').lastElementChild:null;(row?row.querySelector('[name=productId]'):$('#quote > label [name=productId]')).value=l.productId;(row?row.querySelector('[name=quantity]'):$('#quote > label [name=quantity]')).value=l.quantity;});
-      $('#quote').dispatchEvent(new Event('input'));
-    }
-
+  // Custom cake (R10–R19): flavour rows from the price list (egg or eggless, a weight each), a design from the album or the
+  // customer's photo, add-ons, message, a voice note for the decorator, pickup or home delivery. The biller takes no money
+  // (R12): saving prints the advance payment slip, and the cashier collects it before the kitchen sees the order (R13).
+  async function cakeScreen(held=null){
+    const cat=await api('/cake-catalogue'),kitchens=state.outlets.filter(o=>o.kind==='kitchen'),notices=(state.notices||[]).filter(n=>n.purposes.includes('order_updates'));
+    $('#order-title').textContent='Custom cake'+(held?` · resumed for ${held.label}`:'');
+    if(!cat.flavours.length){$('#order-form').innerHTML='<p class="notice">The cake price list is empty. The owner adds flavours under Menu → Cake price list.</p>';return;}
+    const flavour=id=>cat.flavours.find(f=>f.id===id),addon=id=>cat.addons.find(a=>a.id===id),media=id=>`${WORKFLOW_ROOT}/api/cake-media/${id}`;
+    const mobileAttrs=`inputmode="numeric" pattern="(\\+91|0)?[6-9][0-9]{9}" title="10-digit mobile number"`,tomorrow=new Date(Date.now()+864e5).toLocaleDateString('en-CA');
+    const chargeText=a=>a.addon_charge==='per_kg'?`${money(a.rate_cents)} per kg of cake`:a.addon_charge==='at_order'?'price agreed with the customer':`${money(a.rate_cents)} each`;
+    let designId='',designCat='All',mode='pickup',advanceTouched=false;const photos=[],voice=[];
+    $('#order-form').innerHTML=`<form id="cake" class="cake-form"><div class="cake-main">
+      <fieldset><legend>Customer</legend><div class="row">${field('customerLabel','Name *','text','','required maxlength="120"')}${field('customerMobile','Mobile *','tel','',`required ${mobileAttrs}`)}</div>
+        <label class="check"><input type="checkbox" id="for-someone"> The cake is for someone else</label><div class="row is-hidden" id="recipient">${field('recipientName',"Recipient's name",'text','','maxlength="80"')}${field('recipientMobile',"Recipient's mobile",'tel','',mobileAttrs)}</div></fieldset>
+      <fieldset><legend>Flavours</legend><div id="flavour-rows"></div><button type="button" id="add-flavour">+ Another flavour (tier)</button></fieldset>
+      <fieldset><legend>Design</legend><div class="till-cats" id="design-cats"></div><div class="design-grid" id="designs"></div>
+        <label>Customer's photo (up to 3)<input type="file" id="photo-file" accept="image/jpeg,image/png,image/webp"></label><div class="thumbs" id="photos"></div>
+        ${field('cakeMessage','Message on cake','text','','maxlength="300" placeholder="Happy Birthday Anu"')}${field('shape','Shape and finish','text','','maxlength="200" placeholder="Round, fresh cream"')}</fieldset>
+      <fieldset><legend>Add-ons</legend><div id="addon-rows" class="addon-rows">${cat.addons.map(a=>`<div class="addon"><label class="check"><input type="checkbox" data-addon="${a.id}"> ${esc(a.name)} <small>${chargeText(a)}</small></label>${a.addon_charge==='fixed'?`<input type="number" data-qty value="1" min="1" step="1" aria-label="How many ${esc(a.name)}" class="is-hidden">`:a.addon_charge==='at_order'?`<input type="number" data-price min="1" step="1" placeholder="Price ₹" aria-label="Price for ${esc(a.name)}" class="is-hidden">`:''}</div>`).join('')||'<p class="muted">No add-ons in the price list.</p>'}</div></fieldset>
+      <fieldset><legend>For the kitchen</legend><label>Chef instructions<textarea name="instructions" maxlength="2000" placeholder="Seen only by the kitchen"></textarea></label>
+        <div class="row voice"><button type="button" id="rec">🎤 Record voice note</button><span id="rec-state" class="muted"></span></div><div id="voice-list"></div></fieldset>
+      <fieldset><legend>Handover</legend><div class="till-cats" id="mode"><button type="button" data-mode="pickup" class="active">Pickup at the shop</button><button type="button" data-mode="delivery">Home delivery</button></div>
+        <div class="row">${field('deliveryDate','Date *','date',tomorrow,'required')}${field('deliveryTime','Time *','time','17:00','required')}</div><p class="muted" id="kitchen-by"></p>
+        <div id="address" class="is-hidden"><label>Delivery address *<textarea name="address" maxlength="500"></textarea></label>${field('deliveryNote','Delivery instructions','text','','maxlength="300" placeholder="Landmark, call before coming…"')}</div>
+        ${select('kitchenId','Kitchen',kitchens.map(o=>[o.id,o.name]))}</fieldset>
+      <details class="till-more"><summary>WhatsApp updates for the customer</summary><label><span><input type="checkbox" name="whatsapp"${notices.length?'':' disabled'}> Customer opted in to WhatsApp updates</span></label>${notices.length?select('noticeVersion','Notice presented to customer',notices.map(n=>[n.version,`${n.title} · ${n.language} · ${n.version}`])):'<p class="muted">No reviewed order-update notice is published, so optional messaging is off.</p>'}${field('customerPhone','WhatsApp number with country code (opt-in only)','tel','','placeholder="+91..."')}</details>
+    </div><aside class="till-cart cake-side"><h3>Estimate</h3><div id="cake-lines" class="pay-lines"></div><div id="till-total"></div><p class="muted" id="cake-min"></p>
+      ${field('agreedAdvance','Advance to collect at the cashier *','number','','required min="0.01" step="0.01" inputmode="decimal"')}
+      <div class="row"><button type="button" id="cake-clear">Clear</button><button type="button" id="hold-bill">⏸ Hold</button></div><button class="primary" id="cake-save">Save &amp; print advance slip</button>
+      <p class="muted">No money is taken here. The customer pays the advance at the cashier; then the order goes to the kitchen.</p></aside></form>`;
+    const flavourRow=(f={})=>{$('#flavour-rows').insertAdjacentHTML('beforeend',`<div class="flavour-row"><select data-f="product" aria-label="Flavour">${cat.flavours.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><select data-f="egg" aria-label="Egg or eggless"></select><label class="till-kg"><input type="number" data-f="kg" value="${esc(f.kg||'1')}" min="0.25" step="0.25" aria-label="Weight in kg">kg</label><button type="button" data-remove-flavour aria-label="Remove this flavour">×</button></div>`);
+      const row=$('#flavour-rows').lastElementChild;if(f.productId&&flavour(f.productId))row.querySelector('[data-f=product]').value=f.productId;paintEgg(row);if(f.eggless)row.querySelector('[data-f=egg]').value='eggless';};
+    function paintEgg(row){const p=flavour(row.querySelector('[data-f=product]').value),egg=row.querySelector('[data-f=egg]'),was=egg.value;egg.innerHTML=`<option value="egg">With egg · ${money(p.rate_cents)}/kg</option>${p.eggless_rate_cents?`<option value="eggless">Eggless · ${money(p.eggless_rate_cents)}/kg</option>`:''}`;if(was==='eggless'&&p.eggless_rate_cents)egg.value='eggless';}
+    const amount=(rate,qty,p)=>{const net=Math.round(Number(rate)*qty/1000);return net+(p.price_includes_tax?0:Math.round(net*Number(p.tax_bps||0)/10000));};
+    // The same lines the server prices: flavours by weight, per-kg add-ons on the whole cake's weight.
+    function lines(){const f=[...document.querySelectorAll('.flavour-row')].map(r=>({productId:r.querySelector('[data-f=product]').value,eggless:r.querySelector('[data-f=egg]').value==='eggless',qtyMilli:milli(r.querySelector('[data-f=kg]').value)}));
+      const a=[...document.querySelectorAll('[data-addon]:checked')].map(cb=>{const p=addon(cb.dataset.addon),row=cb.closest('.addon');return {productId:p.id,qtyMilli:p.addon_charge==='fixed'?milli(row.querySelector('[data-qty]').value):1000,...(p.addon_charge==='at_order'?{rateCents:cents(row.querySelector('[data-price]').value)}:{})};});
+      return [...f,...a];}
+    function paintPrice(){try{const all=lines(),kg=all.filter(l=>flavour(l.productId)).reduce((n,l)=>n+l.qtyMilli,0);let total=0;
+        $('#cake-lines').innerHTML=all.map(l=>{const f=flavour(l.productId),p=f||addon(l.productId),qty=p.addon_charge==='per_kg'?kg:l.qtyMilli,rate=f?(l.eggless?f.eggless_rate_cents:f.rate_cents):p.addon_charge==='at_order'?l.rateCents:p.rate_cents,amt=amount(rate,qty,p);total+=amt;
+          return `<div><span>${esc(p.name)}${l.eggless?' · eggless':''} · ${f||p.addon_charge==='per_kg'?`${qty/1000} kg`:qty/1000}</span><span>${money(amt)}</span></div>`;}).join('');
+        const minimum=Math.ceil(total/4),adv=$('#cake [name=agreedAdvance]');$('#till-total').innerHTML=`<span>Estimated total</span><span>${money(total)}</span>`;
+        $('#cake-min').textContent=`Minimum advance ${money(minimum)} (25%). The final bill uses the weight on the scale at pickup.`;adv.min=String(minimum/100);if(!advanceTouched)adv.value=String(minimum/100);}
+      catch{$('#cake-min').textContent='Enter valid weights and prices to see the estimate.';}}
+    function paintDesigns(){const cats=['All',...new Set(cat.designs.map(d=>d.category||'Other'))];
+      $('#design-cats').innerHTML=cat.designs.length?cats.map(c=>`<button type="button" data-dcat="${esc(c)}" class="${c===designCat?'active':''}">${esc(c)}</button>`).join(''):'';
+      $('#designs').innerHTML=cat.designs.filter(d=>designCat==='All'||(d.category||'Other')===designCat).map(d=>`<button type="button" class="design${d.id===designId?' sel':''}" data-design="${d.id}"><img src="${media(d.media_id)}" alt="" loading="lazy"><span>${esc(d.name)}</span></button>`).join('')||'<p class="muted">No designs in the album yet.</p>';}
+    const paintPhotos=()=>{$('#photos').innerHTML=photos.map((p,i)=>`<div class="thumb"><img src="${media(p)}" alt="Customer's photo ${i+1}"><button type="button" data-unphoto="${i}" aria-label="Remove photo">×</button></div>`).join('');};
+    const paintVoice=()=>{$('#voice-list').innerHTML=voice.map((v,i)=>`<div class="voice-note"><audio controls preload="none" src="${media(v.id)}"></audio><span class="muted">${v.secs}s</span><button type="button" data-unvoice="${i}" aria-label="Remove voice note">×</button></div>`).join('');};
+    function paintHandover(){document.querySelectorAll('#mode button').forEach(b=>b.classList.toggle('active',b.dataset.mode===mode));$('#address').classList.toggle('is-hidden',mode!=='delivery');$('#cake [name=address]').required=mode==='delivery';
+      const d=$('#cake [name=deliveryDate]').value,t=$('#cake [name=deliveryTime]').value,at=new Date(`${d}T${t}`);
+      $('#kitchen-by').textContent=d&&t&&!isNaN(at)?`The kitchen will have it ready by ${new Date(at-3600e3).toLocaleString('en-IN',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})} (1 hour before).`:'';}
+    async function upload(kind,blob){const res=await fetch(`${WORKFLOW_ROOT}/api/cake-media?kind=${kind}&outletId=${state.outlet}`,{method:'POST',headers:{'Content-Type':blob.type||'application/octet-stream'},body:blob});const out=await res.json();if(!res.ok)throw Error(out.error);return out;}
+    const cakeForm=$('#cake');
+    cakeForm.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+      if(b.dataset.removeFlavour!==undefined){if(document.querySelectorAll('.flavour-row').length>1)b.closest('.flavour-row').remove();paintPrice();}
+      if(b.dataset.dcat){designCat=b.dataset.dcat;paintDesigns();}
+      if(b.dataset.design){designId=designId===b.dataset.design?'':b.dataset.design;paintDesigns();}
+      if(b.dataset.unphoto){photos.splice(Number(b.dataset.unphoto),1);paintPhotos();}
+      if(b.dataset.unvoice){voice.splice(Number(b.dataset.unvoice),1);paintVoice();}
+      if(b.dataset.mode){mode=b.dataset.mode;paintHandover();}});
+    cakeForm.addEventListener('change',e=>{if(e.target.dataset.f==='product')paintEgg(e.target.closest('.flavour-row'));
+      if(e.target.dataset.addon){const row=e.target.closest('.addon');row.querySelectorAll('[data-qty],[data-price]').forEach(x=>{x.classList.toggle('is-hidden',!e.target.checked);x.required=e.target.checked;});}
+      if(e.target.id==='for-someone')$('#recipient').classList.toggle('is-hidden',!e.target.checked);paintPrice();paintHandover();});
+    cakeForm.addEventListener('input',e=>{if(e.target.name==='agreedAdvance')advanceTouched=true;paintPrice();if(['deliveryDate','deliveryTime'].includes(e.target.name))paintHandover();});
+    $('#add-flavour').onclick=()=>{flavourRow();paintPrice();};
+    $('#photo-file').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(!file)return;try{if(photos.length>=3)throw Error('At most 3 photos');message('Uploading photo…');photos.push((await upload('photo',file)).id);paintPhotos();message('Photo added');}catch(err){message(err.message,true);}};
+    let rec=null,started=0;
+    $('#rec').onclick=async()=>{if(rec){rec.stop();return;}
+      try{if(voice.length>=3)throw Error('At most 3 voice notes');const stream=await navigator.mediaDevices.getUserMedia({audio:true}),chunks=[];rec=new MediaRecorder(stream);rec.ondataavailable=e=>chunks.push(e.data);
+        rec.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());const secs=Math.round((Date.now()-started)/1000),blob=new Blob(chunks,{type:rec.mimeType||'audio/webm'});rec=null;$('#rec').textContent='🎤 Record voice note';$('#rec-state').textContent='Saving…';
+          try{voice.push({id:(await upload('voice',blob)).id,secs});paintVoice();$('#rec-state').textContent='';}catch(err){$('#rec-state').textContent='';message(err.message,true);}};
+        rec.start();started=Date.now();$('#rec').textContent='⏹ Stop recording';$('#rec-state').textContent='Recording…';}
+      catch(e){rec=null;message(e.name==='NotAllowedError'?'Allow the microphone to record a voice note':e.message,true);}};
+    const details=b=>({instructions:b.instructions,shape:b.shape,cakeMessage:b.cakeMessage,deliveryTime:b.deliveryTime,designId,photos,voice,
+      ...(mode==='delivery'?{delivery:{mode,address:b.address,note:b.deliveryNote}}:{}),...($('#for-someone').checked?{recipient:{name:b.recipientName,mobile:b.recipientMobile}}:{})});
+    // Hold keeps the whole form; nothing is billed, numbered or sent to the kitchen (R4).
+    const snapshot=()=>({fields:Object.fromEntries(new FormData(cakeForm)),flavours:[...document.querySelectorAll('.flavour-row')].map(r=>({productId:r.querySelector('[data-f=product]').value,eggless:r.querySelector('[data-f=egg]').value==='eggless',kg:r.querySelector('[data-f=kg]').value})),
+      addons:[...document.querySelectorAll('[data-addon]:checked')].map(cb=>{const row=cb.closest('.addon');return {id:cb.dataset.addon,qty:row.querySelector('[data-qty]')?.value,price:row.querySelector('[data-price]')?.value};}),designId,photos,voice,mode,forSomeone:$('#for-someone').checked,advanceTouched});
+    $('#hold-bill').onclick=async()=>{try{const s=snapshot();if(!s.fields.customerLabel)throw Error("Enter the customer's name before holding");if(held)await api(`/held-bills/${held.id}/delete`,{reason:'Held again with changes'});
+      await api('/held-bills',{outletId:state.outlet,kind:'cake',label:s.fields.customerLabel,payload:{cake:s}});message(`Cake order held for ${s.fields.customerLabel}`);refreshHeld();cakeScreen();}catch(e){message(e.message,true);}};
+    $('#cake-clear').onclick=()=>cakeScreen();
+    bind('cake',async(b,key)=>{const result=await api('/orders',{outletId:state.outlet,kind:'cake',heldId:held?.id,customerLabel:b.customerLabel,customerMobile:b.customerMobile,whatsappOptIn:b.whatsapp==='on',customerPhone:b.customerPhone,noticeVersion:b.noticeVersion,
+        lines:lines(),agreedAdvanceCents:cents(b.agreedAdvance),deliveryDate:b.deliveryDate,kitchenId:b.kitchenId||null,details:details(b)},key);
+      printOrder(await showOrder(result.order.id));if(result.preferences)$('#order-detail').insertAdjacentHTML('beforeend',`<p>Customer preference link: <a href="${esc(result.preferences.withdrawalPath)}" target="_blank" rel="noopener">Stop optional updates for this order</a></p>`);
+      if(held)refreshHeld();await cakeScreen();$('#order-detail').scrollIntoView();});
+    const s=held?.payload?.cake||{fields:held?.payload?.fields||{}};
+    for(const [k,v] of Object.entries(s.fields||{})){const el=cakeForm.querySelector(`[name="${k}"]`);if(!el||el.type==='file')continue;if(el.type==='checkbox')el.checked=v==='on';else el.value=v;}
+    (s.flavours?.length?s.flavours:[{}]).forEach(flavourRow);
+    for(const a of s.addons||[]){const cb=cakeForm.querySelector(`[data-addon="${a.id}"]`);if(!cb)continue;cb.checked=true;const row=cb.closest('.addon');row.querySelectorAll('[data-qty],[data-price]').forEach(x=>{x.classList.remove('is-hidden');x.required=true;});if(a.qty&&row.querySelector('[data-qty]'))row.querySelector('[data-qty]').value=a.qty;if(a.price&&row.querySelector('[data-price]'))row.querySelector('[data-price]').value=a.price;}
+    designId=cat.designs.some(d=>d.id===s.designId)?s.designId:'';photos.push(...(s.photos||[]));voice.push(...(s.voice||[]));mode=s.mode||'pickup';advanceTouched=!!s.advanceTouched;
+    if(s.forSomeone){$('#for-someone').checked=true;$('#recipient').classList.remove('is-hidden');}
+    paintDesigns();paintPhotos();paintVoice();paintHandover();paintPrice();
   }
 
-  $('#new-sale').onclick=()=>saleScreen();$('#new-cake').onclick=()=>orderForm('cake');saleScreen();
+  $('#new-sale').onclick=()=>saleScreen();$('#new-cake').onclick=()=>cakeScreen();saleScreen();
   bind('lookup',async b=>{if(/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(b.orderId.trim()))return showOrder(b.orderId.trim());const rows=await api('/order-search?'+new URLSearchParams({outletId:state.outlet,q:b.orderId}));if(rows.length===1)return showOrder(rows[0].id);
     $('#order-detail').innerHTML=rows.length?`<div class="grid">${rows.map(o=>`<button class="card" data-open-order="${o.id}"><strong>${esc(o.invoice_number||o.advance_number)}</strong><p>${esc(o.customer_label)}${o.customer_mobile?' · '+esc(o.customer_mobile):''}</p><small>${o.kind==='cake'?`Cake · deliver ${esc(o.delivery_date||'')} ${esc(o.delivery_time||'')}`:'Sale'} · ${esc(o.fulfilled_at?'Handed over':o.state)}</small></button>`).join('')}</div>`:'<p>No order matches that number or mobile.</p>';
     document.querySelectorAll('[data-open-order]').forEach(btn=>btn.onclick=()=>showOrder(btn.dataset.openOrder));});
   $('#new-cake').insertAdjacentHTML('afterend','<button id="held">Held bills</button>');refreshHeld();
-  $('#held').onclick=async()=>{try{const rows=await api(`/held-bills?outletId=${state.outlet}`);$('#order-detail').innerHTML=`<h2>Held bills</h2><div class="grid">${rows.map(h=>`<article class="card"><strong>${esc(h.label)}</strong><p>${h.kind==='cake'?'Cake order':'Sale'} · ${(h.payload?.lines||[]).length} item(s) · held ${esc(new Date(h.held_at).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))} by ${esc(h.held_by)}</p><button data-resume="${h.id}">Resume</button> <button data-drop="${h.id}">Delete</button></article>`).join('')||'<p>No held bills.</p>'}</div>`;
-    document.querySelectorAll('[data-resume]').forEach(btn=>btn.onclick=()=>{const h=rows.find(r=>r.id===btn.dataset.resume);if(h.kind==='sale')saleScreen(h);else orderForm(h.kind,h);$('#order-title').scrollIntoView();});
+  $('#held').onclick=async()=>{try{const rows=await api(`/held-bills?outletId=${state.outlet}`);$('#order-detail').innerHTML=`<h2>Held bills</h2><div class="grid">${rows.map(h=>`<article class="card"><strong>${esc(h.label)}</strong><p>${h.kind==='cake'?'Cake order':`Sale · ${(h.payload?.lines||[]).length} item(s)`} · held ${esc(new Date(h.held_at).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}))} by ${esc(h.held_by)}</p><button data-resume="${h.id}">Resume</button> <button data-drop="${h.id}">Delete</button></article>`).join('')||'<p>No held bills.</p>'}</div>`;
+    document.querySelectorAll('[data-resume]').forEach(btn=>btn.onclick=()=>{const h=rows.find(r=>r.id===btn.dataset.resume);if(h.kind==='sale')saleScreen(h);else cakeScreen(h);$('#order-title').scrollIntoView();});
     document.querySelectorAll('[data-drop]').forEach(btn=>btn.onclick=async()=>{const reason=prompt('Why delete this held bill?');if(!reason)return;try{await api(`/held-bills/${btn.dataset.drop}/delete`,{reason});$('#held').click();refreshHeld();}catch(e){message(e.message,true);}});}catch(e){message(e.message,true);}};
 
   $('#new-sale').insertAdjacentHTML('beforebegin','<button id="today">Today</button>');
@@ -414,20 +482,37 @@ async function showOrder(orderId){
   const status=o.state==='cancelled'?'Cancelled':o.fulfilled_at?'Handed over':inv?(due>0?`Balance ${money(due)} to collect at the cashier`:due<0?`Advance was more than the bill: the cashier returns ${money(-due)}`:'Fully paid'):o.kind==='cake'?(paid>=requested?`Advance paid ${money(paid)}`:`Advance ${money(requested-paid)} still to pay at the cashier`):'';
   const kitchen={waiting:'not started in the kitchen',inprogress:'being decorated',prepared:'ready in the kitchen'}[o.preparation_state]||'';
 
-  $('#order-detail').innerHTML=`<h2>${esc(inv?.number||detail.advanceDocument?.number||'')}</h2><p>${esc(o.customer_label)}${o.customer_mobile?' · '+esc(o.customer_mobile):''}</p>${o.kind==='cake'?`<p>Deliver ${esc(o.delivery_date||'')} ${esc(o.details.deliveryTime||'')} · ${esc(kitchen)}${o.arrived_at?' · received at the shop':''}</p>`:''}<p>${inv?`Bill ${money(inv.total_cents)} · paid ${money(paid)}`:`Estimate ${money(o.estimated_cents)} · paid ${money(paid)}`}</p><p><b>${esc(status)}</b></p><button id="print-order">Print</button>${detail.kots?.length?' <button id="print-kots">Reprint KOTs</button>':''}${o.kind==='cake'&&!inv&&o.state!=='cancelled'?'<h3>Cake pickup: final bill</h3>'+form('weight',detail.lines.filter(l=>l.unit==='kg').map(l=>field(l.id,`${l.name}: weight on the scale (kg) · booked ${Number(l.qty_milli)/1000} kg at ${money(l.rate_cents)}/kg`,'number','','min="0.001" step="0.001" required')).join('')+'<div id="pickup-extras"></div><button type="button" id="pickup-add">Add item (candles, knife…)</button>','Issue final bill'):''}`;
+  $('#order-detail').innerHTML=`<h2>${esc(inv?.number||detail.advanceDocument?.number||'')}</h2><p>${esc(o.customer_label)}${o.customer_mobile?' · '+esc(o.customer_mobile):''}</p>${o.kind==='cake'?`<p>${o.details.delivery?.mode==='delivery'?'Deliver':'Pickup'} ${esc(o.delivery_date||'')} ${esc(o.details.deliveryTime||'')} · ${esc(kitchen)}${o.arrived_at?' · received at the shop':''}</p>${cakeSummary(o.details)}`:''}<p>${inv?`Bill ${money(inv.total_cents)} · paid ${money(paid)}`:`Estimate ${money(o.estimated_cents)} · paid ${money(paid)}`}</p><p><b>${esc(status)}</b></p><button id="print-order">Print</button>${detail.kots?.length?' <button id="print-kots">Reprint KOTs</button>':''}${o.kind==='cake'&&!inv&&o.state!=='cancelled'?'<h3>Cake pickup: final bill</h3>'+form('weight',weighed(detail.lines).map(l=>field(l.id,`${l.name}: weight on the scale (kg) · booked ${Number(l.qty_milli)/1000} kg at ${money(l.rate_cents)}/kg`,'number','','min="0.001" step="0.001" required')).join('')+detail.lines.filter(l=>l.cake_part==='addon_per_kg').map(l=>`<p class="muted">${esc(l.name)}: charged on the final weight at ${money(l.rate_cents)}/kg</p>`).join('')+'<div id="pickup-extras"></div><button type="button" id="pickup-add">Add an add-on used</button>','Issue final bill'):''}`;
 
   $('#order-detail').insertAdjacentHTML('beforeend',`<p><a href="${WORKFLOW_ROOT}/api/orders/${o.id}/document">Download order form PDF</a></p>`);
   if($('#print-kots'))$('#print-kots').onclick=()=>print(kotPages(detail));
   $('#print-order').onclick=async()=>{try{detail.preferences=await api(`/orders/${o.id}/preferences-link`,{});printOrder(detail);}catch(e){message(e.message,true);}};
 
-  if($('#pickup-add'))$('#pickup-add').onclick=()=>{$('#pickup-extras').insertAdjacentHTML('beforeend',`<fieldset class="pickup-extra">${productSelect()}${field('quantity','Quantity','number','1','min="0.001" step="0.001" required')}<button type="button" class="remove-line">Remove</button></fieldset>`);const row=$('#pickup-extras').lastElementChild;row.querySelector('.remove-line').onclick=()=>row.remove();};
-  // Weight-priced lines keep the booked rate; added items are charged at today's price.
-  bind('weight',async(b,k)=>{const weights=Object.fromEntries(detail.lines.filter(l=>l.unit==='kg').map(l=>[l.id,milli(b[l.id])]));const extraLines=Array.from(document.querySelectorAll('.pickup-extra'),row=>({productId:row.querySelector('[name=productId]').value,qtyMilli:milli(row.querySelector('[name=quantity]').value)}));await api(`/orders/${o.id}/issue`,{version:o.version,weights,...(extraLines.length?{extraLines}:{})},k);printOrder(await showOrder(o.id),{kots:true});});
+  let addons=[];
+  if($('#pickup-add'))$('#pickup-add').onclick=async()=>{try{if(!addons.length)addons=(await api('/cake-catalogue')).addons;if(!addons.length)throw Error('There are no add-ons in the cake price list');
+    $('#pickup-extras').insertAdjacentHTML('beforeend',`<fieldset class="pickup-extra">${select('addonId','Add-on',addons.map(a=>[a.id,`${a.name} · ${a.addon_charge==='per_kg'?`${money(a.rate_cents)}/kg of cake`:a.addon_charge==='at_order'?'price agreed now':money(a.rate_cents)}`]))}${field('quantity','How many','number','1','min="1" step="1"')}${field('price','Price ₹','number','','min="1" step="1"')}<button type="button" class="remove-line">Remove</button></fieldset>`);
+    const row=$('#pickup-extras').lastElementChild,sel=row.querySelector('select'),show=()=>{const a=addons.find(x=>x.id===sel.value);row.querySelector('[name=quantity]').closest('label').classList.toggle('is-hidden',a.addon_charge!=='fixed');row.querySelector('[name=price]').closest('label').classList.toggle('is-hidden',a.addon_charge!=='at_order');row.querySelector('[name=price]').required=a.addon_charge==='at_order';};
+    sel.onchange=show;show();row.querySelector('.remove-line').onclick=()=>row.remove();}catch(e){message(e.message,true);}};
+  // Each flavour keeps its booked rate; add-ons added now are charged at today's price, per-kg ones on the final weight.
+  bind('weight',async(b,k)=>{const weights=Object.fromEntries(weighed(detail.lines).map(l=>[l.id,milli(b[l.id])]));const extraLines=Array.from(document.querySelectorAll('.pickup-extra'),row=>{const a=addons.find(x=>x.id===row.querySelector('select').value);
+      return {productId:a.id,qtyMilli:a.addon_charge==='fixed'?milli(row.querySelector('[name=quantity]').value):1000,...(a.addon_charge==='at_order'?{rateCents:cents(row.querySelector('[name=price]').value)}:{})};});await api(`/orders/${o.id}/issue`,{version:o.version,weights,...(extraLines.length?{extraLines}:{})},k);printOrder(await showOrder(o.id),{kots:true});});
 
   if(inv&&!o.fulfilled_at){$('#order-detail').insertAdjacentHTML('beforeend','<button id="handover">Hand over paid order</button>');$('#handover').onclick=async()=>{try{await api(`/orders/${o.id}/handover`,{});await showOrder(o.id);message('Handover recorded');}catch(e){message(e.message,true);}};}
 
   return detail;
 
+}
+
+// A cake's weighed lines: its flavours (older orders: any per-kg product that is not a per-kg add-on).
+const weighed=lines=>lines.filter(l=>l.cake_part==='flavour'||!l.cake_part&&l.unit==='kg');
+const mediaUrl=id=>`${WORKFLOW_ROOT}/api/cake-media/${id}`;
+const voicePlayers=d=>(d.voice||[]).map((v,i)=>`<div class="voice-note"><span>🎤 ${i+1}</span><audio controls preload="none" src="${mediaUrl(v.id)}"></audio><span class="muted">${esc(v.secs)}s</span></div>`).join('');
+// What the customer asked for, as the biller and cashier see it. The kitchen gets its own view without phone or address.
+function cakeSummary(d={}){
+  const pics=[...(d.design?[`<figure><img src="${mediaUrl(d.design.mediaId)}" alt=""><figcaption>${esc(d.design.name)}</figcaption></figure>`]:[]),...(d.photos||[]).map(p=>`<figure><img src="${mediaUrl(p)}" alt=""><figcaption>Customer's photo</figcaption></figure>`)].join('');
+  const facts=[d.cakeMessage&&`Message: “${esc(d.cakeMessage)}”`,d.shape&&`Shape and finish: ${esc(d.shape)}`,d.flavour&&`Flavour: ${esc(d.flavour)}`,d.kitchenBy&&`Kitchen ready by ${esc(d.kitchenBy)}`,
+    d.delivery?.mode==='delivery'&&`Home delivery: ${esc(d.delivery.address)}${d.delivery.note?` (${esc(d.delivery.note)})`:''}`,d.recipient&&`For ${esc(d.recipient.name)}${d.recipient.mobile?' · '+esc(d.recipient.mobile):''}`].filter(Boolean).join('<br>');
+  return `<div class="cake-summary">${pics}${facts?`<p>${facts}</p>`:''}</div>${voicePlayers(d)}`;
 }
 
 function kotPages(d){
@@ -442,10 +527,11 @@ function printOrder(d,{kots=false}={}){
   const advancePaid=invoice?(d.receipts||[]).filter(r=>r.created_at<invoice.issued_at).reduce((n,r)=>n+Number(r.amount_cents),0):0;
   const advanceDone=paid>0&&paid>=requested;
   const labels={flavour:'Flavour',shape:'Shape',icing:'Finish',cakeMessage:'Message on cake'};
-  const cake=o.kind==='cake'?`<p>Delivery ${esc(o.delivery_date||'')} ${esc(o.details.deliveryTime||'')}${Object.keys(labels).filter(k=>o.details[k]).map(k=>`<br>${labels[k]}: ${esc(o.details[k])}`).join('')}</p>`:'';
+  const dd=o.details||{},home=dd.delivery?.mode==='delivery';
+  const cake=o.kind==='cake'?`<p>${home?'Home delivery':'Pickup'} ${esc(o.delivery_date||'')} ${esc(dd.deliveryTime||'')}${home?`<br>Deliver to: ${esc(dd.delivery.address)}`:''}${dd.recipient?`<br>For: ${esc(dd.recipient.name)}${dd.recipient.mobile?' · '+esc(dd.recipient.mobile):''}`:''}${dd.design?`<br>Design: ${esc(dd.design.name)}`:''}${dd.photos?.length?`<br>Customer's photos: ${dd.photos.length}`:''}${Object.keys(labels).filter(k=>dd[k]).map(k=>`<br>${labels[k]}: ${esc(dd[k])}`).join('')}</p>`:'';
   const due=Number(d.outstandingCents||0);
 
-  print(`<div class="bill"><h1>${invoice?'Tax Invoice':advanceDone?'Advance receipt – PAID':'Advance payment slip'}</h1><h2>${esc(invoice?.number||d.advanceDocument?.number)}</h2><p>Customer: ${esc(o.customer_label)}${o.customer_mobile?`<br>Mobile: ${esc(o.customer_mobile)}`:''}</p>${cake}<table><tr><th>Product</th><th>Quantity / weight</th><th>Amount</th></tr>${lines.map(l=>`<tr><td>${esc(l.name)}</td><td>${Number(l.qty_milli)/1000} ${esc(l.unit)}</td><td>${money(l.total_cents)}</td></tr>`).join('')}</table>${invoice?`<p>Taxable value ${money(invoice.net_cents)} · GST ${money(invoice.tax_cents)}<br>Total ${money(invoice.total_cents)}${Number(invoice.credit_cents)?` · credits ${money(invoice.credit_cents)}`:''}${advancePaid?`<br>Advance already paid ${money(advancePaid)}`:''}<br>Paid ${money(paid)} · ${due>0?`<b>Balance to pay ${money(due)}</b>`:due<0?`<b>To return to the customer ${money(-due)}</b>`:'Fully paid'}</p>`:`<p>Estimated total ${money(o.estimated_cents)}</p>${advanceDone?`<p><b>Advance received ${money(paid)}</b><br>The balance is paid at pickup, on the actual weight.</p>`:`<p><b>Advance to pay ${money(requested-paid)}</b><br>Please pay at the cashier, quoting the order number above.</p>`}<p>This is an estimate. The final bill uses the weight of the finished cake at pickup.</p>`}<p>${esc(o.details.instructions||'')}</p>${preferences?`<p>Optional order updates can be stopped at:<br>${esc(preferences)}</p>`:''}</div>`+(kots&&invoice?kotPages(d):''));
+  print(`<div class="bill"><h1>${invoice?'Tax Invoice':advanceDone?'Advance receipt – PAID':'Advance payment slip'}</h1><h2>${esc(invoice?.number||d.advanceDocument?.number)}</h2><p>Customer: ${esc(o.customer_label)}${o.customer_mobile?`<br>Mobile: ${esc(o.customer_mobile)}`:''}</p>${cake}<table><tr><th>Product</th><th>Quantity / weight</th><th>Amount</th></tr>${lines.map(l=>`<tr><td>${esc(l.name)}</td><td>${Number(l.qty_milli)/1000} ${esc(l.unit)}</td><td>${money(l.total_cents)}</td></tr>`).join('')}</table>${invoice?`<p>Taxable value ${money(invoice.net_cents)} · GST ${money(invoice.tax_cents)}<br>Total ${money(invoice.total_cents)}${Number(invoice.credit_cents)?` · credits ${money(invoice.credit_cents)}`:''}${advancePaid?`<br>Advance already paid ${money(advancePaid)}`:''}<br>Paid ${money(paid)} · ${due>0?`<b>Balance to pay ${money(due)}</b>`:due<0?`<b>To return to the customer ${money(-due)}</b>`:'Fully paid'}</p>`:`<p>Estimated total ${money(o.estimated_cents)}</p>${advanceDone?`<p><b>Advance received ${money(paid)}</b><br>The balance is paid at pickup, on the actual weight.</p>`:`<p><b>Advance to pay ${money(requested-paid)}</b><br>Please pay at the cashier, quoting the order number above.</p>`}<p>This is an estimate. The final bill uses the weight of the finished cake at pickup.</p>`}${preferences?`<p>Optional order updates can be stopped at:<br>${esc(preferences)}</p>`:''}</div>`+(kots&&invoice?kotPages(d):''));
 
 }
 
@@ -565,7 +651,7 @@ async function icing(){
 
   $('#workspace').innerHTML=`<h1>Icing work queue</h1>${form('filter',field('preparationDate','Preparation date','date')+field('deliveryDate','Delivery date','date'),'Filter')}<div id="tasks" class="grid"></div>`;
 
-  async function load(b={}){const qs=new URLSearchParams({outletId:state.outlet,...b}),tasks=await api('/icing?'+qs);$('#tasks').innerHTML=tasks.map(t=>`<article class="card"><strong>${t.lines.map(l=>`${esc(l.name)} · ${qty(l.qtyMilli,l.unit)}`).join('<br>')||'Cake'}</strong><p class="muted">${esc(t.number||'')}${t.number?' · ':''}for ${esc(t.shop)}</p><p>Prepare ${esc(t.preparation_date?.slice(0,10))} · deliver ${esc(t.delivery_date?.slice(0,10))}${t.details.deliveryTime?' at '+esc(t.details.deliveryTime):''}</p>${[['flavour','Flavour'],['shape','Shape'],['icing','Finish'],['cakeMessage','Message on cake'],['instructions','Chef instructions']].filter(([k])=>t.details[k]).map(([k,l])=>`<p><b>${l}:</b> ${k==='cakeMessage'?`“${esc(t.details[k])}”`:esc(t.details[k])}</p>`).join('')}<p><b>${{waiting:'Not started',inprogress:'In progress',prepared:'Prepared'}[t.preparation_state]||esc(t.preparation_state)}</b></p>${t.preparation_state==='prepared'?'':`<button data-task="${t.id}" data-state="${t.preparation_state==='waiting'?'inprogress':'prepared'}">${t.preparation_state==='waiting'?'Start':'Mark prepared'}</button>`}</article>`).join('')||'<p>No work for these dates.</p>';document.querySelectorAll('[data-task]').forEach(btn=>btn.onclick=async()=>{try{await api(`/icing/${btn.dataset.task}/state`,{state:btn.dataset.state});await load(b);}catch(e){message(e.message,true);}});}bind('filter',load);await load();
+  async function load(b={}){const qs=new URLSearchParams({outletId:state.outlet,...b}),tasks=await api('/icing?'+qs);$('#tasks').innerHTML=tasks.map(t=>`<article class="card"><strong>${t.lines.map(l=>`${esc(l.name)} · ${qty(l.qtyMilli,l.unit)}`).join('<br>')||'Cake'}</strong><p class="muted">${esc(t.number||'')}${t.number?' · ':''}for ${esc(t.shop)}</p>${t.details.kitchenBy?`<p class="due"><b>Ready by ${esc(t.details.kitchenBy)}</b></p>`:''}<p>Prepare ${esc(t.preparation_date?.slice(0,10))} · ${t.details.delivery?'home delivery':'pickup'} ${esc(t.delivery_date?.slice(0,10))}${t.details.deliveryTime?' at '+esc(t.details.deliveryTime):''}</p>${cakeSummary({design:t.details.design,photos:t.details.photos})}${voicePlayers(t.details)}${[['flavour','Flavour'],['shape','Shape'],['icing','Finish'],['cakeMessage','Message on cake'],['instructions','Chef instructions']].filter(([k])=>t.details[k]).map(([k,l])=>`<p><b>${l}:</b> ${k==='cakeMessage'?`“${esc(t.details[k])}”`:esc(t.details[k])}</p>`).join('')}<p><b>${{waiting:'Not started',inprogress:'In progress',prepared:'Prepared'}[t.preparation_state]||esc(t.preparation_state)}</b></p>${t.preparation_state==='prepared'?'':`<button data-task="${t.id}" data-state="${t.preparation_state==='waiting'?'inprogress':'prepared'}">${t.preparation_state==='waiting'?'Start':'Mark prepared'}</button>`}</article>`).join('')||'<p>No work for these dates.</p>';document.querySelectorAll('[data-task]').forEach(btn=>btn.onclick=async()=>{try{await api(`/icing/${btn.dataset.task}/state`,{state:btn.dataset.state});await load(b);}catch(e){message(e.message,true);}});}bind('filter',load);await load();
 
 }
 

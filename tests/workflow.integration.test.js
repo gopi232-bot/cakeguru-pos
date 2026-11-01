@@ -15,6 +15,7 @@ import { recipe,ingredientReceipt } from '../server/next/manufacturing.js';
 import { requestExport,buildOneExport,csvCell } from '../server/next/exports.js';
 import { startIntent,acceptWebhook,createOneProviderOrder,reconcileOne,collectIntent,recoverIntent,verifyCheckout } from '../server/next/payments.js';
 import { dispatchOneMessage,messageStatuses } from '../server/next/messaging.js';
+import { saveCakeItem,saveMedia,kitchenView } from '../server/next/cakes.js';
 
 test('PostgreSQL workflows preserve money, stock and outlet permissions', {timeout:90000}, async t=>{
   const schema=`test_${randomUUID().replaceAll('-','')}`, db=createDatabase({schema}), service=createService(db),privacy=createPrivacyService();
@@ -40,7 +41,7 @@ test('PostgreSQL workflows preserve money, stock and outlet permissions', {timeo
     await db.transaction(c=>privacy.publish(c,owner,{version:'synthetic-v1',language:'en',title:'Synthetic test notice',body:'Synthetic order updates only; no actual communications are sent.',contact:'Synthetic privacy desk',categories:['Order reference','Payment status'],purposes:['order_updates'],confirmReviewed:true},randomUUID()));
     product=await invoke(owner,'product',{name:'Synthetic pastry',unit:'each',rateCents:10000,taxBps:500});
     cake=await invoke(owner,'product',{name:'Synthetic cake',unit:'kg',rateCents:200000,taxBps:0,trackStock:false});
-    const quote=(user=biller,kind='sale',agreedAdvanceCents=0)=>invoke(user,'quote',{outletId:shop.id,kind,customerLabel:'Synthetic customer',customerMobile:'9000000000',customerPhone:'+919000000000',whatsappOptIn:true,noticeVersion:'synthetic-v1',agreedAdvanceCents,deliveryDate:'2026-11-04',preparationDate:'2026-11-03',kitchenId:kitchen.id,lines:[{productId:kind==='cake'?cake.id:product.id,qtyMilli:1000}]});
+    const quote=(user=biller,kind='sale',agreedAdvanceCents=0)=>invoke(user,'quote',{outletId:shop.id,kind,customerLabel:'Synthetic customer',customerMobile:'9000000000',customerPhone:'+919000000000',whatsappOptIn:true,noticeVersion:'synthetic-v1',agreedAdvanceCents,deliveryDate:'2026-11-04',preparationDate:'2026-11-03',kitchenId:kitchen.id,...(kind==='cake'?{details:{deliveryTime:'17:00'}}:{}),lines:[{productId:kind==='cake'?cake.id:product.id,qtyMilli:1000}]});
     await t.test('produce, dispatch and partial receipt conserve quantities with replay protection',async()=>{
       const batch=await invoke(production,'production',{outletId:kitchen.id,productId:product.id,qtyMilli:20000,madeOn:'2026-11-01',expiresOn:'2026-11-05'});
       const transfer=await invoke(production,'dispatch',{outletId:kitchen.id,toOutlet:shop.id,productId:product.id,batchId:batch.id,qtyMilli:20000});
@@ -89,6 +90,34 @@ test('PostgreSQL workflows preserve money, stock and outlet permissions', {timeo
       await invoke(finance,'cancel',{reason:'Unpaid after closing'},own.id);
       assert.ok((await db.pool.query('SELECT cancelled_at FROM invoices WHERE id=$1',[issued.id])).rows[0].cancelled_at);
       const refund=await invoke(finance,'refund',{amountCents:500,reason:'Spoilage allowance'},q.id);assert.equal(Number(refund.amount_cents),500);
+    });
+    await t.test('cake form: eggless rate, two tiers, add-ons, kitchen deadline, and the kitchen sees no phone or address (R17-R22)',async()=>{
+      const save=b=>db.transaction(c=>saveCakeItem(c,owner,b,randomUUID()));
+      const choc=await save({role:'flavour',name:'Synthetic chocolate',rateCents:100000,egglessRateCents:120000,taxBps:0}),van=await save({role:'flavour',name:'Synthetic vanilla',rateCents:80000,egglessRateCents:90000,taxBps:0});
+      const fondant=await save({role:'addon',charge:'per_kg',name:'Synthetic fondant',rateCents:20000,taxBps:0}),topper=await save({role:'addon',charge:'at_order',name:'Synthetic photo topper',taxBps:0}),candle=await save({role:'addon',charge:'fixed',name:'Synthetic candle',rateCents:1000,taxBps:0});
+      await assert.rejects(save({role:'flavour',name:'Synthetic',rateCents:100000,taxBps:0}),/Eggless price/);
+      await assert.rejects(invoke(biller,'quote',{outletId:shop.id,kind:'sale',customerLabel:'Walk-in',lines:[{productId:choc.id,qtyMilli:1000}]}),/cake price list/);
+      const body={outletId:shop.id,kind:'cake',customerLabel:'Synthetic tiers',customerMobile:'9000000002',agreedAdvanceCents:150000,deliveryDate:'2026-11-04',kitchenId:kitchen.id,
+        lines:[{productId:choc.id,qtyMilli:1000,eggless:true},{productId:van.id,qtyMilli:1500},{productId:fondant.id,qtyMilli:1000},{productId:topper.id,qtyMilli:1000,rateCents:30000}],
+        details:{deliveryTime:'00:30',cakeMessage:'Synthetic message',delivery:{mode:'delivery',address:'Synthetic street 1'},recipient:{name:'Synthetic friend',mobile:'9000000003'}}};
+      await assert.rejects(invoke(biller,'quote',{...body,details:{}}),/handover time/);
+      await assert.rejects(invoke(biller,'quote',{...body,lines:[{productId:topper.id,qtyMilli:1000,rateCents:30000}]}),/at least one flavour/);
+      const {order:o}=await invoke(biller,'quote',body);
+      // Eggless chocolate 1 kg 1,200 + vanilla 1.5 kg 1,200 + fondant on the whole 2.5 kg 500 + topper agreed at 300.
+      assert.equal(Number(o.estimated_cents),320000);
+      assert.equal(o.details.kitchenBy,'2026-11-03 23:30');
+      assert.equal((await db.pool.query("SELECT to_char(preparation_date,'YYYY-MM-DD') AS d FROM orders WHERE id=$1",[o.id])).rows[0].d,'2026-11-03');
+      const kitchenSees=kitchenView(o.details);assert.equal(kitchenSees.recipient,undefined);assert.deepEqual(kitchenSees.delivery,{mode:'delivery'});assert.equal(kitchenSees.cakeMessage,'Synthetic message');
+      // R21: a later price change does not touch the booked cake.
+      await save({id:choc.id,role:'flavour',name:'Synthetic chocolate',rateCents:200000,egglessRateCents:250000,taxBps:0});
+      await invoke(cashier,'collect',{methods:[{method:'cash',amountCents:150000}]},o.id);
+      const tiers=(await db.pool.query("SELECT id FROM order_lines WHERE order_id=$1 AND cake_part='flavour'",[o.id])).rows;
+      const issued=await invoke(biller,'issue',{version:1,weights:Object.fromEntries(tiers.map(l=>[l.id,1000])),extraLines:[{productId:candle.id,qtyMilli:2000}]},o.id);
+      // R20-R22: 1 kg at the booked eggless 1,200 + 1 kg vanilla 800 + fondant on the final 2 kg 400 + topper 300 + 2 candles 20.
+      assert.equal(Number(issued.total_cents),272000);
+      await assert.rejects(db.transaction(c=>saveMedia(c,biller,'photo',shop.id,Buffer.from('<svg/>'))),/JPEG, PNG/);
+      await assert.rejects(db.transaction(c=>saveMedia(c,biller,'design',shop.id,Buffer.from([0xff,0xd8,0xff,0xe0]))),/Admin only/);
+      assert.equal((await db.transaction(c=>saveMedia(c,biller,'photo',shop.id,Buffer.from([0xff,0xd8,0xff,0xe0,0,0])))).mime,'image/jpeg');
     });
     await t.test('a cake reaches the kitchen only after the whole advance asked for is paid (R13, R15)',async()=>{
       const o=(await quote(biller,'cake',100000)).order;
@@ -185,7 +214,7 @@ test('PostgreSQL workflows preserve money, stock and outlet permissions', {timeo
     });
     await t.test('cake cart keeps each-priced addons fixed while repricing only weight lines',async()=>{
       const addon=await invoke(owner,'product',{name:'Synthetic topper',unit:'each',rateCents:5000,taxBps:0,trackStock:false});
-      const saved=await invoke(biller,'quote',{outletId:shop.id,kind:'cake',customerLabel:'Synthetic multi-line cake',customerMobile:'9000000001',agreedAdvanceCents:51250,preparationDate:'2026-11-03',deliveryDate:'2026-11-04',kitchenId:kitchen.id,lines:[{productId:cake.id,qtyMilli:1000},{productId:addon.id,qtyMilli:1000}],details:{flavour:'Vanilla',cakeMessage:'Synthetic'}});
+      const saved=await invoke(biller,'quote',{outletId:shop.id,kind:'cake',customerLabel:'Synthetic multi-line cake',customerMobile:'9000000001',agreedAdvanceCents:51250,preparationDate:'2026-11-03',deliveryDate:'2026-11-04',kitchenId:kitchen.id,lines:[{productId:cake.id,qtyMilli:1000},{productId:addon.id,qtyMilli:1000}],details:{flavour:'Vanilla',cakeMessage:'Synthetic',deliveryTime:'17:00'}});
       await invoke(cashier,'collect',{methods:[{method:'cash',amountCents:51250}]},saved.order.id);
       const line=(await db.pool.query("SELECT id FROM order_lines WHERE order_id=$1 AND unit='kg'",[saved.order.id])).rows[0];
       const issued=await invoke(biller,'issue',{version:1,weights:{[line.id]:1100}},saved.order.id);assert.equal(Number(issued.total_cents),225000);
@@ -205,7 +234,7 @@ test('PostgreSQL workflows preserve money, stock and outlet permissions', {timeo
     });
     await t.test('counter: held bills, mobile search, pickup extras, excess advance, and advances kept out of sales',async()=>{
       const counter=await import('../server/next/counter.js'),day=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
-      const cakeBody={outletId:shop.id,kind:'cake',customerLabel:'Synthetic pickup',customerMobile:'+91 98765 43210',agreedAdvanceCents:150000,preparationDate:'2026-11-03',deliveryDate:'2026-11-04',kitchenId:kitchen.id,lines:[{productId:cake.id,qtyMilli:1000}]};
+      const cakeBody={outletId:shop.id,kind:'cake',customerLabel:'Synthetic pickup',customerMobile:'+91 98765 43210',agreedAdvanceCents:150000,preparationDate:'2026-11-03',deliveryDate:'2026-11-04',kitchenId:kitchen.id,details:{deliveryTime:'17:00'},lines:[{productId:cake.id,qtyMilli:1000}]};
       await assert.rejects(invoke(biller,'quote',{...cakeBody,customerLabel:'Walk-in'}),/name/);
       await assert.rejects(invoke(biller,'quote',{...cakeBody,customerMobile:''}),/mobile/);
       await assert.rejects(invoke(biller,'quote',{...cakeBody,customerMobile:'12345'}),/10 digits/);
@@ -222,8 +251,10 @@ test('PostgreSQL workflows preserve money, stock and outlet permissions', {timeo
       assert.equal(report1.advanceTotalCents-report0.advanceTotalCents,150000);assert.equal(report1.sales.amount_cents,report0.sales.amount_cents);
       const found=await db.transaction(c=>counter.findOrders(c,biller,shop.id,'98765 43210'));assert.deepEqual(found.map(f=>f.id),[o.id]);
       const line=(await db.pool.query("SELECT id FROM order_lines WHERE order_id=$1 AND unit='kg'",[o.id])).rows[0];
-      await assert.rejects(invoke(biller,'issue',{version:1,weights:{[line.id]:600},extraLines:[{productId:product.id,qtyMilli:1500}]},o.id),/Whole items/);
-      const issued=await invoke(biller,'issue',{version:1,weights:{[line.id]:600},extraLines:[{productId:product.id,qtyMilli:1000}]},o.id);
+      await assert.rejects(invoke(biller,'issue',{version:1,weights:{[line.id]:600},extraLines:[{productId:product.id,qtyMilli:1000}]},o.id),/add-on from the cake price list/);
+      const candles=await db.transaction(c=>saveCakeItem(c,owner,{role:'addon',charge:'fixed',name:'Synthetic candles',rateCents:10000,taxBps:500},randomUUID()));
+      await assert.rejects(invoke(biller,'issue',{version:1,weights:{[line.id]:600},extraLines:[{productId:candles.id,qtyMilli:1500}]},o.id),/Whole items/);
+      const issued=await invoke(biller,'issue',{version:1,weights:{[line.id]:600},extraLines:[{productId:candles.id,qtyMilli:1000}]},o.id);
       assert.equal(Number(issued.total_cents),120000+10500);
       const report2=await db.transaction(c=>report(c,finance,shop.id,day,day));
       assert.equal(report2.sales.amount_cents-report1.sales.amount_cents,130500);assert.equal(report2.advanceTotalCents,report1.advanceTotalCents);

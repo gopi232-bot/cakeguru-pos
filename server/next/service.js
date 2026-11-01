@@ -6,6 +6,7 @@ import { moneyDay } from './operations.js';
 import { pickLots,settleLots,acceptLots } from './lots.js';
 import { consumeRecipe } from './manufacturing.js';
 import { sellingPrice,productCode,hsnCode } from './catalogue.js';
+import { cakeDetails } from './cakes.js';
 
 const one = async (c,sql,args=[]) => (await c.query(sql,args)).rows[0];
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value==='object' ? Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])) : value;
@@ -119,33 +120,39 @@ export function createService(db) {
       need(['sale','cake'].includes(b.kind),'Choose sale or cake');
       need(Array.isArray(b.lines)&&b.lines.length>0&&b.lines.length<=50,'Enter 1–50 lines');
       if(b.kind==='cake') need(b.deliveryDate&&/^\d{4}-\d{2}-\d{2}$/.test(b.deliveryDate),'Cake delivery date required');
+      let details={},preparationDate=b.preparationDate||null;
       if(b.kind==='cake'){
-        need(b.preparationDate&&b.preparationDate<=b.deliveryDate,'Preparation date must be on or before delivery');
+        details=await cakeDetails(c,b);preparationDate||=details.kitchenBy.slice(0,10);
+        need(preparationDate<=b.deliveryDate,'Preparation date must be on or before delivery');
         const kitchen=await one(c,"SELECT id FROM outlets WHERE id=$1 AND active AND kind='kitchen'",[id(b.kitchenId)]);need(kitchen,'Assign an active kitchen');
-        const details=b.details||{};
-        need(typeof details==='object'&&!Array.isArray(details),'Cake details must be an object');
-        need(Object.keys(details).every(k=>['instructions','flavour','shape','icing','cakeMessage','deliveryTime'].includes(k)),'Unsupported cake detail');
-        for(const value of Object.values(details))need(typeof value==='string'&&value.length<=2000,'Cake detail must be text of at most 2000 characters');
       }
       const lines=[];
       for(const input of b.lines) {
         const p=await one(c,'SELECT * FROM products WHERE id=$1',[id(input.productId)]); need(p,'Product not found');
         need(!p.is_ingredient,'Ingredients cannot be billed as finished products');
+        need(b.kind==='cake'||!p.cake_role,`${p.name} is on the cake price list; add it on a cake order`);
         const qty=whole(input.qtyMilli,'Quantity',{min:1,max:1_000_000});
         need(p.unit!=='each'||qty%1000===0,'Whole items require whole quantities');
-        const rate=await sellingPrice(c,outlet,p);
-        lines.push({...p,rate_cents:rate,qty,...priceLine(rate,qty,p.tax_bps,p.price_includes_tax)});
+        let rate=await sellingPrice(c,outlet,p),name=p.name,part=null,eggless=false;
+        // R17: a flavour is charged at its regular or eggless rate per kg; an add-on fixed, per kg of cake, or at the price agreed now.
+        if(p.cake_role==='flavour'){part='flavour';if(input.eggless===true){need(p.eggless_rate_cents,`${p.name} has no eggless rate`);rate=Number(p.eggless_rate_cents);name=`${p.name} · eggless`;eggless=true;}}
+        else if(p.cake_role==='addon'){part=p.addon_charge==='per_kg'?'addon_per_kg':'addon';if(p.addon_charge==='at_order')rate=whole(input.rateCents,`Price for ${p.name}`,{min:1,max:10_000_000});}
+        lines.push({...p,name,rate_cents:rate,qty,cake_part:part,eggless});
       }
+      const cakeLine=l=>l.cake_part==='flavour'||!l.cake_part&&l.unit==='kg'&&b.kind==='cake';
+      // R22: a per-kg add-on (e.g. fondant covering) is always charged on the whole cake's weight.
+      const cakeMilli=lines.filter(cakeLine).reduce((n,l)=>n+l.qty,0);
+      for(const l of lines){if(l.cake_part==='addon_per_kg')l.qty=cakeMilli;Object.assign(l,priceLine(l.rate_cents,l.qty,l.tax_bps,l.price_includes_tax));}
       const total=lines.reduce((n,l)=>n+l.total,0); whole(total,'Order total',{min:1});
-      need(b.kind!=='cake'||lines.some(l=>l.unit==='kg'),'A custom cake must include a weight-priced cake product');
+      need(b.kind!=='cake'||cakeMilli>0,'A custom cake needs at least one flavour with its weight');
       const mobile=customerMobile(b.customerMobile);
       if(b.kind==='cake'){need(mobile,"Enter the customer's 10-digit mobile number");need(b.customerLabel&&!/^walk-?in$/i.test(String(b.customerLabel).trim()),"Enter the customer's name for a cake order");}
       const advance=b.kind==='cake'?whole(b.agreedAdvanceCents,'Agreed advance',{min:1}):0;
       need(b.kind!=='cake'||(advance>=Math.ceil(total/4)&&advance<=total),'Advance must be at least 25% and no more than estimated total');
       const o=await one(c,`INSERT INTO orders(outlet_id,kind,state,created_by,customer_label,whatsapp_opt_in,estimated_cents,agreed_advance_cents,details,preparation_date,delivery_date,kitchen_id,customer_mobile)
-        VALUES($1,$2,'quote',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,[outlet,b.kind,user.id,text(b.customerLabel||'Walk-in','Customer label'),b.whatsappOptIn===true,total,advance,JSON.stringify(b.details||{}),b.preparationDate||null,b.deliveryDate||null,b.kitchenId?id(b.kitchenId):null,mobile]);
+        VALUES($1,$2,'quote',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,[outlet,b.kind,user.id,text(b.customerLabel||'Walk-in','Customer label'),b.whatsappOptIn===true,total,advance,JSON.stringify(details),preparationDate,b.deliveryDate||null,b.kitchenId?id(b.kitchenId):null,mobile]);
       if(b.heldId){const held=await c.query("UPDATE held_bills SET closed_at=clock_timestamp(),closed_by=$3,outcome='completed',payload='{}'::jsonb WHERE id=$1 AND outlet_id=$2 AND closed_at IS NULL",[id(b.heldId),outlet,user.id]);need(held.rowCount,'This held bill was already completed or deleted',409);}
-      for(const l of lines) await c.query(`INSERT INTO order_lines(order_id,product_id,name,unit,rate_cents,tax_bps,qty_milli,net_cents,tax_cents,total_cents) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[o.id,l.id,l.name,l.unit,l.rate_cents,l.tax_bps,l.qty,l.net,l.tax,l.total]);
+      for(const l of lines) await c.query(`INSERT INTO order_lines(order_id,product_id,name,unit,rate_cents,tax_bps,qty_milli,net_cents,tax_cents,total_cents,cake_part,eggless) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,[o.id,l.id,l.name,l.unit,l.rate_cents,l.tax_bps,l.qty,l.net,l.tax,l.total,l.cake_part,l.eggless]);
       await c.query('UPDATE order_lines l SET price_includes_tax=p.price_includes_tax FROM products p WHERE l.product_id=p.id AND l.order_id=$1',[o.id]);
       let document=null;
       if(b.kind==='cake') document=await one(c,'INSERT INTO advance_documents(order_id,number,amount_cents) VALUES($1,$2,$3) RETURNING *',[o.id,await number(c,outlet,'ADV'),advance]);
@@ -164,19 +171,22 @@ export function createService(db) {
         // Items the customer adds at cake pickup (candles, knife) are charged at today's outlet price.
         need(o.kind==='cake'&&Array.isArray(b.extraLines)&&b.extraLines.length<=20,'Extra items can be added only to a cake at pickup');
         for(const input of b.extraLines){
-          const p=await one(c,'SELECT * FROM products WHERE id=$1',[id(input.productId)]);need(p&&!p.is_ingredient,'Product not found');
-          const qty=whole(input.qtyMilli,'Quantity',{min:1,max:1_000_000});need(p.unit!=='each'||qty%1000===0,'Whole items require whole quantities');
-          const rate=await sellingPrice(c,o.outlet_id,p),price=priceLine(rate,qty,p.tax_bps,p.price_includes_tax);
-          await c.query(`INSERT INTO order_lines(order_id,product_id,name,unit,rate_cents,tax_bps,qty_milli,net_cents,tax_cents,total_cents,price_includes_tax) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,[o.id,p.id,p.name,p.unit,rate,p.tax_bps,qty,price.net,price.tax,price.total,p.price_includes_tax]);
+          const p=await one(c,"SELECT * FROM products WHERE id=$1 AND cake_role='addon'",[id(input.productId)]);need(p,'Choose an add-on from the cake price list');
+          // A per-kg add-on is charged on the final weight below; its quantity here is a placeholder.
+          const qty=p.addon_charge==='per_kg'?1000:whole(input.qtyMilli,'Quantity',{min:1,max:1_000_000});need(p.unit!=='each'||qty%1000===0,'Whole items require whole quantities');
+          const rate=p.addon_charge==='at_order'?whole(input.rateCents,`Price for ${p.name}`,{min:1,max:10_000_000}):await sellingPrice(c,o.outlet_id,p),price=priceLine(rate,qty,p.tax_bps,p.price_includes_tax);
+          await c.query(`INSERT INTO order_lines(order_id,product_id,name,unit,rate_cents,tax_bps,qty_milli,net_cents,tax_cents,total_cents,price_includes_tax,cake_part) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,[o.id,p.id,p.name,p.unit,rate,p.tax_bps,qty,price.net,price.tax,price.total,p.price_includes_tax,p.addon_charge==='per_kg'?'addon_per_kg':'addon']);
         }
       }
       const lines=(await c.query('SELECT l.*,p.track_stock FROM order_lines l JOIN products p ON p.id=l.product_id WHERE l.order_id=$1 ORDER BY l.product_id,l.id',[o.id])).rows;
       let net=0,tax=0;
+      // R20/R21: each flavour gets its weight on the scale at the rate booked; nothing else about it changes.
+      const reprice=(l,grams)=>{const price=priceLine(l.rate_cents,grams,l.tax_bps,l.price_includes_tax);l.qty_milli=grams;l.net_cents=price.net;l.tax_cents=price.tax;l.total_cents=price.total;};
+      const weighed=lines.filter(l=>o.kind==='cake'&&(l.cake_part==='flavour'||!l.cake_part&&l.unit==='kg'));
+      for(const l of weighed)reprice(l,whole(b.weights?.[l.id],'Finished weight in grams',{min:1,max:1_000_000}));
+      const finalMilli=weighed.reduce((n,l)=>n+Number(l.qty_milli),0);
       for(const l of lines) {
-        if(o.kind==='cake'&&l.unit==='kg') {
-          const grams=whole(b.weights?.[l.id],'Finished weight in grams',{min:1,max:1_000_000});
-          const price=priceLine(l.rate_cents,grams,l.tax_bps,l.price_includes_tax);l.qty_milli=grams;l.net_cents=price.net;l.tax_cents=price.tax;l.total_cents=price.total;
-        }
+        if(l.cake_part==='addon_per_kg')reprice(l,finalMilli);
         net+=Number(l.net_cents); tax+=Number(l.tax_cents);
         if(l.track_stock) {
           const result=await c.query('UPDATE stock_balances SET reserved_milli=reserved_milli+$3 WHERE outlet_id=$1 AND product_id=$2 AND qty_milli-reserved_milli >= $3 RETURNING *',[o.outlet_id,l.product_id,l.qty_milli]);

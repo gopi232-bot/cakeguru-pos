@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 const { Pool } = pg;
 pg.types.setTypeParser(1082,value=>value); // Keep business dates as YYYY-MM-DD, independent of host timezone.
 export const LOCAL_DATABASE = 'postgres://cakeguru:local-development-only@127.0.0.1:55432/cakeguru_dev';
-export const SCHEMA_VERSION=19;
+export const SCHEMA_VERSION=20;
 export function createDatabase({ url = process.env.DATABASE_URL || LOCAL_DATABASE, schema = process.env.CG_SCHEMA || 'cg_next' } = {}) {
   if(process.env.NODE_ENV==='production'&&!process.env.DATABASE_URL) throw new Error('Production requires an explicit managed database connection');
   if (!/^[a-z][a-z0-9_]{0,62}$/.test(schema)) throw new Error('Invalid database schema');
@@ -36,6 +36,7 @@ export function createDatabase({ url = process.env.DATABASE_URL || LOCAL_DATABAS
         if(version<17) await client.query(await readFile(new URL('../../db/migrations/017_menu.sql',import.meta.url),'utf8'));
         if(version<18) await client.query(await readFile(new URL('../../db/migrations/018_counter.sql',import.meta.url),'utf8'));
         if(version<19) await client.query(await readFile(new URL('../../db/migrations/019_kitchen.sql',import.meta.url),'utf8'));
+        if(version<20) await client.query(await readFile(new URL('../../db/migrations/020_cake.sql',import.meta.url),'utf8'));
         await client.query('COMMIT');
       } catch(e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
     },

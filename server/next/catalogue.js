@@ -48,7 +48,7 @@ export async function outletMenu(c,u,outletId){
   return (await c.query(`SELECT p.id,p.code,p.name,p.category,p.hsn,p.unit,p.tax_bps,p.price_includes_tax,p.track_stock,p.active,
     p.rate_cents AS ho_rate_cents,m.rate_cents AS outlet_rate_cents,COALESCE(m.rate_cents,p.rate_cents) AS rate_cents,COALESCE(m.available,true) AS available
     FROM products p LEFT JOIN outlet_menu m ON m.product_id=p.id AND m.outlet_id=$1
-    WHERE NOT p.is_ingredient ${u.is_admin?'':'AND p.active AND COALESCE(m.available,true)'} ORDER BY p.category NULLS LAST,p.name LIMIT 5000`,[outlet])).rows;
+    WHERE NOT p.is_ingredient AND p.cake_role IS NULL ${u.is_admin?'':'AND p.active AND COALESCE(m.available,true)'} ORDER BY p.category NULLS LAST,p.name LIMIT 5000`,[outlet])).rows;
 }
 // Price used when billing at an outlet; refuses items that are switched off there.
 export async function sellingPrice(c,outlet,p){

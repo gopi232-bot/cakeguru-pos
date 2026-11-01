@@ -31,6 +31,7 @@ const { createService } = await import('../server/next/service.js');
 const { passwordHash } = await import('../server/next/security.js');
 const { setOutletMenu } = await import('../server/next/catalogue.js');
 const { saveKitchenSection } = await import('../server/next/counter.js');
+const { saveCakeItem, saveCakeDesign, saveMedia } = await import('../server/next/cakes.js');
 const purchasing = await import('../server/next/purchasing.js');
 const { cakePng } = await import('./demo-cake-art.mjs');
 
@@ -190,9 +191,14 @@ try {
     products[p.name] = await db.transaction(c => service.product(c, owner, { name: p.name, rateCents: Math.round(p.price * 100), taxBps: 500, priceIncludesTax: true, unit: 'each',
       trackStock: tracked, category: p.category, hsn: p.category === 'Beverages' ? '2101' : p.category === 'Ice cream' ? '2105' : '1905' }, rid()));
   }
-  // Custom cakes are priced per kg; the final bill uses the weight on the scale.
-  const cakeKg = [['Chocolate truffle cake (per kg)', 950], ['Red velvet cake (per kg)', 1100], ['Black forest cake (per kg)', 850], ['Pineapple cake (per kg)', 900]];
-  for (const [name, price] of cakeKg) products[name] = await db.transaction(c => service.product(c, owner, { name, rateCents: price * 100, taxBps: 500, priceIncludesTax: true, unit: 'kg', trackStock: false, category: 'Celebration cakes', hsn: '1905' }, rid()));
+  // Custom cake price list (the same as the till's): flavours per kg each with an eggless rate, add-ons, and the design album.
+  const cakeFlavours = {}, cakeAddons = {}, cakeDesigns = {};
+  for (const [name, price] of flavours) cakeFlavours[name] = await db.transaction(c => saveCakeItem(c, owner, { role: 'flavour', name, rateCents: price * 100, egglessRateCents: (price + 150) * 100, taxBps: 500, priceIncludesTax: true }, rid()));
+  for (const [name, charge, price] of addons) cakeAddons[name] = await db.transaction(c => saveCakeItem(c, owner, { role: 'addon', name, charge: { per_unit: 'per_kg', dynamic: 'at_order' }[charge] || 'fixed', rateCents: price * 100, taxBps: 500, priceIncludesTax: true }, rid()));
+  for (const [category, name, look] of album) {
+    const picture = await db.transaction(c => saveMedia(c, owner, 'design', null, cakePng(look)));
+    cakeDesigns[name] = await db.transaction(c => saveCakeDesign(c, owner, { name, category, mediaId: picture.id }, rid()));
+  }
   // Outlet menu examples: Jayanagar charges more for coffee and does not sell baguettes.
   await db.transaction(c => setOutletMenu(c, owner, { outletId: JN.id, productId: products['Cappuccino'].id, rateCents: 13000 }, rid()));
   await db.transaction(c => setOutletMenu(c, owner, { outletId: JN.id, productId: products['Garlic Baguette'].id, available: false }, rid()));
@@ -222,13 +228,16 @@ try {
     await db.transaction(c => service.collect(c, people.cashier, o.id, { methods: [{ method: pick(['cash', 'upi', 'upi', 'card']), amountCents: Number(invoice.total_cents) }] }, rid()));
   }
   // Custom cakes with the advance paid, so the decorator's queue has work for today and tomorrow.
-  const cakeOrders = [['Ananya', 'Chocolate truffle cake (per kg)', 1500, 0, 'Happy Birthday Ananya', 'Round, two tiers', '5 pm'], ['Rohan', 'Red velvet cake (per kg)', 1000, 0, 'Congratulations Rohan', 'Heart shape', '7 pm'],
-    ['Divya', 'Black forest cake (per kg)', 2000, 1, 'Happy Anniversary', 'Square, cherries on top', '11 am'], ['Joseph', 'Pineapple cake (per kg)', 1000, 1, 'Get well soon', 'Round', '4 pm']];
-  for (const [who, cake, grams, offset, message, shape, time] of cakeOrders) {
-    const total = Math.round(products[cake].rate_cents * grams / 1000), advance = Math.ceil(total / 2);
-    const { order: o } = await db.transaction(c => service.quote(c, people.biller, { outletId: MG.id, kind: 'cake', lines: [{ productId: products[cake].id, qtyMilli: grams }], customerLabel: who, customerMobile: `98450000${10 + cakeOrders.findIndex(c => c[0] === who)}`,
-      deliveryDate: day(offset), preparationDate: day(0), kitchenId: SK.id, agreedAdvanceCents: advance,
-      details: { flavour: cake.replace(' (per kg)', ''), shape, cakeMessage: message, deliveryTime: time, instructions: 'Less sugar in the cream' } }, rid()));
+  const cakeOrders = [['Ananya', 'Chocolate Truffle', false, 1500, 0, 'Happy Birthday Ananya', 'Round, two tiers', '17:00', 'Chocolate drip', ['Number candle']],
+    ['Rohan', 'Red Velvet', true, 1000, 0, 'Congratulations Rohan', 'Heart shape', '19:00', 'Red velvet heart', ['Fondant covering']],
+    ['Divya', 'Black Forest', false, 2000, 1, 'Happy Anniversary', 'Square, cherries on top', '11:00', 'Floral white', ['Fresh flowers']], ['Joseph', 'Pineapple', true, 1000, 1, 'Get well soon', 'Round', '16:00', 'Classic candles', []]];
+  for (const [who, flavour, eggless, grams, offset, message, shape, time, design, extras] of cakeOrders) {
+    const f = cakeFlavours[flavour], rate = eggless ? f.eggless_rate_cents : f.rate_cents;
+    const total = Math.round(rate * grams / 1000) + extras.reduce((n, a) => n + Math.round(cakeAddons[a].rate_cents * (cakeAddons[a].addon_charge === 'per_kg' ? grams / 1000 : 1)), 0), advance = Math.ceil(total / 2);
+    const lines = [{ productId: f.id, qtyMilli: grams, eggless }, ...extras.map(a => ({ productId: cakeAddons[a].id, qtyMilli: 1000 }))];
+    const { order: o } = await db.transaction(c => service.quote(c, people.biller, { outletId: MG.id, kind: 'cake', lines, customerLabel: who, customerMobile: `98450000${10 + cakeOrders.findIndex(c => c[0] === who)}`,
+      deliveryDate: day(offset), kitchenId: SK.id, agreedAdvanceCents: advance,
+      details: { shape, cakeMessage: message, deliveryTime: time, designId: cakeDesigns[design].id, instructions: 'Less sugar in the cream' } }, rid()));
     await db.transaction(c => service.collect(c, people.cashier, o.id, { methods: [{ method: 'upi', amountCents: advance }] }, rid()));
   }
 
@@ -278,7 +287,7 @@ ${live.map(([code, name, category, price]) => `  ${String(code).padEnd(5)} ${nam
 What is waiting in the demo:
   - 13 days of sales history at MG Road and Jayanagar
   - Till: today is not started yet, so the demo begins with Start of Day
-  - Custom cake (tile on New Sale): ${flavours.length * 2} flavours with eggless versions, ${addons.length} add-ons, ${album.length} album designs
+  - Custom cake (Billing > Custom cake on the dashboard): ${flavours.length} flavours each with an eggless rate, ${addons.length} add-ons, ${album.length} album designs
   - Cake orders due today and tomorrow, with advances taken (find Ananya's by mobile 9845000010)
   - This morning's bake dispatched from the kitchen; Jayanagar has not received it yet
   - A purchase order from Coastal Dairy waiting for the owner's approval
@@ -300,7 +309,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dde3e0;
 <h2>Live kitchen · separate KOTs</h2>
 <p>On the counter till or as a workflow biller, bill one ice cream, one pizza and a pastry together. The bill prints, then one KOT for the <b>Ice cream counter</b> and one for the <b>Pizza oven</b>, each with only its own items. Type the code to add an item.</p>
 <table><tr><th>Code</th><th>Item</th><th>Section</th><th>Price</th></tr>${rows(live.map(([c, n, cat, p]) => [c, n, cat, '₹' + p]), [0, 1, 2, 3])}</table>
-<h2>Ready to show</h2><ul><li>13 days of sales history at both shops; the till starts with Start of Day.</li><li>Custom cake (the first tile on New Sale): ${flavours.length * 2} flavours with eggless versions, ${addons.length} add-ons and ${album.length} designs in the album.</li><li>Cake orders due today and tomorrow with advances taken. Find Ananya's by mobile <code>9845000010</code>.</li>
+<h2>Ready to show</h2><ul><li>13 days of sales history at both shops; the till starts with Start of Day.</li><li>Custom cake (Billing &gt; Custom cake on the dashboard): ${flavours.length} flavours each with an eggless rate, ${addons.length} add-ons and ${album.length} designs in the album.</li><li>Cake orders due today and tomorrow with advances taken. Find Ananya's by mobile <code>9845000010</code>.</li>
 <li>Morning bake dispatched from the kitchen; Jayanagar has not received it yet.</li><li>A Coastal Dairy purchase order waiting for the owner's approval.</li></ul></body></html>`;
 writeFileSync(folder + 'DEMO-LOGINS.html', page);
 writeFileSync(folder + 'DEMO-LOGINS.txt', card);
