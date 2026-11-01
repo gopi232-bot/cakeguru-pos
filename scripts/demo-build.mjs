@@ -260,6 +260,8 @@ try {
 legacy.close();
 
 // The login card: a text file and a printable page with the same content.
+const tills = [['Owner', 'Owner (admin)', '1234', 'Everything, including settings and reports'], ['Meera', 'Manager', '2222', 'Billing, day start/close, reports'],
+  ['Ravi', 'Biller', '1111', 'Billing, cake orders, KOTs'], ['Sam', 'Biller (wholesale)', '3333', 'Billing and wholesale orders'], ['Arjun', 'Time clock only', '4444', 'Clocks in and out; cannot bill']];
 const logins = [['owner', 'Owner', 'Dashboard, menu and outlet prices, approvals, staff access'], ['biller', 'Biller · MG Road and Jayanagar', 'New sale, Hold bill, cake orders, cake pickup'],
   ['biller2', 'Biller · Jayanagar only', 'Same as biller, one shop only'], ['cashier', 'Cashier · both shops', 'Collects payments, advance receipts, X/Z reports, day close'],
   ['supervisor', 'Shop supervisor · both shops', 'Receives kitchen stock, wastage, day-end stock count'], ['finance', 'Finance', 'Refunds, approves day close, supplier payments'],
@@ -270,19 +272,22 @@ const card = `BakeWise POS demo: Sunrise Bakes (a made-up bakery)
 Rebuilt ${new Date().toLocaleString('en-IN')}. Run "npm run demo:reset" or "Reset demo.cmd" before each demo.
 These logins exist only in the demo copy. Never use them anywhere real.
 
-DASHBOARD AND BILLING          http://localhost:${DEMO.dashPort}/dashboard
-  (The old counter till is retired: everyone bills and collects here.)
+COUNTER TILL (PIN pad)         http://localhost:${DEMO.tillPort}
+${tills.map(([n, r, pin, what]) => `  ${(n + ' (' + r + ')').padEnd(28)} PIN ${pin}   ${what}`).join('\n')}
+
+OWNER DASHBOARD AND WORKFLOWS  http://localhost:${DEMO.dashPort}/dashboard
   Password for every login below: ${DEMO.password}
 ${logins.map(([l, r, what]) => `  ${l.padEnd(11)} ${r.padEnd(36)} ${what}`).join('\n')}
   Billers, cashiers and supervisors: pick "MG Road shop" at the top; the demo's cake orders and sales are there.
 
-LIVE KITCHEN (separate KOTs)   Billing > New sale on the dashboard, signed in as biller
+LIVE KITCHEN (separate KOTs)   On the counter till and in the workflow billing app
   Ice cream counter makes the Ice cream items; Pizza oven makes the Pizza items.
   Bill one ice cream, one pizza and a pastry together: the bill prints, then one KOT for each counter.
 ${live.map(([code, name, category, price]) => `  ${String(code).padEnd(5)} ${name.padEnd(26)} ${category.padEnd(10)} Rs ${price}`).join('\n')}
 
 What is waiting in the demo:
   - 13 days of sales history at MG Road and Jayanagar
+  - Till: today is not started yet, so the demo begins with Start of Day
   - Custom cake (Billing > Custom cake on the dashboard): ${flavours.length} flavours each with an eggless rate, ${addons.length} add-ons, ${album.length} album designs
   - Cake orders due today and tomorrow, with advances taken (find Ananya's by mobile 9845000010)
   - This morning's bake dispatched from the kitchen; Jayanagar has not received it yet
@@ -296,15 +301,16 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dde3e0;
 .pw{font:600 18px ui-monospace,monospace;background:#fff6dc;padding:4px 10px;border-radius:6px}.note{color:#57655f;font-size:13px}code{font:600 15px ui-monospace,monospace}
 @media print{body{margin:10mm}h2{break-after:avoid}}</style></head><body>
 <h1>Sunrise Bakes · BakeWise POS demo logins</h1><p class="note">A made-up bakery. These logins exist only in the demo copy. Rebuilt ${esc(new Date().toLocaleString('en-IN'))}. Reset before each demo with "Reset demo.cmd".</p>
-<h2>Dashboard and billing · <code>http://localhost:${DEMO.dashPort}/dashboard</code></h2>
-<p class="note">The old counter till is retired. Everyone bills, collects and cooks from here.</p>
+<h2>Counter till · PIN pad · <code>http://localhost:${DEMO.tillPort}</code></h2>
+<table><tr><th>Who</th><th>Role</th><th>PIN</th><th>Can do</th></tr>${tills.map(([n, r, pin, what]) => `<tr><td>${esc(n)}</td><td>${esc(r)}</td><td><code>${pin}</code></td><td>${esc(what)}</td></tr>`).join('')}</table>
+<h2>Owner dashboard and workflows · <code>http://localhost:${DEMO.dashPort}/dashboard</code></h2>
 <p>Password for every login below: <span class="pw">${esc(DEMO.password)}</span></p>
 <table><tr><th>Login</th><th>Role</th><th>Shows</th></tr>${logins.map(([l, r, what]) => `<tr><td><code>${esc(l)}</code></td><td>${esc(r)}</td><td>${esc(what)}</td></tr>`).join('')}</table>
 <p class="note">Billers, cashiers and supervisors: choose "MG Road shop" at the top. The demo's cake orders and sales are there.</p>
 <h2>Live kitchen · separate KOTs</h2>
-<p>Signed in as biller (Billing &gt; New sale), bill one ice cream, one pizza and a pastry together. The bill prints, then one KOT for the <b>Ice cream counter</b> and one for the <b>Pizza oven</b>, each with only its own items. Type the code to add an item.</p>
+<p>On the counter till or as a workflow biller, bill one ice cream, one pizza and a pastry together. The bill prints, then one KOT for the <b>Ice cream counter</b> and one for the <b>Pizza oven</b>, each with only its own items. Type the code to add an item.</p>
 <table><tr><th>Code</th><th>Item</th><th>Section</th><th>Price</th></tr>${rows(live.map(([c, n, cat, p]) => [c, n, cat, '₹' + p]), [0, 1, 2, 3])}</table>
-<h2>Ready to show</h2><ul><li>13 days of sales history at both shops.</li><li>Custom cake (Billing &gt; Custom cake on the dashboard): ${flavours.length} flavours each with an eggless rate, ${addons.length} add-ons and ${album.length} designs in the album.</li><li>Cake orders due today and tomorrow with advances taken. Find Ananya's by mobile <code>9845000010</code>.</li>
+<h2>Ready to show</h2><ul><li>13 days of sales history at both shops; the till starts with Start of Day.</li><li>Custom cake (Billing &gt; Custom cake on the dashboard): ${flavours.length} flavours each with an eggless rate, ${addons.length} add-ons and ${album.length} designs in the album.</li><li>Cake orders due today and tomorrow with advances taken. Find Ananya's by mobile <code>9845000010</code>.</li>
 <li>Morning bake dispatched from the kitchen; Jayanagar has not received it yet.</li><li>A Coastal Dairy purchase order waiting for the owner's approval.</li></ul></body></html>`;
 writeFileSync(folder + 'DEMO-LOGINS.html', page);
 writeFileSync(folder + 'DEMO-LOGINS.txt', card);
