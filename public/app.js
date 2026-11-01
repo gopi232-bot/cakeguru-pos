@@ -2179,7 +2179,7 @@ function discountModal() {
       title: 'Discount',
       body: codes.length ? `<div class="pay-methods">${codes.map(c => `<button class="opt" data-code="${esc(c.code)}">${esc(c.name)}<br><strong>${esc(codeOff(c))}</strong> <span class="small muted">${esc(c.code)}</span></button>`).join('')}</div>
         <div id="dm-mob"><div class="spacer"></div><label class="field">Staff mobile number<input id="dm-ref" inputmode="numeric" maxlength="14" value="${esc(cart.discount.ref || '')}" placeholder="10-digit mobile"></label></div>
-        <p class="small muted">Only the discounts the owner has set up can be given.</p>`
+        <p class="small muted">Only the discounts the owner has set up can be given.${has('disc.code') ? '' : ' <strong>A manager approves the code with their PIN when the bill is sent.</strong>'}</p>`
         : '<p>No discounts are set up yet. The owner adds them in Settings on the dashboard.</p>',
       foot: `<button class="btn" id="dm-clear">Remove discount</button>${codes.length ? '<button class="btn primary" id="dm-ok">Apply</button>' : ''}`,
       onClose: resolve,
@@ -5147,7 +5147,7 @@ views.cakeorder = async (main, [editId] = []) => {
         <div id="co-lines"></div>
         <label class="field">Delivery &amp; packing<input id="co-pack" type="number" min="0" step="1" inputmode="decimal" value="${esc(order ? order.delivery_charge || '' : '')}" placeholder="0"></label>
         ${order ? (order.discount_code ? `<div class="small">🏷 ${esc(order.discount_code)} ${esc(codeOff(orderCode(order)))} (kept from the order)</div>` : '')
-          : `<label class="field">Discount code<select id="co-code"><option value="">No discount</option>${codes.map(c => `<option value="${esc(c.code)}">${esc(c.code)} · ${esc(c.name)} ${esc(codeOff(c))}</option>`).join('')}</select></label>
+          : `<label class="field">Discount code<select id="co-code"><option value="">No discount</option>${codes.map(c => `<option value="${esc(c.code)}">${esc(c.code)} · ${esc(c.name)} ${esc(codeOff(c))}</option>`).join('')}</select>${has('disc.code') ? '' : '<span class="small muted">A manager approves it with their PIN</span>'}</label>
           <label class="field" id="co-ref-w" hidden>Staff mobile *<input id="co-ref" inputmode="tel" maxlength="16"></label>`}
         <div id="co-totals"></div>
         ${order ? `<div class="small muted">Paid so far ${money(order.paid)}. Take more payments on the order.</div>` : `

@@ -151,6 +151,28 @@ test('Z report shows advances apart from sales and still counts their cash in th
     await call('POST', `/api/orders/${placed.id}/payments`, { payments: [{ method: 'upi', amount: left }] });
     await call('POST', '/api/auth/pin', { pin: '1111' });
     assert.equal((await call('POST', `/api/orders/${placed.id}/fulfill`, {})).status, 'fulfilled');
+
+    // R8: a biller can't apply a discount code; a manager's PIN approves it once, and the bill says so. Nobody types a discount.
+    db.prepare("INSERT INTO discount_codes (code, name, pct, kind, active) VALUES ('SYN10', 'Synthetic 10% off', 10, 'pct', 1)").run();
+    const coded = { ...sale, to_cashier: true, discount_code: 'SYN10', no_auto_offer: true };
+    const post = (body, pin) => fetch(`${base}/api/orders`, { method: 'POST', headers: { 'content-type': 'application/json', cookie, ...(pin ? { 'x-manager-pin': pin } : {}) }, body: JSON.stringify(body) });
+    const alone = await post(coded);
+    assert.equal(alone.status, 403);
+    assert.equal((await alone.json()).right, 'disc.code');
+    assert.equal((await post(coded, '1111')).status, 403);   // not even with their own PIN
+    const approved = await post(coded, '2222');               // Meera, a manager
+    assert.equal(approved.status, 200);
+    const withCode = await approved.json();
+    assert.equal(withCode.discount_code, 'SYN10');
+    assert.ok(withCode.discount > 0);
+    assert.equal(withCode.override_by, 'Meera');
+    assert.match(withCode.override_note, /SYN10 approved/);
+    assert.equal((await post({ ...sale, to_cashier: true, discount: 10 })).status, 400);
+    await call('POST', '/api/auth/pin', { pin: '5555' });
+    assert.equal((await post(coded)).status, 403);            // a cashier doesn't give discounts either
+    await call('POST', '/api/auth/pin', { pin: '2222' });
+    const byManager = await call('POST', '/api/orders', { ...sale, discount_code: 'SYN10', no_auto_offer: true, taken_by: 'Meera', payments: [{ method: 'cash', amount: withCode.total }] });
+    assert.equal(byManager.discount_code, 'SYN10');
   } finally {
     server.close(); db.close(); rmSync(folder, { recursive: true, force: true });
   }

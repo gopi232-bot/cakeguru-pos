@@ -105,7 +105,7 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
 | T1 | R18 | The kitchen time defaults to the delivery time and can be typed. It must always be 1 hour before delivery, with no field to type. | ✅ Built 1 Nov 2026 |
 | T2 | R17a | Eggless is a separate flavour row by name. Each flavour needs its own eggless rate, and the biller picks Egg or Eggless per row. | ✅ Built 1 Nov 2026 |
 | T3 | R2, R3 | The biller takes the money at checkout. The biller's Pay becomes "Send to cashier" (bill issued, due); the cashier's till lists that shop's waiting bills and collects. Bills only reach cashiers of the same shop. | ✅ Built 1 Nov 2026 |
-| T4 | R8 | Any biller can apply a discount code. Only a manager may apply one. | ❌ |
+| T4 | R8 | Any biller can apply a discount code. Only a manager may apply one. | ✅ Built 1 Nov 2026 |
 | T5 | R5, R6 | Deleting a held bill needs no reason, and day close does not check for held bills. | ❌ |
 | T6 | R40, R41 | Check that day close needs a physical count of every stock-tracked item. | to check |
 | T7 | — | Demo: the kitchen, decorator, production and purchasing logins and sample data are in the till, not the workflow app. | ❌ |
@@ -154,3 +154,5 @@ The workflow app's earlier steps 1–3 (built 1 Nov 2026) stay in the code but a
   - The server refuses money from a biller on a bill, order, table or handover, not only on the screen. Tests cover all of this.
   - **Live shop:** after this update, billers on the live till can no longer take money. Before updating, give the Cashier role to whoever collects (or to the biller too, at a one-person counter).
   - Still open: the excess-advance refund at cake pickup (R24) is recorded from the biller's settle screen; moving it to the cashier is a follow-up. Unpaid bills at day close are not yet blocked (no rule says so).
+- 1 Nov 2026: T4 built (R8). Billers and cashiers no longer have the right to apply discount codes. A biller can still pick one of the owner's codes on the bill or the cake form; when the bill is sent, a manager's PIN (another person) approves it once, and the bill records "Discount code … approved" with the manager's name. A typed-in discount is refused by the server. Tests cover it.
+  - To confirm with the owner: **automatic offers** (set up by the owner to apply by themselves) and **loyalty points redeemed** still reduce a biller's bill without a manager.

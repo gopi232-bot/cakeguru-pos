@@ -130,7 +130,8 @@ const CASHIER_ONLY = ['bill.collect', 'bill.wallet'];
 const ROLE_RIGHTS = {
   admin: RIGHT_KEYS.filter(k => !BILLING_RIGHTS.includes(k)),
   manager: RIGHT_KEYS,
-  biller: groupKeys('Billing', 'Discounts').filter(k => !CASHIER_ONLY.includes(k)),
+  // R8: only a manager applies a discount code; a biller's bill with a code needs a manager's PIN.
+  biller: groupKeys('Billing', 'Discounts').filter(k => !CASHIER_ONLY.includes(k) && k !== 'disc.code'),
   cashier: [...CASHIER_ONLY, 'bill.reprint', ...groupKeys('Cash & day')],
   wholesale: [], kitchen: [], dispatcher: [],
 };
@@ -2386,6 +2387,8 @@ function createOrder(body, { internal = false, confirmUnpaid = false, cake = fal
 
   // Order rules (closures, lead time, cutoff, seasons), overridable with the manager PIN.
   const notes = [];
+  // R8: a code applied on a manager's approval says whose, on the bill and in the reports.
+  if (body.discount_code && code && !autoApplied && requestContext().approver) notes.push(`Discount code ${code.code} approved`);
   if (!internal) {
     const violations = orderRules({ type, pickup_date: body.pickup_date, items }).violations;
     if (ws) violations.push(...wholesaleViolations(cust, lines, body.pickup_date, total));
