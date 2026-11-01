@@ -1626,7 +1626,7 @@ views.today = async main => {
       <button class="btn" data-day="1">›</button>
       ${isToday ? '' : '<button class="btn" data-day="0">Today</button>'}
       <button class="btn" id="td-driver">🚚 Driver sheet</button>
-      ${S.day?.mode === 'open' ? '<a class="btn" href="#/eod">🌙 End of Day</a>' : S.day?.can_start ? '<a class="btn" href="#/sod">☀️ Start of Day</a>' : ''}
+      ${S.day?.mode === 'open' ? '<a class="btn" href="#/eod">🌙 End of Day</a>' : S.day?.can_start && has('day.start') ? '<a class="btn" href="#/sod">☀️ Start of Day</a>' : ''}
       <a class="btn primary" href="#/pos">+ New sale / order</a>
     </div>
     ${isToday ? '<div class="drawer-bar card" id="drawer-bar"></div><div class="spacer"></div><div id="online-bar"></div>' : ''}
@@ -3888,7 +3888,8 @@ async function paintDrawerBar(el) {
        <span class="grow"></span><button class="btn sm" data-dr="in">Paid in</button><button class="btn sm" data-dr="out">Paid out</button>
        <button class="btn sm" data-dr="x">X report</button><button class="btn sm primary" data-dr="close">Count & close</button>`
     : S.day?.mode === 'late' ? `<span>💵 The drawer was counted at End of Day. Keep late-sale cash with the takings; it is confirmed at Start of Day.</span>`
-    : S.day?.mode !== 'open' ? `<span>💵 The drawer opens with the float at Start of Day.</span>`
+    : S.day?.mode !== 'open' ? (S.day?.can_start && has('day.start') ? `<span>💵 The drawer opens with the float at Start of Day.</span> <a class="btn sm primary" href="#/sod">☀️ Start of Day</a>`
+      : `<span>☀️ The day hasn't started yet. The <strong>cashier</strong> (or a manager) signs in and presses <strong>Start of Day</strong>; billing opens after that.</span>`)
     : `<span>💵 The cash drawer is closed — cash taken now isn't tied to a drawer count.</span><span class="grow"></span><button class="btn sm primary" data-dr="open">Open drawer</button>`;
   el.onclick = async e => {
     const b = e.target.closest('[data-dr]'); if (!b) return;
@@ -4656,8 +4657,8 @@ async function refreshDay() {
   const d = S.day, day = d.day;
   const bar = (cls, html) => `<div class="day-banner ${cls}">${html}</div>`;
   if (d.mode === 'start') {
-    el.innerHTML = bar('blocked', `☀️ <strong>The day hasn't been started.</strong> <span class="grow">Sales and payments are locked until Start of Day.</span>
-      ${can('sell') ? '<a class="btn sm primary" href="#/sod">Start of Day</a>' : ''}`);
+    el.innerHTML = bar('blocked', `☀️ <strong>The day hasn't been started.</strong> <span class="grow">Sales and payments are locked until Start of Day.${has('day.start') ? '' : ' The <strong>cashier</strong> (or a manager) signs in and starts it.'}</span>
+      ${has('day.start') ? '<a class="btn sm primary" href="#/sod">Start of Day</a>' : ''}`);
   } else if (d.mode === 'unclosed') {
     el.innerHTML = bar('blocked', `🌙 <strong>${esc(fmtDate(day.date))} hasn't been closed.</strong> <span class="grow">${day.status === 'closing'
       ? `${esc(day.prepared_by)} prepared it — a manager must approve it before anything can be sold.` : 'Nothing can be sold until its End of Day is done.'}</span>
