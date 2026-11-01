@@ -7,7 +7,9 @@ How to use this document:
 - Rules marked **(you said)** come from your own instructions. Rules marked **(confirmed)** were proposed and confirmed by you on 1 Nov 2026.
 - A rule is "done" only when every screen it applies to is ticked in part 3 and a test checks it, including what must **not** happen.
 
-Decision (1 Nov 2026): the **workflow app** is the only billing app. Its biller and cashier screens get the look of the counter till (product grid, cart, cake form). The counter till moves to a `legacy` folder once part 4 is finished; its old orders stay readable.
+Decision (1 Nov 2026, evening, replaces the morning's): the **counter till is the POS** and the **dashboard is a separate app**. The rules in parts 1–2 are frozen. What the workflow app does that the till does not is copied into the till; the workflow biller and cashier screens are not used for billing.
+
+~~Earlier decision (1 Nov 2026, morning): the workflow app is the only billing app; the counter till moves to `legacy`.~~
 
 ---
 
@@ -125,3 +127,4 @@ Order of work, smallest risk first. Each step: you confirm the rules for it → 
 - 1 Nov 2026: step 1 built. The workflow biller's New Sale has the till's item grid, categories, code search, cart with −/+ and kg weights, Hold / Held bills (n) and "Send to cashier". No payment fields on the biller's screen. The "Outlet stock" list under billing was removed; each tile shows its stock.
 - 1 Nov 2026: step 2 built. The cashier sees pending bills and advances as cards; the pay panel shows the bill's items (read-only), Cash / UPI / Card / Bank, cash given and change to give, split payments, and prints the receipt. **Gap found and fixed (R13, R15):** the workflow app sent a cake to the kitchen once 25 % was paid, even when the biller had asked for more. It now waits for the whole advance asked for (never less than 25 %). A test checks it.
 - 1 Nov 2026: step 3 built (R17–R22). The owner keeps the cake price list and album under Menu → Cake price list. The biller's Custom cake form has flavour rows (egg or eggless, a weight each), the album and the customer's photos, add-ons (fixed, per kg, priced at order), message, chef instructions and voice notes, pickup or home delivery, and a recipient. Saving prints the advance payment slip. The decorator's card shows "Ready by" (1 hour before delivery), the design, photos and voice notes, with no phone, address or prices. At pickup the biller enters each flavour's weight and adds add-ons from the same list; per-kg add-ons follow the final weight. Cake price-list items can no longer be sold on a walk-in bill. Chef instructions are no longer printed on the customer's slip.
+- 1 Nov 2026 (evening): owner's decision reversed: "i want the old till… we will have separate app for pos, and dashboard. but freeze the business logic." The counter till stays the POS; the workflow app's rules are copied into it. The demo runs the till again on port 3300.
