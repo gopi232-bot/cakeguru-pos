@@ -619,6 +619,7 @@ if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n === 0) {
       add.run('Kavya', 'cashier', pinKey('5555'));
       add.run('Sam', 'biller,wholesale', pinKey('3333'));
       add.run('Arjun (dishes)', '', pinKey('4444'));
+      add.run('Nisha (decorator)', 'kitchen', pinKey('6666'));
     }
   });
 }
