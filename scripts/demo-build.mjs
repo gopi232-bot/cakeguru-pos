@@ -26,6 +26,7 @@ const { passwordHash } = await import('../server/next/security.js');
 const { setOutletMenu } = await import('../server/next/catalogue.js');
 const { saveKitchenSection } = await import('../server/next/counter.js');
 const purchasing = await import('../server/next/purchasing.js');
+const { cakePng } = await import('./demo-cake-art.mjs');
 
 // Repeatable "random" numbers, so every rebuild tells the same story.
 let seed = 20261101;
@@ -56,6 +57,27 @@ for (const [code, name, category, price] of liveItems)
   legacy.prepare("INSERT INTO products (code, name, category, price, track_stock, stock, online_enabled, gst_rate, hsn) VALUES (?, ?, ?, ?, 0, 0, 0, 5, ?)").run(code, name, category, price, category === 'Pizza' ? '1905' : '2105');
 legacy.prepare("INSERT INTO kitchen_counters (name, categories, sort) VALUES ('Ice cream counter', ?, 1), ('Pizza oven', ?, 2)").run(JSON.stringify(['Ice cream']), JSON.stringify(['Pizza']));
 set('kot_auto_print', '1');
+
+// Custom cake form: flavours priced per kg (eggless costs more), add-ons and a design album to pick from.
+const flavours = [['Vanilla', 650], ['Pineapple', 700], ['Butterscotch', 750], ['Black Forest', 750], ['White Forest', 800], ['Chocolate Truffle', 900],
+  ['Red Velvet', 1000], ['Fresh Fruit', 950], ['Mango Delight', 900], ['Rasmalai', 1100], ['Belgian Chocolate', 1200], ['Blueberry Cheesecake', 1400]];
+const addFlavour = legacy.prepare('INSERT INTO cake_flavours (name, price, sort) VALUES (?, ?, ?)');
+flavours.forEach(([name, price], i) => { addFlavour.run(`${name} (per kg)`, price, i * 2); addFlavour.run(`${name} Eggless (per kg)`, price + 150, i * 2 + 1); });
+const addons = [['Photo print on cake', 'fixed', 250, 'pcs'], ['Edible photo (full sheet)', 'fixed', 450, 'Full Sheet'], ['Fondant topper', 'fixed', 350, 'pcs'],
+  ['Fondant covering', 'per_unit', 400, 'kg'], ['Golden fondant finish', 'per_unit', 900, 'kg'], ['Fresh flowers', 'fixed', 300, 'pcs'], ['Chocolate drip and Ferrero', 'fixed', 400, 'pcs'],
+  ['Number candle', 'fixed', 40, 'pcs'], ['Sparkle candles (set of 6)', 'fixed', 90, 'pcs'], ['Cake topper (Happy Birthday)', 'fixed', 120, 'pcs'], ['Toy figurine', 'fixed', 250, 'pcs'],
+  ['Extra tier stand', 'fixed', 300, 'Nos'], ['Custom design (priced on order)', 'dynamic', 0, 'Nos']];
+const addAddon = legacy.prepare('INSERT INTO cake_addons (name, charge, price, unit, gst_rate, sort) VALUES (?, ?, ?, ?, 5, ?)');
+addons.forEach(([name, charge, price, unit], i) => addAddon.run(name, charge, price, unit, i));
+const album = [['Birthday', 'Classic candles', { accent: '#e85d75', topper: 'candles' }], ['Birthday', 'Chocolate drip', { sponge: '#7b4a2e', icing: '#5a3220', accent: '#f2c14e', topper: 'candles' }],
+  ['Birthday', 'Star topper', { bg: '#eef4ff', accent: '#3d6fd8', topper: 'star' }], ['Kids', 'Rainbow two-tier', { bg: '#fff7e0', icing: '#ffd6e7', accent: '#7c4dff', tiers: 2, topper: 'star' }],
+  ['Kids', 'Pink princess', { bg: '#fff0f5', sponge: '#ffc2d6', icing: '#ffe3ee', accent: '#d63384', tiers: 2, topper: 'flowers' }], ['Kids', 'Photo cake', { bg: '#eefaf3', accent: '#2f9e6b', topper: 'photo', dots: false }],
+  ['Anniversary', 'Red velvet heart', { sponge: '#a4161a', icing: '#fff5f5', accent: '#c9184a', topper: 'heart' }], ['Anniversary', 'Floral white', { bg: '#f6f6f0', accent: '#e07a9a', topper: 'flowers' }],
+  ['Wedding', 'Three-tier classic', { bg: '#f8f5ee', icing: '#fffdf8', accent: '#c9a227', tiers: 3, topper: 'rings', dots: true }], ['Wedding', 'Rose cascade', { bg: '#fbf2f0', icing: '#ffffff', accent: '#b5485d', tiers: 3, topper: 'flowers' }],
+  ['Festive', 'Mango celebration', { bg: '#fff8e1', sponge: '#ffcf56', icing: '#fff3c4', accent: '#f08c00', topper: 'flowers' }], ['Festive', 'Black forest', { sponge: '#4a2c1d', icing: '#ffffff', accent: '#b0002a', topper: 'candles' }]];
+mkdirSync(folder + 'uploads', { recursive: true });
+const addDesign = legacy.prepare('INSERT INTO cake_album (category, name, photo) VALUES (?, ?, ?)');
+album.forEach(([category, name, look], i) => { const file = `demo-cake-${i + 1}.png`; writeFileSync(folder + 'uploads/' + file, cakePng(look)); addDesign.run(category, name, '/uploads/' + file); });
 
 const extraCustomers = [['Ananya Rao', '9000010001'], ['Karthik Iyer', '9000010002'], ['Fatima Khan', '9000010003'], ['Rohan Mehta', '9000010004'],
   ['Divya Nair', '9000010005'], ['Arvind Kumar', '9000010006'], ['Sneha Pillai', '9000010007'], ['Joseph Thomas', '9000010008']];
@@ -234,6 +256,7 @@ ${live.map(([code, name, category, price]) => `  ${String(code).padEnd(5)} ${nam
 What is waiting in the demo:
   - 13 days of sales history at MG Road and Jayanagar
   - Till: today is not started yet, so the demo begins with Start of Day
+  - Custom cake (tile on New Sale): ${flavours.length * 2} flavours with eggless versions, ${addons.length} add-ons, ${album.length} album designs
   - Cake orders due today and tomorrow, with advances taken (find Ananya's by mobile 9845000010)
   - This morning's bake dispatched from the kitchen; Jayanagar has not received it yet
   - A purchase order from Coastal Dairy waiting for the owner's approval
@@ -255,7 +278,7 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dde3e0;
 <h2>Live kitchen · separate KOTs</h2>
 <p>On the counter till or as a workflow biller, bill one ice cream, one pizza and a pastry together. The bill prints, then one KOT for the <b>Ice cream counter</b> and one for the <b>Pizza oven</b>, each with only its own items. Type the code to add an item.</p>
 <table><tr><th>Code</th><th>Item</th><th>Section</th><th>Price</th></tr>${rows(live.map(([c, n, cat, p]) => [c, n, cat, '₹' + p]), [0, 1, 2, 3])}</table>
-<h2>Ready to show</h2><ul><li>13 days of sales history at both shops; the till starts with Start of Day.</li><li>Cake orders due today and tomorrow with advances taken. Find Ananya's by mobile <code>9845000010</code>.</li>
+<h2>Ready to show</h2><ul><li>13 days of sales history at both shops; the till starts with Start of Day.</li><li>Custom cake (the first tile on New Sale): ${flavours.length * 2} flavours with eggless versions, ${addons.length} add-ons and ${album.length} designs in the album.</li><li>Cake orders due today and tomorrow with advances taken. Find Ananya's by mobile <code>9845000010</code>.</li>
 <li>Morning bake dispatched from the kitchen; Jayanagar has not received it yet.</li><li>A Coastal Dairy purchase order waiting for the owner's approval.</li></ul></body></html>`;
 writeFileSync(folder + 'DEMO-LOGINS.html', page);
 writeFileSync(folder + 'DEMO-LOGINS.txt', card);
