@@ -60,9 +60,20 @@ try{
   await admin.page.frameLocator('#workflow-frame').getByRole('heading',{name:'Staff roles & access'}).waitFor();
   assert.equal(await admin.page.locator('#nav [data-view=workflow-production]').count(),0);
   record('Owner manages staff access but cannot open manager production data or record legacy payments');
+  {// HO & outlet menu: owner sets a Synthetic shop price; the biller sees it and can find the item by code.
+    const pastry=await db.transaction(c=>service.product(c,owner,{name:'Synthetic pastry',code:'777',category:'Pastries',rateCents:5000,taxBps:500,unit:'each',priceIncludesTax:true,trackStock:false},randomUUID()));
+    await admin.page.locator('#nav [data-view=workflow-catalog]').click();const mf=admin.page.frameLocator('#workflow-frame');
+    await mf.getByRole('heading',{name:'HO & outlet menu'}).waitFor();await mf.locator('[name=scope]').selectOption({label:'Synthetic shop (S)'});await mf.getByText('Outlet price (blank = HO)').waitFor();
+    const row=mf.locator(`tr[data-row="${pastry.id}"]`);await row.locator('[name=rate]').fill('55');await row.locator('[data-save]').click();
+    await mf.locator('#message.success',{hasText:'Saved'}).waitFor();
+    assert.equal(Number((await db.pool.query('SELECT rate_cents FROM outlet_menu WHERE product_id=$1',[pastry.id])).rows[0]?.rate_cents),5500);
+    await admin.page.screenshot({path:fileURLToPath(new URL('menu.png',folder)),fullPage:true});
+    record('Owner edits the HO & outlet menu and sets an outlet price from the dashboard');}
   const seller=await login('biller');await seller.page.frameLocator('#workflow-frame').getByRole('heading',{name:'Billing',exact:true}).waitFor();
   assert.equal((await request(seller.context,'/api/dashboard')).status,403);
   assert.equal((await request(seller.context,'/workflows/api/operations?outletId='+kitchen.id)).status,403);
+  {const bf=seller.page.frameLocator('#workflow-frame');await bf.locator('#quote .menu-search').fill('777');
+    assert.match(await bf.locator('#quote > label [name=productId] option:checked').textContent(),/777 · Synthetic pastry · ₹55\.00/);}
   record('Biller receives workflow navigation and cannot read original office or kitchen data');
   const buyer=await login('purchaser');await buyer.page.frameLocator('#workflow-frame').getByRole('heading',{name:'Purchasing',exact:true}).waitFor();
   const ingredient=await request(buyer.context,'/workflows/api/products',{name:'Synthetic flour',unit:'kg',rateCents:0,taxBps:0,trackStock:true,isIngredient:true,outletId:kitchen.id});assert.equal(ingredient.status,200);

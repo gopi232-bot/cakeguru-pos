@@ -305,3 +305,48 @@ Not done / for the owner:
 - The older one-step "receive ingredients" API (no PO, no bill value) still exists for the production screen in non-restricted mode; the Purchase Manager screen no longer offers it.
 - Not yet: the GST split into CGST/SGST/IGST, supplier credit notes, TDS, and opening supplier balances from the original app's purchase module (that's H2 data migration).
 - Not verified with real users' sign-ins (synthetic data only).
+
+### H2: one master for outlets and menu (1 November 2026, Claude Code)
+
+Plan and owner decisions: `docs/h2-cutover-plan.md`. Mapping: `scripts/h2-mapping.json`.
+
+Shipped:
+- Migration 17. Products get code, category, HSN, active and `legacy_id`. Outlets get `legacy_id`. New `outlet_menu` table (per-outlet "sold here" and own price).
+- `server/next/catalogue.js`:
+  - owner-only HO edits (`POST /api/products/:id`)
+  - outlet overrides (`POST /api/outlet-menu`; blank price returns the item to the HO price)
+  - outlet code change (`POST /api/outlets/:id/code`), refused once the outlet has numbered a document
+  - `GET /api/menu?outletId=`
+  - billing (`quote`) now prices from the outlet menu and refuses items switched off there or off the HO menu; issued bills keep their line prices
+- Screens:
+  - dashboard item renamed **HO & outlet menu** (HO view: price, GST, HSN, on-menu; outlet view: own price, sold here; add item)
+  - billing groups items by category, with a "Find item" box where an exact code selects the item
+  - Workflow outlets gets "Change outlet code"
+- Importer: `npm run h2:import`.
+  - Dry run by default.
+  - `--apply <fingerprint>` must match the reviewed snapshot.
+  - The original database is read through an explicit column list; no customer details, credentials or GSTIN are read.
+  - Duplicates are left out, the bread items are zero-rated, and the shops are set as supplied by PU.
+  - Earlier orders and payments go to `legacy_financial_archive`.
+  - Products are reconciled per category before commit.
+  - Re-runs never duplicate.
+- Integrated host: once an `h2:` import exists, writes to the original `/products`, `/bundles`, `/outlets`, `/staff` return 403 `MASTER_MOVED`. The original screens hide their add/save buttons and show a read-only note.
+
+Executed checks:
+- `tests/h2.test.js`, 7 checks: dry run writes nothing; wrong fingerprint and non-owner refused; GN/TN/PU and supply; GST 0/5/18 and kg units; duplicates out; archive sums; re-run and changed-source re-run without duplicates; outlet price, switched-off item and HO change in billing; code locks after first invoice; master-write guard.
+- `npm test` 53/53.
+- Browser test 9/9: owner sets an outlet price in the dashboard, and the biller finds the item by code at that price.
+- Rehearsal (`tmp/h2-rehearsal.mjs`) on a VACUUM copy of the live original database in a throwaway schema:
+  - 558 items (552 at 5 % incl., 6 bread at 0 %, 93 per kg, HSN 1905 from the shop default)
+  - outlets GN/TN/PU, both shops supplied by PU
+  - 2 orders and 4 payments archived, ₹3,210 each side
+  - a second run made no changes
+- Live dry run: no errors or warnings, fingerprint `009df27a…`.
+- Backups before migration 17: `..\POS app backups\2026-11-01-before-h2\`, with `cakeguru_dev.pgdump` (restore checked into a scratch database: 56 tables, 2 staff, version 16) and `cakeguru.db`.
+
+Not done:
+- **The live apply**, waiting for the owner.
+- Burger Bun / Milk Bread / Wheat Bread pairs left in; owner to confirm.
+- Cake flavours, add-ons and sizes, customers, wallet and wholesale stay in the original.
+- Staff logins and role grants per outlet are set by the owner in Roles & access.
+- The :3000 till still bills from the original menu until it is retired on go-live day.

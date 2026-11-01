@@ -22,7 +22,8 @@
     "restore": "node scripts/restore.js",
     "device-code": "node scripts/device-code.js",
     "set-login": "node scripts/set-login.js",
-    "link-owner": "node scripts/link-owner.mjs"
+    "link-owner": "node scripts/link-owner.mjs",
+    "h2:import": "node scripts/h2-import.mjs"
   },
   "engines": {
     "node": ">=22.13"

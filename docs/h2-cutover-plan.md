@@ -1,6 +1,6 @@
 # H2: one master for outlets, staff and products
 
-Status: **plan only. No data has been changed.** Profiled read-only on 31 Oct / 1 Nov 2026 (`tmp/h2-profile.mjs`, `tmp/h2-extra.mjs`).
+Status: **built and rehearsed (1 Nov 2026); live import not yet applied, waiting for the owner to review the dry run.** Migration 17 is on the live workflow database. Profiled read-only on 31 Oct / 1 Nov 2026 (`tmp/h2-profile.mjs`, `tmp/h2-extra.mjs`).
 
 Goal: the workflow system (PostgreSQL) becomes the only place where outlets, staff and the product catalogue are created or changed. The original app keeps its history readable.
 

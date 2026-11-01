@@ -5,6 +5,7 @@ import { recordOrderConsent } from './privacy.js';
 import { moneyDay } from './operations.js';
 import { pickLots,settleLots,acceptLots } from './lots.js';
 import { consumeRecipe } from './manufacturing.js';
+import { sellingPrice,productCode,hsnCode } from './catalogue.js';
 
 const one = async (c,sql,args=[]) => (await c.query(sql,args)).rows[0];
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value==='object' ? Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])) : value;
@@ -100,6 +101,10 @@ export function createService(db) {
       need(['each','kg'].includes(b.unit),'Unit must be each or kg');
       const p=await one(c,`INSERT INTO products(name,rate_cents,tax_bps,unit,track_stock) VALUES($1,$2,$3,$4,$5) RETURNING *`,[text(b.name,'Product name'),whole(b.rateCents,'Rate'),whole(b.taxBps??0,'Tax basis points',{max:10000}),b.unit,b.trackStock!==false]);
       if(b.priceIncludesTax===true){await c.query('UPDATE products SET price_includes_tax=true WHERE id=$1',[p.id]);p.price_includes_tax=true;}
+      if(!b.isIngredient&&(b.code||b.category||b.hsn)){
+        const code=productCode(b.code);if(code)need(!(await one(c,'SELECT id FROM products WHERE lower(code)=lower($1)',[code])),'Another product already uses this code',409);
+        Object.assign(p,await one(c,'UPDATE products SET code=$2,category=$3,hsn=$4 WHERE id=$1 RETURNING code,category,hsn',[p.id,code,b.category?text(b.category,'Category',60):null,hsnCode(b.hsn)]));
+      }
       if(b.isIngredient===true){need(b.trackStock!==false,'Ingredients must track stock');await c.query('UPDATE products SET is_ingredient=true WHERE id=$1',[p.id]);p.is_ingredient=true;}
       await audit(c,user,null,'product.created',p.id,{},rid); return p;
     },
@@ -122,7 +127,8 @@ export function createService(db) {
         need(!p.is_ingredient,'Ingredients cannot be billed as finished products');
         const qty=whole(input.qtyMilli,'Quantity',{min:1,max:1_000_000});
         need(p.unit!=='each'||qty%1000===0,'Whole items require whole quantities');
-        lines.push({...p,qty,...priceLine(p.rate_cents,qty,p.tax_bps,p.price_includes_tax)});
+        const rate=await sellingPrice(c,outlet,p);
+        lines.push({...p,rate_cents:rate,qty,...priceLine(rate,qty,p.tax_bps,p.price_includes_tax)});
       }
       const total=lines.reduce((n,l)=>n+l.total,0); whole(total,'Order total',{min:1});
       need(b.kind!=='cake'||lines.some(l=>l.unit==='kg'),'A custom cake must include a weight-priced cake product');

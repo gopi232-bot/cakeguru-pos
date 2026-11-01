@@ -1,0 +1,15 @@
+{
+  "decided": "Owner decisions of 1 November 2026, see docs/h2-cutover-plan.md",
+  "outlets": [
+    { "legacyId": 1, "name": "Main shop", "workflowCode": "0002", "code": "GN" },
+    { "legacyId": 2, "name": "Thendral Nagar", "workflowCode": "0001", "code": "TN" },
+    { "legacyId": 3, "name": "Production unit", "workflowCode": "0003", "code": "PU" }
+  ],
+  "suppliedBy": { "GN": "PU", "TN": "PU" },
+  "nilRated": ["Family Bread", "Milk Bread", "Milk Bread 400 Gms", "Sandwich Bread", "Wheat Bread", "Wheat Bread 400 Gms"],
+  "exclude": [
+    { "legacyId": 417, "name": "Bun Butter Jam 2pcs" },
+    { "legacyId": 420, "name": "Child Bun 4pcs" },
+    { "legacyId": 771, "name": "Oven Roasted Cashew 100g" }
+  ]
+}

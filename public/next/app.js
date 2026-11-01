@@ -21,7 +21,19 @@ function field(name,label,type='text',value='',extra=''){return `<label>${esc(la
 
 function select(name,label,options){return `<label>${esc(label)}<select name="${name}">${options.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select></label>`;}
 
-const productSelect=()=>select('productId','Product',state.products.filter(p=>!p.is_ingredient).map(p=>[p.id,`${p.name}${p.rate_cents!==undefined?` · ${money(p.rate_cents)}/${p.unit}`:` · ${p.unit}`}`]));
+// Billing uses the outlet's menu (outlet price, items switched off there left out); other screens use the full product list.
+const menuItems=()=>state.menu||state.products.filter(p=>!p.is_ingredient);
+const productSelect=()=>{const groups={};for(const p of menuItems())(groups[p.category||'Other']||=[]).push(p);
+  return `<label>Product<select name="productId">${Object.entries(groups).map(([g,items])=>`<optgroup label="${esc(g)}">${items.map(p=>`<option value="${esc(p.id)}">${esc((p.code?p.code+' · ':'')+p.name)}${p.rate_cents!==undefined?` · ${money(p.rate_cents)}/${esc(p.unit)}`:` · ${esc(p.unit)}`}</option>`).join('')}</optgroup>`).join('')}</select></label>`;};
+// Typing a code or part of a name narrows every product list in the form; an exact code match is selected.
+function menuSearch(container){
+  container.insertAdjacentHTML('afterbegin','<label>Find item<input class="menu-search" type="search" placeholder="Code or name" autocomplete="off"></label>');
+  const box=container.querySelector('.menu-search');
+  box.oninput=()=>{const t=box.value.trim().toLowerCase(),exact=menuItems().find(p=>String(p.code||'').toLowerCase()===t);
+    container.querySelectorAll('select[name=productId]').forEach(sel=>{let first=null;for(const o of sel.options){const show=!t||o.textContent.toLowerCase().includes(t);o.hidden=!show;if(show&&!first)first=o;}
+      for(const g of sel.querySelectorAll('optgroup'))g.hidden=![...g.children].some(o=>!o.hidden);
+      if(exact&&[...sel.options].some(o=>o.value===exact.id))sel.value=exact.id;else if(first&&sel.selectedOptions[0]?.hidden)sel.value=first.value;});};
+}
 
 const localDate=()=>new Date().toLocaleDateString('en-CA');
 
@@ -102,7 +114,7 @@ async function setup(){
 
 async function render(){
 
-  const main=$('#workspace');main.innerHTML='<p>Loading workspace…</p>';
+  const main=$('#workspace');main.innerHTML='<p>Loading workspace…</p>';state.menu=null;
 
   try{if(state.view==='admin')await admin();else if(state.view==='biller')await biller();else if(['cashier','finance'].includes(state.view))await queue();else if(state.view==='icing')await icing();else if(state.view==='privacy')await privacyDesk();else if(state.view==='purchase_manager')await purchasing();else await operations();if(embed)await embeddedSection();}
 
@@ -118,12 +130,39 @@ async function embeddedSection(){
   if(state.view==='biller'&&section==='today')$('#today')?.click();
   if(state.view!=='admin')return;
   if(section==='office'){await officeOrders();return;}
+  if(section==='products'){await menuScreen();return;}
   if(section==='purchases'){$('#workspace').innerHTML='<h1>Purchase approvals</h1><p class="muted">Purchase Managers raise orders; nothing can be received until you approve it.</p><div id="approvals-host"></div>';await purchaseApprovals();return;}
-  const ids=section==='staff'?['staff','grant','staff-action']:section==='products'?['product']:section==='outlets'?['outlet','supplier']:null;
+  const ids=section==='staff'?['staff','grant','staff-action']:section==='products'?['product']:section==='outlets'?['outlet','supplier','outlet-code']:null;
   if(!ids)return;
   const nodes=ids.map(id=>document.getElementById(id)?.closest('.card')).filter(Boolean);
   if(section==='staff'){const table=$('#workspace table');if(table)nodes.push(table);}
   const main=$('#workspace'),title=document.createElement('h1');title.textContent=section==='staff'?'Staff roles & access':section==='products'?'Workflow product catalogue':'Workflow outlets';main.replaceChildren(title,...nodes);
+}
+async function menuScreen(){
+  clearTimeout(refresh);
+  const outlets=state.outlets;if(!outlets.length){$('#workspace').innerHTML='<p>Create an outlet first.</p>';return;}
+  let scope=menuScreen.scope||'',category='',term='';
+  $('#workspace').innerHTML=`<h1>HO &amp; outlet menu</h1><p class="muted">HO prices apply at every outlet unless that outlet has its own price. Switch an item off to stop selling it at one outlet. Bills already issued keep the price they were billed at.</p>
+    <div class="row">${select('scope','Menu for',[['','HO menu (all outlets)'],...outlets.filter(o=>o.kind==='shop').map(o=>[o.id,`${o.name} (${o.code})`])])}<label>Category<select name="category"></select></label><label>Find<input name="find" type="search" placeholder="Code or name"></label></div>
+    <div id="menu-table"></div>
+    <section class="card"><h2>Add menu item</h2>${form('menu-add',field('name','Product name','text','','required')+field('code','Code (optional, unique)','text','','maxlength="20"')+field('category','Category')+field('rate','HO price INR','number','','required min="0" step="0.01"')+select('unit','Sold by',[['each','Piece'],['kg','Kilogram']])+field('tax','GST %','number','5','min="0" max="100" step="0.01"')+select('priceIncludesTax','Price',[['yes','GST included in price'],['no','GST added to price']])+field('hsn','HSN (optional)','text','','maxlength="8"')+select('trackStock','Stock',[['no','Not stock-tracked'],['yes','Track stock']]),'Add to HO menu')}</section>`;
+  $('#workspace [name=scope]').value=scope;
+  bind('menu-add',async(b,k)=>{await api('/products',{name:b.name,code:b.code||undefined,category:b.category||undefined,hsn:b.hsn||undefined,rateCents:cents(b.rate),unit:b.unit,taxBps:Math.round(Number(b.tax||0)*100),priceIncludesTax:b.priceIncludesTax==='yes',trackStock:b.trackStock==='yes'},k);state.products=await api('/products');await load();});
+  let rows=[];
+  async function load(){rows=await api(`/menu?outletId=${scope||outlets[0].id}`);const cats=[...new Set(rows.map(r=>r.category||'Other'))].sort();
+    $('#workspace [name=category]').innerHTML=['<option value="">All</option>',...cats.map(c=>`<option>${esc(c)}</option>`)].join('');$('#workspace [name=category]').value=cats.includes(category)?category:'';draw();}
+  function draw(){
+    const t=term.toLowerCase(),list=rows.filter(r=>(!category||(r.category||'Other')===category)&&(!t||String(r.code||'').toLowerCase()===t||r.name.toLowerCase().includes(t))),shown=list.slice(0,300);
+    $('#menu-table').innerHTML=`<p class="muted">${list.length} items${list.length>300?' · showing 300, narrow with category or search':''}</p><table><thead><tr><th>Code</th><th>Item</th>${scope?'<th>HO price</th><th>Outlet price (blank = HO)</th><th>Sold here</th>':'<th>Price</th><th>GST %</th><th>HSN</th><th>On menu</th>'}<th></th></tr></thead><tbody>${shown.map(r=>`<tr data-row="${r.id}"><td>${esc(r.code||'')}</td><td>${esc(r.name)}<br><small>${esc(r.category||'Other')} · per ${r.unit==='kg'?'kg':'piece'}${r.price_includes_tax?' · GST incl.':''}</small></td>${scope
+      ?`<td>${money(r.ho_rate_cents)}</td><td><input name="rate" type="number" min="0" step="0.01" value="${r.outlet_rate_cents===null?'':Number(r.outlet_rate_cents)/100}" placeholder="${Number(r.ho_rate_cents)/100}"></td><td><input name="available" type="checkbox" ${r.available?'checked':''}></td>`
+      :`<td><input name="rate" type="number" min="0" step="0.01" value="${Number(r.ho_rate_cents)/100}" required></td><td><input name="tax" type="number" min="0" max="100" step="0.01" value="${Number(r.tax_bps)/100}"></td><td><input name="hsn" maxlength="8" value="${esc(r.hsn||'')}"></td><td><input name="active" type="checkbox" ${r.active?'checked':''}></td>`}<td><button data-save="${r.id}">Save</button></td></tr>`).join('')}</tbody></table>`;
+    document.querySelectorAll('[data-save]').forEach(btn=>btn.onclick=async()=>{const tr=btn.closest('tr'),v=n=>tr.querySelector(`[name=${n}]`);btn.disabled=true;try{
+      if(scope){const rate=v('rate').value.trim();await api('/outlet-menu',{outletId:scope,productId:btn.dataset.save,available:v('available').checked,rateCents:rate===''?null:cents(rate)});}
+      else await api(`/products/${btn.dataset.save}`,{rateCents:cents(v('rate').value),taxBps:Math.round(Number(v('tax').value||0)*100),hsn:v('hsn').value.trim(),active:v('active').checked});
+      message('Saved');await load();}catch(e){message(e.message,true);btn.disabled=false;}});
+  }
+  $('#workspace [name=scope]').onchange=async e=>{scope=menuScreen.scope=e.target.value;await load();};$('#workspace [name=category]').onchange=e=>{category=e.target.value;draw();};$('#workspace [name=find]').oninput=e=>{term=e.target.value.trim();draw();};
+  await load();
 }
 async function officeOrders(){
   const rows=await api('/office/orders');$('#workspace').innerHTML=`<h1>Current workflow orders</h1><p class="muted">Read-only office overview. Earlier orders remain in the original Orders screen.</p><table><thead><tr><th>Document / outlet</th><th>Customer</th><th>State</th><th>Total</th><th>Net paid</th></tr></thead><tbody>${rows.map(o=>`<tr><td>${esc(o.number||o.id)}<br><small>${esc(o.outlet_name)}</small></td><td>${esc(o.customer_label)}</td><td>${esc(o.fulfilled_at?'Handed over':o.state)}</td><td>${money(o.total_cents)}</td><td>${money(o.paid_cents)}</td></tr>`).join('')||'<tr><td colspan="5">No current workflow orders.</td></tr>'}</tbody></table>`;
@@ -211,6 +250,8 @@ async function admin(){
   $('#workspace').insertAdjacentHTML('beforeend',`<section class="card"><h2>Set supplying kitchen</h2>${form('supplier',select('outletId','Shop',state.outlets.filter(o=>o.kind==='shop').map(o=>[o.id,o.name]))+select('kitchenId','Supplying kitchen',state.outlets.filter(o=>o.kind==='kitchen').map(o=>[o.id,o.name])))}</section>`);
 
   bind('supplier',async(b,k)=>{await api(`/outlets/${b.outletId}/supplier`,{kitchenId:b.kitchenId},k);await boot();});
+  $('#workspace').insertAdjacentHTML('beforeend',`<section class="card"><h2>Change outlet code</h2><p class="muted">The code is printed in every bill number. It can change only until the outlet issues its first document.</p>${form('outlet-code',select('outletId','Outlet',state.outlets.map(o=>[o.id,`${o.name} · ${o.code}`]))+field('code','New code','text','','required maxlength="12"'),'Change code')}</section><button id="menu-open">HO &amp; outlet menu</button>`);
+  bind('outlet-code',async(b,k)=>{await api(`/outlets/${b.outletId}/code`,{code:b.code},k);await boot();});$('#menu-open').onclick=menuScreen;
 
   $('#workspace').insertAdjacentHTML('beforeend','<section class="card"><h2>Privacy administration</h2><p>Publish reviewed notices and manage verified privacy cases separately from finance.</p><button id="privacy-desk">Open privacy desk</button><p><a href="/privacy.html" target="_blank" rel="noopener">Published notices and privacy contact</a></p></section>');
 
@@ -240,13 +281,13 @@ async function admin(){
 
 async function biller(){
 
-  const stock=await api(`/stock?outletId=${state.outlet}`);
+  const [stock,menu]=await Promise.all([api(`/stock?outletId=${state.outlet}`),api(`/menu?outletId=${state.outlet}`)]);state.menu=menu;
 
   $('#workspace').innerHTML=`<h1>Billing</h1><div class="row"><button id="new-sale">New Sale</button><button id="new-cake">Cake Builder</button></div><section class="card"><h2 id="order-title">New sale</h2><div id="order-form"></div></section><section class="card"><h2>Open order / final weight / print</h2>${form('lookup',field('orderId','Order reference','text','','required'),'Open order')}<div id="order-detail"></div></section><h2>Outlet stock</h2><div class="grid">${stock.filter(p=>!p.is_ingredient).map(p=>`<article class="card"><strong>${esc(p.name)}</strong><p>${p.track_stock?`${Number(p.eligible_available_milli)/1000} ${esc(p.unit)} available`:'Made to order'}</p></article>`).join('')}</div>`;
 
   function orderForm(kind){$('#order-title').textContent=kind==='cake'?'Cake Builder · Save Quote':'New Sale';$('#order-form').innerHTML=form('quote',field('customerLabel','Customer / walk-in reference','text','Walk-in','required')+productSelect()+field('quantity',kind==='cake'?'Estimated weight in kg':'Quantity','number','1','min="0.001" step="0.001" required')+(kind==='cake'?field('agreedAdvance','Agreed advance (minimum 25% of estimated total)','number','','min="0.01" step="0.01" required')+field('preparationDate','Preparation date','date',localDate(),'required')+field('deliveryDate','Delivery date','date',localDate(),'required')+select('kitchenId','Assigned kitchen',state.outlets.filter(o=>o.kind==='kitchen').map(o=>[o.id,o.name]))+'<label>Chef instructions<textarea name="instructions" maxlength="2000"></textarea></label>':'')+'<label><span><input type="checkbox" name="whatsapp"> Customer opted in to WhatsApp updates</span></label>',kind==='cake'?'Save Quote':'Issue invoice');
 
-    if(kind==='cake')$('#quote > label [name=productId]').innerHTML=state.products.filter(p=>p.unit==='kg'&&!p.is_ingredient).map(p=>`<option value="${esc(p.id)}">${esc(p.name)} - ${money(p.rate_cents)}/kg</option>`).join('');
+    if(kind==='cake')$('#quote > label [name=productId]').innerHTML=menuItems().filter(p=>p.unit==='kg').map(p=>`<option value="${esc(p.id)}">${esc(p.name)} - ${money(p.rate_cents)}/kg</option>`).join('');
     const notices=(state.notices||[]).filter(n=>n.purposes.includes('order_updates'));
 
     $('#quote').insertAdjacentHTML('beforeend',`<p><a href="/privacy.html" target="_blank" rel="noopener">Privacy notice and contact</a></p>${notices.length?select('noticeVersion','Notice presented to customer',notices.map(n=>[n.version,`${n.title} · ${n.language} · ${n.version}`])):'<p class="notice">No reviewed order-update notice is published. Optional messaging is disabled; you can still take the order and print its documents.</p>'}`);
@@ -254,7 +295,7 @@ async function biller(){
     if(!notices.length)$('#quote [name=whatsapp]').disabled=true;
     $('#quote').insertAdjacentHTML('beforeend',field('customerPhone','WhatsApp number with country code (opt-in only)','tel','','placeholder="+91..."'));$('#quote [name=whatsapp]').onchange=e=>{$('#quote [name=customerPhone]').required=e.target.checked;};
 
-    $('#quote').insertAdjacentHTML('afterbegin','<div id="extra-lines"></div><button type="button" id="add-line">Add product / addon</button>');
+    $('#quote').insertAdjacentHTML('afterbegin','<div id="extra-lines"></div><button type="button" id="add-line">Add product / addon</button>');menuSearch($('#quote'));
 
     $('#add-line').onclick=()=>{if(document.querySelectorAll('.cart-line').length>=49)return;$('#extra-lines').insertAdjacentHTML('beforeend',`<fieldset class="cart-line">${productSelect()}${field('quantity','Quantity / kg','number','1','min="0.001" step="0.001" required')}<button type="button" class="remove-line">Remove</button></fieldset>`);$('#extra-lines').lastElementChild.querySelector('.remove-line').onclick=e=>{e.target.closest('.cart-line').remove();$('#quote').dispatchEvent(new Event('input'));};};
 
@@ -268,7 +309,7 @@ async function biller(){
 
       $('#quote').insertAdjacentHTML('afterbegin','<p id="advance-preview" class="notice"></p>');
 
-      function preview(){try{const total=cart().reduce((sum,l)=>{const p=state.products.find(p=>p.id===l.productId),net=Math.round(Number(p?.rate_cents||0)*l.qtyMilli/1000);return sum+net+(p?.price_includes_tax?0:Math.round(net*Number(p?.tax_bps||0)/10000));},0),minimum=Math.ceil(total/4);$('#advance-preview').textContent=`Estimated total ${money(total)} · minimum advance ${money(minimum)} (25%)`;$('#quote [name=agreedAdvance]').min=String(minimum/100);}catch{$('#advance-preview').textContent='Enter valid quantities to preview the advance.';}}
+      function preview(){try{const total=cart().reduce((sum,l)=>{const p=menuItems().find(p=>p.id===l.productId),net=Math.round(Number(p?.rate_cents||0)*l.qtyMilli/1000);return sum+net+(p?.price_includes_tax?0:Math.round(net*Number(p?.tax_bps||0)/10000));},0),minimum=Math.ceil(total/4);$('#advance-preview').textContent=`Estimated total ${money(total)} · minimum advance ${money(minimum)} (25%)`;$('#quote [name=agreedAdvance]').min=String(minimum/100);}catch{$('#advance-preview').textContent='Enter valid quantities to preview the advance.';}}
 
       $('#quote').addEventListener('input',preview);preview();
 

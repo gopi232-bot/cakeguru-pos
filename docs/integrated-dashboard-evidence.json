@@ -1,5 +1,5 @@
 {
-  "at": "2026-10-31T07:39:19.632Z",
+  "at": "2026-11-01T04:23:27.308Z",
   "scope": "Disposable synthetic databases; no customer records, real payments or messages",
   "passed": true,
   "checks": [
@@ -7,10 +7,11 @@
     "Money, stock and day screens hidden; products have no stock buttons; earlier orders open read-only with printing kept",
     "Current orders opens within the original dashboard without another sign-in",
     "Owner manages staff access but cannot open manager production data or record legacy payments",
+    "Owner edits the HO & outlet menu and sets an outlet price from the dashboard",
     "Biller receives workflow navigation and cannot read original office or kitchen data",
     "Purchase Manager receives ingredients; Production Manager edits recipes; other staff and Admin are denied",
     "Purchase Manager raises a PO, owner approves it, goods are received into stock, Finance pays the supplier (overpayment refused)",
     "No browser JavaScript errors"
   ],
-  "screenshot": "C:\\Users\\Admin\\Documents\\Cake guru\\POS app\\test-results\\integrated\\44707887cc624149a57f8df4076186f1\\original-dashboard.png"
+  "screenshot": "C:\\Users\\Admin\\Documents\\Cake guru\\POS app\\test-results\\integrated\\bf5f721a374141728556e3cad76f9380\\original-dashboard.png"
 }

@@ -11,6 +11,7 @@ import { erase,correct,incident,incidentEvent,retentionSweep } from './privacy-l
 import { dispatchMany,reportDiscrepancy,approveDiscrepancy } from './logistics.js';
 import { localMfaKey,manageMfa,verifyMfa } from './mfa.js';
 import { recipe,ingredientReceipt } from './manufacturing.js';
+import { updateProduct,setOutletMenu,changeOutletCode,outletMenu } from './catalogue.js';
 import { supplier,createOrder,decideOrder,closeOrder,receiveGoods,returnGoods,paySupplier,purchasing,approvals,purchaseReport } from './purchasing.js';
 import { requestExport,exportAccess } from './exports.js';
 import { paymentConfig,startIntent,acceptWebhook,collectIntent,recoverIntent,verifyCheckout } from './payments.js';
@@ -159,6 +160,10 @@ export function createApp(db,{mfaKey=localMfaKey(),payments=paymentConfig(),mess
   mutate('/api/grants','post',(c,u,b,r)=>service.grant(c,u,b,r));
   mutate('/api/grants/:id/revoke','post',(c,u,b,r,req)=>service.revoke(c,u,req.params.id,b,r));
   mutate('/api/products','post',(c,u,b,r)=>service.product(c,u,b,r));
+  mutate('/api/products/:id','post',(c,u,b,r,req)=>updateProduct(c,u,req.params.id,b,r));
+  mutate('/api/outlet-menu','post',(c,u,b,r)=>setOutletMenu(c,u,b,r));
+  mutate('/api/outlets/:id/code','post',(c,u,b,r,req)=>changeOutletCode(c,u,req.params.id,b,r));
+  app.get('/api/menu',handle(async(req,res)=>res.json(await db.transaction(c=>outletMenu(c,req.user,req.query.outletId)))));
   mutate('/api/recipes','post',(c,u,b,r)=>recipe(c,u,b,r));
   mutate('/api/ingredients/receipts','post',(c,u,b,r)=>ingredientReceipt(c,u,b,r));
   mutate('/api/suppliers','post',(c,u,b,r)=>supplier(c,u,b,r));

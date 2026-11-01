@@ -20,6 +20,9 @@ const LEGACY_WRITE_ALLOW=[
   /^\/wholesale\/\d+\/standing$/,/^\/standing-orders\/\d+$/,
   /^\/outlets(\/\d+)?$/,/^\/outlets\/\d+\/(copy-menu|menu)$/,/^\/outlets\/prices$/,
 ];
+// Once the H2 import has run, the workflow menu, outlets and Roles & access are the master for these.
+const LEGACY_MASTER_WRITE=/^\/(products|bundles|outlets|staff)(\/|$)/;
+export const legacyMasterWrite=(method,path)=>!['GET','HEAD','OPTIONS'].includes(method)&&LEGACY_MASTER_WRITE.test(path);
 export const legacyWriteAllowed=(method,path)=>['GET','HEAD','OPTIONS'].includes(method)||LEGACY_WRITE_ALLOW.some(re=>re.test(path));
 const authError=(res,message='Please sign in')=>res.status(401).json({error:message,code:'AUTH'});
 export function createDashboardApp({workflowDb,legacyDb,legacyApp,workflowOptions={}}){
@@ -41,7 +44,9 @@ export function createDashboardApp({workflowDb,legacyDb,legacyApp,workflowOption
   }catch(e){next(e);}});
   app.get(['/classic-pos','/index.html'],(req,res)=>res.redirect(302,'/dashboard'));
   app.use('/uploads',(req,res)=>res.status(403).json({error:'Legacy images are excluded from this workspace'}));
-  app.get('/integration/status',(req,res)=>res.json({integrated:true,defaultPage:'/dashboard',workflows:'/workflows',legacyScheduledJobs:false,historyMigrated:false}));
+  let lockCheckedAt=0,locked=false;
+  const masterLocked=async()=>{if(Date.now()-lockCheckedAt>15000){locked=!!(await workflowDb.pool.query("SELECT 1 FROM legacy_imports WHERE fingerprint LIKE 'h2:%' LIMIT 1")).rowCount;lockCheckedAt=Date.now();}return locked;};
+  app.get('/integration/status',async(req,res,next)=>{try{res.json({integrated:true,defaultPage:'/dashboard',workflows:'/workflows',legacyScheduledJobs:false,historyMigrated:false,masterLocked:await masterLocked()});}catch(e){next(e);}});
   app.get(['/health/live','/health/ready'],(req,res,next)=>workflows(req,res,next));
   app.use('/workflows',workflows);
   app.use((req,res,next)=>{
@@ -92,13 +97,14 @@ export function createDashboardApp({workflowDb,legacyDb,legacyApp,workflowOption
   app.use('/api/auth/dash/login',(req,res,next)=>{
     const json=res.json.bind(res);res.json=data=>{if(res.statusCode<400&&data?.user)res.append('Set-Cookie','cg_next=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');return json(data);};next();
   });
-  app.use('/api',(req,res,next)=>{
+  app.use('/api',async(req,res,next)=>{
     // Only the original dashboard talks to the original API here; the till keeps its own host. Browsers share cookies
     // across ports, so a till session from :3000 would otherwise work on this host too.
     if(req.get('x-cg-app')!=='dash')return res.status(403).json({error:'This host serves the dashboard only. Use the billing workflow or the original till.',code:'DASHBOARD_ONLY'});
     if(/^\/uploads(?:\/|$)/.test(req.path))return res.status(403).json({error:'Image uploads are excluded from this implementation'});
     if(/^\/inv(?:\/|$)/.test(req.path))return res.status(403).json({error:'The production workspace requires an explicitly assigned manager login',code:'MANAGER_ONLY'});
     if(!legacyWriteAllowed(req.method,req.path))return res.status(403).json({error:'Earlier records are read-only here. Use the billing, cashier, Finance or manager workflow for money, stock and transactions.',code:'WORKFLOW_REQUIRED'});
+    try{if(legacyMasterWrite(req.method,req.path)&&await masterLocked())return res.status(403).json({error:'Products, prices, outlets and staff are now managed in the HO & outlet menu and Roles & access.',code:'MASTER_MOVED'});}catch(e){return next(e);}
     next();
   });
   // Payment-provider callbacks belong to the workflow (/webhooks); never let them write to the original database here.

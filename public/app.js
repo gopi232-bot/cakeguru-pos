@@ -9,7 +9,16 @@ const workflowUI=INTEGRATED?await import('./dashboard-workflows.js'):null;
 // go through the workflows (the server refuses them here too). These screens and buttons would only be refused.
 const INTEGRATED_HIDDEN=['inventory','giftcards','expenses','eod'];
 const INTEGRATED_TX_BUTTONS='#wo-new, #wo-gen, #pr-gen, #ac-credit, #ac-pay, [data-invcredit], [data-stock], #cd-wallet, #cd-order, [data-link]';
-if(INTEGRATED)new MutationObserver(()=>document.querySelectorAll(INTEGRATED_TX_BUTTONS).forEach(b=>b.remove())).observe(document.body,{childList:true,subtree:true});
+// After the H2 import the workflow HO & outlet menu and Roles & access are the only master; these screens become read-only.
+const INTEGRATED_MASTER_BUTTONS='#pd-new, #pd-newb, #pe-save, #ol-new, #oe-save, #oe-addr, #om-save, #om-bulk, #sf-new, #se-save';
+let masterLocked=false;
+if(INTEGRATED)fetch('/integration/status').then(r=>r.json()).then(s=>{masterLocked=!!s.masterLocked;}).catch(()=>{});
+if(INTEGRATED)new MutationObserver(()=>{
+  document.querySelectorAll(INTEGRATED_TX_BUTTONS+(masterLocked?', '+INTEGRATED_MASTER_BUTTONS:'')).forEach(b=>b.remove());
+  const main=document.querySelector('main');
+  if(masterLocked&&main&&/^#\/(products|outlets|staff)/.test(location.hash)&&!main.querySelector('.master-note'))
+    main.insertAdjacentHTML('afterbegin','<div class="card master-note">📖 Earlier menu, outlets and staff, read-only here. Change products and prices in <strong>HO &amp; outlet menu</strong>, and staff in <strong>Roles &amp; access</strong>.</div>');
+}).observe(document.body,{childList:true,subtree:true});
 
 // ---------- Utilities ----------
 const $ = (sel, el = document) => el.querySelector(sel);
