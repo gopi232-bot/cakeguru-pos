@@ -90,6 +90,13 @@ test('PostgreSQL workflows preserve money, stock and outlet permissions', {timeo
       assert.ok((await db.pool.query('SELECT cancelled_at FROM invoices WHERE id=$1',[issued.id])).rows[0].cancelled_at);
       const refund=await invoke(finance,'refund',{amountCents:500,reason:'Spoilage allowance'},q.id);assert.equal(Number(refund.amount_cents),500);
     });
+    await t.test('a cake reaches the kitchen only after the whole advance asked for is paid (R13, R15)',async()=>{
+      const o=(await quote(biller,'cake',100000)).order;
+      await invoke(cashier,'collect',{methods:[{method:'cash',amountCents:60000}]},o.id);
+      await assert.rejects(invoke(icing,'prepare',{state:'inprogress'},o.id),/Advance must/,'part of the advance is not enough, even above 25%');
+      await invoke(cashier,'collect',{methods:[{method:'upi',amountCents:40000}]},o.id);
+      await invoke(icing,'prepare',{state:'inprogress'},o.id);
+    });
     await t.test('cake advance estimate has no payment effect; 25% minimum and actual-weight billing reuse advance',async()=>{
       await assert.rejects(quote(biller,'cake',49999),/at least 25%/);
       const cakeQuote=await quote(biller,'cake',50000);const o=cakeQuote.order;

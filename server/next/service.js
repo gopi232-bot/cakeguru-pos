@@ -215,7 +215,7 @@ export function createService(db) {
           await c.query('UPDATE order_lines SET stock_milli=0 WHERE id=$1',[l.id]);
         }
       }
-      if(!invoice&&already+amount>=Math.ceil(Number(o.estimated_cents)/4)) await c.query("UPDATE orders SET state='confirmed' WHERE id=$1",[o.id]);
+      if(!invoice&&already+amount>=Math.max(Math.ceil(Number(o.estimated_cents)/4),Number(o.agreed_advance_cents||0))) await c.query("UPDATE orders SET state='confirmed' WHERE id=$1",[o.id]);
       if(o.whatsapp_opt_in) {
         const lines=(await c.query('SELECT name,qty_milli,unit,rate_cents,total_cents FROM order_lines WHERE order_id=$1 ORDER BY id',[o.id])).rows;
         await c.query('INSERT INTO outbox(order_id,kind,payload) VALUES($1,$2,$3)',[o.id,'order-form',JSON.stringify({receiptId:receipt.id,orderId:o.id,collectedCents:already+amount,estimateCents:o.estimated_cents,customerLabel:o.customer_label,deliveryDate:o.delivery_date,details:o.details,lines})]);
