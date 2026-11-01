@@ -139,7 +139,7 @@ async function withOverride(fn, pin) {
 }
 
 // ---------- Payment requests ----------
-const depositDue = o => Math.max(0, round2(o.total * (Number(S.settings.deposit_required_pct) || 0) / 100 - o.paid));
+const depositDue = o => Math.max(0, round2(Math.max(o.total * (Number(S.settings.deposit_required_pct) || 0) / 100, Number(o.advance_due) || 0) - o.paid));
 
 function requestPayment(o) {
   return new Promise(resolve => {
@@ -850,7 +850,9 @@ function pickCustomer() {
 // ---------- Cake order form: shared bits ----------
 // Cake orders go straight to the kitchen: Waiting → Being made (a chef picked it up or was assigned) → Ready (prepared) → Fulfilled (delivered).
 const CAKE_STAGE = { punched: 'Waiting in kitchen', inprocess: 'Being made' };
-const stageBadge = o => (o.stage && ['open', 'quote'].includes(o.status) ? `<span class="badge stage-${o.stage}">${CAKE_STAGE[o.stage]}</span>` : '');
+// A booked cake that is still a quote hasn't reached the kitchen: it waits for its advance at the cashier.
+const stageBadge = o => (!o.stage ? '' : o.status === 'quote' ? '<span class="badge due">Waiting for advance</span>'
+  : o.status === 'open' ? `<span class="badge stage-${o.stage}">${CAKE_STAGE[o.stage]}</span>` : '');
 const ADDON_CHARGE = { fixed: 'Fixed charge', per_unit: 'Per unit of cake', dynamic: 'Price typed at order' };
 const fmtQty = n => String(Math.round(Number(n) * 1000) / 1000);
 // "4:30 pm" from "16:30"; anything else (an old pickup window) as it is.
@@ -1199,7 +1201,7 @@ const markPrinted = ids => ids.forEach(id => api(`/orders/${id}/printed`, { meth
 
 function orderFormHtml(o) {
   return `<div class="doc page">
-    <div class="doc-head">${shopHead()}<div class="doc-meta"><div class="doc-title">${o.status === 'quote' ? 'QUOTE' : 'ORDER'} #${o.id}</div>
+    <div class="doc-head">${shopHead()}<div class="doc-meta"><div class="doc-title">${o.status === 'quote' ? (o.advance_due ? 'ADVANCE PAYMENT SLIP' : 'QUOTE') : 'ORDER'} #${o.id}</div>
       <div>${fulfilLine(o)}</div>${o.delivery_address ? `<div>${esc(o.delivery_address)}</div>` : ''}
       <div>Taken ${esc(fmtDateTime(o.created_at))}${o.order_taken_by || o.taken_by ? ` by ${esc(o.order_taken_by || o.taken_by)}` : ''}</div></div></div>
     <div class="doc-cust"><strong>${esc(o.customer_name || 'Walk-in')}</strong> ${esc(o.customer_phone || '')} ${esc(o.customer_email || '')}
@@ -1209,6 +1211,7 @@ function orderFormHtml(o) {
     ${o.items.map(i => `<tr><td><strong>${esc(i.name)}</strong>${cakeSpecLines(i.details, 'guest').map(([k, v]) => `<div class="spec">${esc(k)}: ${esc(v)}</div>`).join('')}</td>
       <td class="num">${i.qty}</td><td class="num">${money(i.unit_price)}</td><td class="num">${money(i.line_total)}</td></tr>`).join('')}
     </tbody></table>
+    ${o.status === 'quote' && depositDue(o) > 0 ? `<div class="doc-notes"><strong>Advance to pay at the cashier: ${money(depositDue(o))}</strong><br>Quote order #${o.id}. The cake is made once the advance is paid.</div>` : ''}
     ${totalsTable(o)}
     ${o.notes ? `<div class="doc-notes"><strong>Notes:</strong> ${esc(o.notes)}</div>` : ''}
     <div class="doc-foot">${esc(S.settings.receipt_footer || '')}</div>
@@ -1286,6 +1289,18 @@ async function printOrders(ids, kind) {
     printHtml(html);
     if (kind === 'receipt') markPrinted(orders.filter(x => !(x.bill_prints > 0)).map(o => o.id));
   } catch (e) { fail(e); }
+}
+
+// The cashier collects a booked cake's advance; once it is paid the order is confirmed and goes to the kitchen.
+async function collectAdvance(o) {
+  const pays = await payModal({ title: `Advance · cake order #${o.id}`, due: depositDue(o), minimum: 0.01 });
+  if (!pays) return false;
+  try {
+    const after = await api(`/orders/${o.id}/payments`, { method: 'POST', body: { payments: pays, taken_by: staff() } });
+    toast(after.status === 'open' ? `✅ Advance received. Cake #${o.id} is confirmed and sent to the kitchen` : `Payment recorded. ${money(depositDue(after))} more is needed before it goes to the kitchen`);
+    printOrders([o.id], 'receipt');
+    return true;
+  } catch (e) { fail(e); return false; }
 }
 
 // ---------- Cake settlement ----------
@@ -1598,6 +1613,11 @@ views.today = async main => {
       <div class="card kpi"><div class="v">${counts.fulfilled}</div><div class="l">Handed over</div></div>
       <div class="card kpi"><div class="v">${money(dueTotal)}</div><div class="l">Balance to collect</div></div>
     </div>
+    ${d.awaiting?.length ? `<div class="spacer"></div><div class="card"><h2>💳 Waiting for advance at the cashier (${d.awaiting.length})</h2>
+      <p class="small muted">Cake orders booked by the biller. They go to the kitchen once the advance is collected.</p>
+      <div class="table-wrap"><table class="table">${d.awaiting.map(o => `<tr data-await="${o.id}"><td><strong>#${o.id}</strong></td><td>${esc(o.customer_name || '')} <span class="muted small">${esc(o.customer_phone || '')}</span><div class="small muted">${esc(o.summary || '')}</div></td>
+        <td class="small">Due ${esc(fmtDate(o.pickup_date))} ${esc(o.pickup_window || '')}</td><td class="num">Advance <strong>${money(depositDue(o))}</strong><div class="small muted">of ${money(o.total)}</div></td>
+        <td class="right nowrap"><button class="btn sm" data-await-open>Open</button> <button class="btn sm primary" data-collect>Collect advance</button></td></tr>`).join('')}</table></div></div>` : ''}
     <div class="spacer"></div>
     <div class="toolbar">
       <div class="tabs">${['all', 'open', 'ready', 'fulfilled'].map(f => `<button class="tab ${todayState.filter === f ? 'active' : ''}" data-filter="${f}">${f === 'all' ? 'All' : STATUS_LABEL[f]} (${counts[f]})</button>`).join('')}</div>
@@ -1630,6 +1650,13 @@ views.today = async main => {
     if (b.dataset.day !== undefined) { todayState.date = b.dataset.day === '0' ? todayStr() : addDays(todayState.date, Number(b.dataset.day)); return go(); }
     if (b.dataset.filter) { todayState.filter = b.dataset.filter; return go(); }
     if (b.dataset.bulk) return printOrders(list.map(o => o.id), b.dataset.bulk);
+    const aw = e.target.closest('[data-await]');
+    if (aw) {
+      const o = d.awaiting.find(x => x.id === Number(aw.dataset.await));
+      if (b.dataset.awaitOpen !== undefined) return openOrder(o.id, go);
+      if (b.dataset.collect !== undefined) { if (await collectAdvance(o)) go(); }
+      return;
+    }
     const card = e.target.closest('.pickup');
     if (!card) return;
     const o = d.orders.find(x => x.id === Number(card.dataset.id));
@@ -5094,8 +5121,7 @@ views.cakeorder = async (main, [editId] = []) => {
           <label class="field" id="co-ref-w" hidden>Staff mobile *<input id="co-ref" inputmode="tel" maxlength="16"></label>`}
         <div id="co-totals"></div>
         ${order ? `<div class="small muted">Paid so far ${money(order.paid)}. Take more payments on the order.</div>` : `
-        <div class="field">Payment type<div class="chips" id="co-pay">${METHODS.filter(([k]) => k !== 'other').map(([k, l]) => `<button type="button" class="chip ${k === st.pay ? 'sel' : ''}" data-pay="${k}">${l}</button>`).join('')}</div></div>
-        <label class="field">Advance payment<input id="co-adv" type="number" min="0" step="1" inputmode="decimal" placeholder="0"></label>`}
+        <label class="field">Advance to collect at the cashier<input id="co-adv" type="number" min="0" step="1" inputmode="decimal" placeholder="0"></label>`}
         <div id="co-bal"></div>
         <label class="field">Remarks<textarea id="co-remarks" rows="2" maxlength="500">${esc(order?.notes)}</textarea></label>
         <div class="row"><a class="btn" href="${order ? '#/orders' : '#/pos'}">Cancel</a><button class="btn primary big grow" id="co-place">${order ? 'Save changes' : 'Place order'}</button></div>
@@ -5165,8 +5191,8 @@ views.cakeorder = async (main, [editId] = []) => {
     const pct = Number(S.settings.deposit_required_pct) || 0;
     if (order) { $('#co-bal', main).innerHTML = `<div class="line"><span>Balance due</span><strong>${money(Math.max(0, t.total - order.paid))}</strong></div>`; return; }
     const adv = Math.max(0, Number(val('co-adv')) || 0);
-    $('#co-bal', main).innerHTML = `<div class="line"><span>Balance due</span><strong>${money(Math.max(0, t.total - adv))}</strong></div>
-      ${pct && t.total ? `<div class="small muted">${pct}% advance confirms the order: ${money(round2(t.total * pct / 100))}</div>` : ''}`;
+    $('#co-bal', main).innerHTML = `<div class="line"><span>Balance at pickup</span><strong>${money(Math.max(0, t.total - adv))}</strong></div>
+      <div class="small muted">The guest pays the advance at the cashier. The order goes to the kitchen once it is paid${pct && t.total ? ` (at least ${pct}%: ${money(round2(t.total * pct / 100))})` : ''}.</div>`;
   };
   const paintRows = () => {
     // Update amounts in place so typing in a quantity keeps its focus.
@@ -5310,7 +5336,10 @@ views.cakeorder = async (main, [editId] = []) => {
       const save = p => api(order ? `/cake-orders/${order.id}` : '/cake-orders', { method: order ? 'PUT' : 'POST', body: { ...b, override_pin: p } });
       const o = await withOverride(save, pin);
       if (!o) return;
-      toast(order ? `Order #${o.id} updated` : `Cake order #${o.id} placed${o.status === 'quote' ? ' as a quote' : ''}`);
+      if (!order && o.status === 'quote') {
+        toast(`Cake order #${o.id} saved. The guest pays ${money(depositDue(o))} at the cashier; then it goes to the kitchen`);
+        printOrders([o.id], 'form');   // the advance payment slip the guest takes to the cashier
+      } else toast(order ? `Order #${o.id} updated` : `Cake order #${o.id} placed`);
       location.hash = '#/orders';
       openOrder(o.id);
     } catch (er) { fail(er); } finally { busy = false; const p = $('#co-place', main); if (p) p.disabled = false; }

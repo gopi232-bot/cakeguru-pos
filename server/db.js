@@ -1048,6 +1048,8 @@ addColumn('orders', 'recipient_phone', 'TEXT');
 addColumn('orders', 'delivery_note', 'TEXT');
 // The chef making a cake: they pick it up themselves, or a manager assigns it.
 addColumn('orders', 'chef_id', 'INTEGER');
+// The advance agreed when a cake order is booked; the cashier collects it, and only then does it go to the kitchen.
+addColumn('orders', 'advance_due', 'REAL');
 addColumn('orders', 'chef', 'TEXT');
 addColumn('orders', 'chef_at', 'TEXT');
 // Bills: walk-in totals rounded to the rupee (the difference kept as round_off), and how often the bill was printed,

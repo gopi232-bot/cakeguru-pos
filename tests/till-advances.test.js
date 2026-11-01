@@ -55,6 +55,19 @@ test('Z report shows advances apart from sales and still counts their cash in th
     const when = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
     const booked = await call('POST', '/api/cake-orders', { guest_name: 'Synthetic guest', guest_phone: '9000000002', date: when, time: '17:00', order_taken_by: me,
       flavours: [{ flavour_id: flav, qty: 2, uom: 'kg' }], cake_type: 'Eggless', message: 'Synthetic message', addons: [{ addon_id: fondant }], advance: 1000, pay_method: 'cash' });
+    // Booking takes no money: the order waits for the cashier and is not in the kitchen yet.
+    assert.equal(booked.status, 'quote');
+    assert.equal(booked.paid, 0);
+    assert.equal(booked.advance_due, 1000);
+    const inKitchen = id => !!db.prepare("SELECT 1 FROM orders WHERE id = ? AND stage IN ('punched','inprocess') AND status = 'open'").get(id);   // the kitchen board's rule
+    assert.ok(!inKitchen(booked.id));
+    assert.ok((await call('GET', '/api/today')).awaiting.some(a => a.id === booked.id));
+    const part = await call('POST', `/api/orders/${booked.id}/payments`, { payments: [{ method: 'upi', amount: 600 }] });
+    assert.equal(part.status, 'quote');   // 600 is over 25% but short of the agreed 1000
+    const paidUp = await call('POST', `/api/orders/${booked.id}/payments`, { payments: [{ method: 'cash', amount: 400 }] });
+    assert.equal(paidUp.status, 'open');
+    assert.ok(inKitchen(booked.id));
+    assert.ok(!(await call('GET', '/api/today')).awaiting.some(a => a.id === booked.id));
     db.prepare('UPDATE cake_flavours SET price = 1500 WHERE id = ?').run(flav);   // a later price change must not reprice the booked cake
     const settled = await call('POST', `/api/cake-orders/${booked.id}/settle`, { weights: [2.3], addons: [{ addon_id: topper, qty: 1 }] });
     const cakeLine = settled.items.find(i => i.details?.kind === 'cake');

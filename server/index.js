@@ -1998,16 +1998,17 @@ app.post('/api/cake-orders', h(req => {
   const b = req.body || {};
   const f = cakeOrderFields(b);
   const items = cakeItems(b);
+  // The biller agrees the advance; nothing is paid here. The order waits as a quote until the cashier collects it,
+  // then confirmIfDeposited moves it to the kitchen. A manager's PIN can still confirm it without the advance.
   const advance = round2(b.advance || 0);
   need(advance >= 0, "The advance can't be negative");
-  const payments = advance > 0 ? [{ amount: advance, method: ['cash', 'card', 'upi', 'other'].includes(b.pay_method) ? b.pay_method : 'cash' }] : [];
   return loadOrder(tx(() => {
     const id = createOrder({
       type: 'order', customer_id: cakeCustomer(f), items, fulfillment: f.fulfillment, pickup_date: b.date, pickup_window: b.time,
       delivery_address: f.address, delivery_charge: b.packing_charge, discount_code: b.discount_code, discount_ref: b.discount_ref,
-      payments, notes: f.remarks, taken_by: b.taken_by, override_pin: b.override_pin, outlet_id: b.outlet_id,
+      payments: [], as_quote: advance > 0 && !b.override_pin, notes: f.remarks, taken_by: b.taken_by, override_pin: b.override_pin, outlet_id: b.outlet_id,
     }, { cake: true });
-    db.prepare("UPDATE orders SET stage = 'punched' WHERE id = ?").run(id);
+    db.prepare("UPDATE orders SET stage = 'punched', advance_due = ? WHERE id = ?").run(advance || null, id);
     cakeExtras.run(f.kitchen_by, f.taken_by, f.recipient_name, f.recipient_phone, f.delivery_note, id);
     return id;
   }));
@@ -2469,7 +2470,9 @@ app.get('/api/today', h(req => {
     WHERE type = 'sale' AND status != 'cancelled' AND date(created_at) = ? AND outlet_id = ?`).get(date, requestContext().outletId);
   const taken = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS total FROM orders
     WHERE type != 'sale' AND status NOT IN ('cancelled','quote') AND date(created_at) = ? AND outlet_id = ?`).get(date, requestContext().outletId);
-  return { date, orders, sales, taken };
+  // Cake orders booked here and waiting for the cashier to collect the advance before they go to the kitchen.
+  const awaiting = db.prepare(`${orderListSql} WHERE o.status = 'quote' AND o.stage IS NOT NULL AND o.outlet_id = ? ORDER BY o.id DESC LIMIT 30`).all(requestContext().outletId);
+  return { date, orders, sales, taken, awaiting };
 }));
 
 app.get('/api/orders/:id', h(req => ({ ...loadOrder(req.params.id),
@@ -2584,7 +2587,7 @@ app.post('/api/orders/:id/payments', h(req => {
 // A quote becomes a real order as soon as its deposit reaches the threshold.
 function confirmIfDeposited(orderId) {
   const pct = Number(getSettings().deposit_required_pct) || 0;
-  const r = db.prepare(`UPDATE orders SET status = 'open' WHERE id = ? AND status = 'quote' AND paid >= ROUND(total * ? / 100, 2) - 0.001`).run(orderId, pct);
+  const r = db.prepare(`UPDATE orders SET status = 'open' WHERE id = ? AND status = 'quote' AND paid >= MAX(ROUND(total * ? / 100, 2), COALESCE(advance_due, 0)) - 0.001`).run(orderId, pct);
   if (r.changes) notify(orderId, 'confirmed');
 }
 
