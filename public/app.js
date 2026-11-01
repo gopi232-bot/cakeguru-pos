@@ -567,8 +567,13 @@ function navItems() {
     .filter(n => (n.workflow?workflowUI.workflowAllowed(n,S.user):!S.user?.workflow_only&&!(INTEGRATED&&INTEGRATED_HIDDEN.includes(n.view))&&can(n.perm)) && (DASH || !n.at || (n.at === 'kitchen') === atKitchen())
       && (!n.multi || S.multi) && (!n.multiOrAdmin || S.multi || can('admin')));
 }
-// Dashboard menu headings; a screen not listed here stays at the top level (Home).
-const NAV_GROUPS = [
+// Menu headings for each app; a screen not listed here stays at the top level (Home, Today, New Sale).
+const POS_NAV_GROUPS = [
+  { id: 'orders', icon: '📋', label: 'Orders', views: ['cakeorder', 'orders', 'customers', 'giftcards'] },
+  { id: 'kitchen', icon: '👩‍🍳', label: 'Kitchen', views: ['production', 'cakekitchen', 'kots', 'dispatch'] },
+  { id: 'stock', icon: '📦', label: 'Stock & expenses', views: ['stock', 'indents', 'expenses'] },
+];
+const DASH_NAV_GROUPS = [
   { id: 'work', icon: '🧑‍🍳', label: 'My work', views: ['workflow-today', 'workflow-sale', 'workflow-cake', 'workflow-cashier', 'workflow-finance', 'workflow-production', 'workflow-purchasing', 'workflow-icing', 'workflow-receipt'] },
   { id: 'sales', icon: '🧾', label: 'Sales', views: ['orders', 'workflow-office', 'customers', 'giftcards', 'expenses', 'wholesale'] },
   { id: 'menu', icon: '🥐', label: 'Menu & stock', views: ['products', 'cakemenu', 'workflow-catalog', 'inventory', 'workflow-approvals'] },
@@ -580,7 +585,7 @@ function paintNav() {
   const other = INTEGRATED?'':DASH ? (can('sell') ? '<a href="/" class="nav-switch">🛒 <span>Open the POS</span></a>' : '')
     : (S.user?.can_dashboard ? '<a href="/dashboard" class="nav-switch">📊 <span>Dashboard</span></a>' : '');
   const items = navItems(), link = n => `<a href="${n.href || `#/${n.view}`}" data-view="${n.view}">${n.icon} <span>${esc(n.label)}</span></a>`;
-  if (!DASH) { $('#nav').innerHTML = items.map(link).join('') + other; syncNav(); return; }
+  const NAV_GROUPS = DASH ? DASH_NAV_GROUPS : POS_NAV_GROUPS;
   const grouped = new Set(NAV_GROUPS.flatMap(g => g.views));
   // A heading with a single screen would only add a click, so that screen is shown on its own.
   $('#nav').innerHTML = items.filter(n => !grouped.has(n.view)).map(link).join('') + NAV_GROUPS.map(g => {

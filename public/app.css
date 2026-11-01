@@ -1,4 +1,7 @@
+/* BakeWise wordmark font: Bricolage Grotesque (SIL Open Font Licence, brand/fonts/OFL.txt), kept here so it works offline. */
+@font-face { font-family: 'Bricolage Grotesque'; src: url('/brand/fonts/bricolage-grotesque.woff2') format('woff2'); font-weight: 200 800; font-display: swap; }
 :root {
+  --font-brand: 'Bricolage Grotesque', system-ui, sans-serif;
   color-scheme: light dark;
   /* BakeWise POS: teal #005954 and gold #d6b469, the colours of the bun logo's glasses and sparkles */
   --bg: #f6f3ea;
@@ -43,12 +46,13 @@ a { color: var(--brand); }
   width: 210px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--line);
   display: flex; flex-direction: column; height: 100vh; position: sticky; top: 0;
 }
-.brand { display: flex; align-items: center; gap: 10px; padding: 18px 16px; font-weight: 700; font-size: 1.1rem; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 14px 16px 10px; font-weight: 700; font-size: 1.1rem; }
 .logo { width: 40px; height: 40px; flex-shrink: 0; }
 .brand-text { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
-.wordmark { color: var(--brand); font-weight: 800; }
+.wordmark, .lock-brand { font-family: var(--font-brand); font-weight: 800; letter-spacing: -.035em; color: var(--brand); }
+.wordmark { font-size: 1.15rem; white-space: nowrap; }
 .wordmark b, .lock-brand b { color: var(--accent); }
-.pos-tag { display: inline-block; font-size: .62em; font-weight: 800; letter-spacing: .04em; color: var(--brand-ink); background: var(--brand); border-radius: 6px; padding: 2px 6px; vertical-align: middle; }
+.pos-tag { display: inline-block; font-size: .5em; font-weight: 700; letter-spacing: .08em; position: relative; top: -.15em; margin-left: 2px; color: var(--brand-ink); background: var(--brand); border-radius: 6px; padding: 2px 6px; vertical-align: middle; }
 #brand-name { font-size: .78rem; font-weight: 500; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 nav a {
   display: flex; gap: 10px; align-items: center; padding: 11px 16px; margin: 2px 8px; border-radius: 10px;
@@ -56,12 +60,11 @@ nav a {
 }
 nav a:hover { background: var(--bg); }
 nav a.active { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
-/* Dashboard menu: headings that open one at a time; the menu scrolls on its own if a short screen still needs it. */
-body[data-app="dash"] #nav { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; }
-body[data-app="dash"] .brand { padding: 14px 16px 10px; }
-body[data-app="dash"] nav a { padding: 8px 14px; }
+/* Menu: headings that open one at a time; the menu scrolls on its own if a short screen still needs it. */
+#nav { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 4px; }
+#nav a { padding: 7px 14px; }
 .nav-head {
-  display: flex; gap: 10px; align-items: center; width: calc(100% - 16px); margin: 2px 8px; padding: 8px 14px; border: 0; border-radius: 10px;
+  display: flex; gap: 10px; align-items: center; width: calc(100% - 16px); margin: 2px 8px; padding: 7px 14px; border: 0; border-radius: 10px;
   background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
 }
 .nav-head:hover { background: var(--bg); }
@@ -71,8 +74,7 @@ body[data-app="dash"] nav a { padding: 8px 14px; }
 .nav-group.has-active > .nav-head { color: var(--brand); font-weight: 600; }
 .nav-sub { display: none; margin: 0 0 4px 22px; border-left: 1px solid var(--line); }
 .nav-group.open > .nav-sub { display: block; }
-.nav-sub a { padding: 6px 12px; margin: 1px 8px 1px 6px; font-size: .94rem; }
-body[data-app="dash"] .user-box { margin-top: 8px; }
+.nav-sub a { padding: 5px 12px; margin: 1px 8px 1px 6px; font-size: .94rem; }
 .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100vh; }
 main { flex: 1; min-width: 0; min-height: 0; padding: 22px 26px; overflow: auto; }
 
@@ -81,10 +83,10 @@ main { flex: 1; min-width: 0; min-height: 0; padding: 22px 26px; overflow: auto;
   .sidebar { width: 100%; height: auto; position: static; flex-direction: row; overflow-x: auto; }
   .brand { display: none; }
   nav { display: flex; }
-  body[data-app="dash"] #nav { overflow: visible; }
-  .nav-group, .nav-group .nav-sub { display: contents; }
+  #nav { overflow: visible; }
+  .nav-group, .nav-group .nav-sub, .nav-group.open > .nav-sub { display: contents; }
   .nav-head { display: none; }
-  nav a, body[data-app="dash"] nav a, .nav-sub a { white-space: nowrap; padding: 10px 12px; margin: 2px 4px; font-size: inherit; }
+  nav a, #nav a, .nav-sub a { white-space: nowrap; padding: 10px 12px; margin: 2px 4px; font-size: inherit; }
   nav a span { display: none; }
   .main-col { height: auto; }
   main { padding: 16px; }
@@ -212,7 +214,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .alert-list li.due { border-left-color: var(--bad); }
 .alert-list li.low, .alert-list li.open { border-left-color: var(--warn); }
 .bar-labels { display: flex; justify-content: space-around; margin-top: 4px; }
-.nav-switch { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 12px !important; }
+.nav-switch { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 8px !important; }
 .totp-setup { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
 .totp-qr { width: 180px; height: 180px; background: #fff; padding: 6px; border-radius: 8px; }
 .totp-qr svg { width: 100%; height: 100%; }
@@ -429,7 +431,7 @@ body.locked .sidebar, body.locked .main-col { visibility: hidden; }
 .lock-logo { display: block; width: 132px; height: 132px; margin: -6px auto 2px; animation: bw-bob 3.2s ease-in-out infinite; }
 @keyframes bw-bob { 50% { transform: translateY(-5px) rotate(-2deg); } }
 @media (prefers-reduced-motion: reduce) { .lock-logo { animation: none; } }
-.lock-brand { font-size: 1.7rem; font-weight: 800; color: var(--brand); }
+.lock-brand { font-size: 2.1rem; line-height: 1.1; }
 .lock-shop { color: var(--muted); font-size: .92rem; margin: 2px 0 6px; min-height: 1em; }
 .lock-msg { margin: 10px 0 6px; color: var(--muted); min-height: 1.5em; }
 .lock-msg.bad { color: var(--bad); font-weight: 600; }
@@ -447,8 +449,8 @@ body.locked .sidebar, body.locked .main-col { visibility: hidden; }
 .clock-panel { margin-top: 14px; padding: 12px; border: 1.5px solid var(--brand); border-radius: 12px; background: var(--brand-soft); }
 .lock-warn { margin: 14px 0 0; font-size: .85rem; color: var(--warn); }
 
-.user-box { margin: auto 10px 12px; }
-.user-chip { border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: grid; gap: 8px; background: var(--bg); }
+.user-box { margin: auto 10px 8px; }
+.user-chip { border: 1px solid var(--line); border-radius: 12px; padding: 8px; display: grid; gap: 6px; background: var(--bg); }
 .user-name { display: flex; flex-direction: column; }
 .user-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 @media (max-width: 900px) {

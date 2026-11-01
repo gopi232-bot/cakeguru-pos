@@ -1,9 +1,9 @@
 // Service worker for the installable apps. It only keeps the app shell (pages, scripts, styles, icons) so
 // the apps open quickly and show a friendly page when there is no connection. Business data (/api, /pay,
 // /uploads) always comes from the server and is never cached.
-const VERSION = 'cg-v23-bakewise';
+const VERSION = 'cg-v24-bakewise-font';
 const SHELL = ['/', '/dashboard', '/shop', '/portal', '/offline.html', '/app.js', '/app.css', '/shop.js', '/shop.css', '/portal.js', '/site.css',
-  '/icons/staff-192.png', '/icons/shop-192.png', '/icons/portal-192.png'];
+  '/icons/staff-192.png', '/icons/shop-192.png', '/icons/portal-192.png', '/brand/bakewise-mark.svg', '/brand/fonts/bricolage-grotesque.woff2'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
