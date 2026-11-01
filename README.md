@@ -1,7 +1,5 @@
 # Cake Guru POS
 
-**Updated local workflow application:** http://127.0.0.1:3100 implements the biller/cashier, combined-role, cake/icing, recipe/stock, Finance/day-end and privacy workflows, with PDF/provider adapters. Run `npm run dev:next` after starting and migrating the local database. Providers are disabled by default; image uploads are excluded. See [startup/runbook](docs/local-development-runbook.md) and [verified sprint status and remaining release work](docs/sprint-execution-status.md). It is not a full legacy replacement or an enterprise-certified release. The original application below remains separate.
-
 Point of sale and order management for a bakery: walk-in sales, future orders with custom cakes, pickup and delivery handover, production lists, wholesale standing orders, and loyalty.
 
 ## Run it
@@ -19,10 +17,10 @@ Give the owner a dashboard sign-in once: sign in to the POS with the Owner PIN, 
 
 The first start creates `data/cakeguru.db` with demo products, cake options, customers and wholesale accounts. Delete that file to start over.
 
-**Demo bakery for prospects:** "Sunrise Bakes" is a made-up bakery with three outlets, two weeks of sales, cake orders, kitchen stock and purchasing, kept in `data/demo/` and the `bakewise_demo` PostgreSQL schema. It never opens the shop's own data.
+**Demo bakery for prospects:** "Sunrise Bakes" is a made-up bakery with three outlets, two weeks of sales, cake orders, kitchen stock and purchasing, kept in `data/demo/`. It never opens the shop's own data.
 
 - `npm run demo:reset` (or double-click **`Reset demo.cmd`**) rebuilds it from scratch with today's dates. Do this before every demo.
-- `npm run demo` runs it: the till on http://localhost:3300 and the owner dashboard on http://localhost:3310/dashboard. The logins for each role are in `data/demo/DEMO-LOGINS.txt`.
+- `npm run demo` runs it: the till on http://localhost:3300 and the owner dashboard on http://localhost:3300/dashboard. The logins for each role are in `data/demo/DEMO-LOGINS.txt`.
 - **Online (free):** double-click **`Start demo.cmd`**. It runs the demo bakery behind a temporary Cloudflare link, copies the shop link and opens it. The link changes each time and works until you press Enter in that window. It needs `cloudflared` (`winget install --id Cloudflare.cloudflared`).
 
 **WhatsApp updates:** order confirmed, payment link, payment received, ready and a reminder the day before, sent through the official WhatsApp Cloud API to customers who agreed. Set up in Settings → WhatsApp updates; templates and steps in [docs/WHATSAPP.md](docs/WHATSAPP.md).
@@ -289,4 +287,5 @@ On an existing database, the old manager PIN becomes the Owner's PIN. Change it 
 - `server/backup.js`, `scripts/`: backups, restore and device codes
 - `Dockerfile`, `deploy/`: hosting configs (see `docs/DEPLOY.md`)
 - `public/`: the app (plain HTML, CSS and JS, no build step)
-- `docs/bakesmart-feature-report.md`: research and the build roadmap
+- `docs/business-rules.md`: the business rules the till follows
+- `docs/manuals/`: design document, admin and user guides, go-live checklist

@@ -3,22 +3,6 @@
 // and the dashboard (/dashboard, owners, managers and the office, password sign-in from anywhere).
 const APP = document.body.dataset.app === 'dash' ? 'dash' : 'pos';
 const DASH = APP === 'dash';
-const INTEGRATED=document.body.dataset.workflows==='true';
-const workflowUI=INTEGRATED?await import('./dashboard-workflows.js'):null;
-// With the workflows integrated, the original screens are configuration and history: money, stock and new transactions
-// go through the workflows (the server refuses them here too). These screens and buttons would only be refused.
-const INTEGRATED_HIDDEN=['inventory','giftcards','expenses','eod'];
-const INTEGRATED_TX_BUTTONS='#wo-new, #wo-gen, #pr-gen, #ac-credit, #ac-pay, [data-invcredit], [data-stock], #cd-wallet, #cd-order, [data-link]';
-// After the H2 import the workflow HO & outlet menu and Roles & access are the only master; these screens become read-only.
-const INTEGRATED_MASTER_BUTTONS='#pd-new, #pd-newb, #pe-save, #ol-new, #oe-save, #oe-addr, #om-save, #om-bulk, #sf-new, #se-save';
-let masterLocked=false;
-if(INTEGRATED)fetch('/integration/status').then(r=>r.json()).then(s=>{masterLocked=!!s.masterLocked;}).catch(()=>{});
-if(INTEGRATED)new MutationObserver(()=>{
-  document.querySelectorAll(INTEGRATED_TX_BUTTONS+(masterLocked?', '+INTEGRATED_MASTER_BUTTONS:'')).forEach(b=>b.remove());
-  const main=document.querySelector('main');
-  if(masterLocked&&main&&/^#\/(products|outlets|staff)/.test(location.hash)&&!main.querySelector('.master-note'))
-    main.insertAdjacentHTML('afterbegin','<div class="card master-note">📖 Earlier menu, outlets and staff, read-only here. Change products and prices in <strong>HO &amp; outlet menu</strong>, and staff in <strong>Roles &amp; access</strong>.</div>');
-}).observe(document.body,{childList:true,subtree:true});
 
 // ---------- Utilities ----------
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -27,7 +11,6 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const round2 = n => Math.round((Number(n) || 0) * 100) / 100;
 
 async function api(path, { method = 'GET', body, approve = true, managerPin } = {}) {
-  if(workflowUI){const result=await workflowUI.integratedAuth(path,{method,body});if(result.handled)return result.value;}
   const headers = { 'x-cg-app': APP };
   if (body) headers['Content-Type'] = 'application/json';
   if (managerPin) headers['x-manager-pin'] = managerPin;
@@ -360,7 +343,7 @@ function dashLogin(el, message = '') {
     ${brandHead('Dashboard')}
     <div class="lock-msg" id="dl-msg">${esc(message || 'Sign in')}</div>
     <form class="form" id="dl-form">
-      <label class="field full">${INTEGRATED?'Staff login / email / mobile':'Email or mobile number'}<input id="dl-login" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+      <label class="field full">Email or mobile number<input id="dl-login" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
       <label class="field full">Password<input id="dl-pass" type="password" autocomplete="current-password" required></label>
       <label class="field full" id="dl-codewrap" hidden>6-digit code from your authenticator app<input id="dl-code" inputmode="numeric" autocomplete="one-time-code" maxlength="32"></label>
       <div class="lock-actions full"><button class="btn primary big" type="submit">Sign in</button></div>
@@ -381,7 +364,6 @@ function dashLogin(el, message = '') {
       msg(er.message, true);
     }
   };
-  if(INTEGRATED){$('#dl-codewrap').hidden=false;$('#dl-codewrap').firstChild.textContent='Authenticator / recovery code (if enabled)';}
   $('#dl-login').focus();
 }
 
@@ -403,7 +385,7 @@ function paintUserBox() {
         <button class="btn sm" id="ub-out" title="Sign out of the dashboard">↩ <span>Sign out</span></button>
       </div></div>`;
     $('#ub-out').onclick = () => lockTill('Signed out');
-    $('#ub-sec').onclick = u.integrated?()=>{location.hash='#/workflow-security';}:accountSecurity;
+    $('#ub-sec').onclick = accountSecurity;
     paintOutletChip();
     return;
   }
@@ -559,13 +541,12 @@ const NAV = [
   { view: 'staff', icon: '🧑‍🍳', label: 'Staff', perm: 'manage', app: 'dash' },
   { view: 'settings', icon: '⚙️', label: 'Business settings', perm: 'admin', app: 'dash' },
   { view: 'sod', perm: 'sell', app: 'pos', menu: 'none' },
-  ...(workflowUI?.workflowNav||[]),
 ];
 const atKitchen = () => S.outlets?.find(o => o.id === S.outletId)?.kind === 'kitchen';
-const viewAllowed = name => { const n = NAV.find(x => x.view === name); return !n || ((n.app === 'both' || n.app === APP) && (n.workflow?workflowUI.workflowAllowed(n,S.user):!S.user?.workflow_only&&!(INTEGRATED&&INTEGRATED_HIDDEN.includes(n.view))&&can(n.perm))); };
+const viewAllowed = name => { const n = NAV.find(x => x.view === name); return !n || ((n.app === 'both' || n.app === APP) && can(n.perm)); };
 function navItems() {
   return NAV.filter(n => (n.menu || n.app) === APP || (n.menu || n.app) === 'both')
-    .filter(n => (n.workflow?workflowUI.workflowAllowed(n,S.user):!S.user?.workflow_only&&!(INTEGRATED&&INTEGRATED_HIDDEN.includes(n.view))&&can(n.perm)) && (DASH || !n.at || (n.at === 'kitchen') === atKitchen())
+    .filter(n => can(n.perm) && (DASH || !n.at || (n.at === 'kitchen') === atKitchen())
       && (!n.multi || S.multi) && (!n.multiOrAdmin || S.multi || can('admin')));
 }
 // Menu headings for each app; a screen not listed here stays at the top level (Home, Today, New Sale).
@@ -575,15 +556,14 @@ const POS_NAV_GROUPS = [
   { id: 'stock', icon: '📦', label: 'Stock & expenses', views: ['stock', 'indents', 'expenses'] },
 ];
 const DASH_NAV_GROUPS = [
-  { id: 'work', icon: '🧑‍🍳', label: 'My work', views: ['workflow-today', 'workflow-sale', 'workflow-cake', 'workflow-cashier', 'workflow-finance', 'workflow-production', 'workflow-purchasing', 'workflow-icing', 'workflow-receipt'] },
-  { id: 'sales', icon: '🧾', label: 'Sales', views: ['orders', 'workflow-office', 'customers', 'giftcards', 'expenses', 'wholesale'] },
-  { id: 'menu', icon: '🥐', label: 'Menu & stock', views: ['products', 'cakemenu', 'workflow-catalog', 'inventory', 'workflow-approvals'] },
-  { id: 'people', icon: '🏬', label: 'Outlets & staff', views: ['outlets', 'workflow-locations', 'staff', 'workflow-access'] },
+  { id: 'sales', icon: '🧾', label: 'Sales', views: ['orders', 'customers', 'giftcards', 'expenses', 'wholesale'] },
+  { id: 'menu', icon: '🥐', label: 'Menu & stock', views: ['products', 'cakemenu', 'inventory'] },
+  { id: 'people', icon: '🏬', label: 'Outlets & staff', views: ['outlets', 'staff'] },
   { id: 'reports', icon: '📈', label: 'Reports', views: ['reports', 'eod'] },
-  { id: 'settings', icon: '⚙️', label: 'Settings', views: ['settings', 'workflow-privacy', 'workflow-security'] },
+  { id: 'settings', icon: '⚙️', label: 'Settings', views: ['settings'] },
 ];
 function paintNav() {
-  const other = INTEGRATED?'':DASH ? (can('sell') ? '<a href="/" class="nav-switch">🛒 <span>Open the POS</span></a>' : '')
+  const other = DASH ? (can('sell') ? '<a href="/" class="nav-switch">🛒 <span>Open the POS</span></a>' : '')
     : (S.user?.can_dashboard ? '<a href="/dashboard" class="nav-switch">📊 <span>Dashboard</span></a>' : '');
   const items = navItems(), link = n => `<a href="${n.href || `#/${n.view}`}" data-view="${n.view}">${n.icon} <span>${esc(n.label)}</span></a>`;
   const NAV_GROUPS = DASH ? DASH_NAV_GROUPS : POS_NAV_GROUPS;
@@ -610,11 +590,10 @@ function syncNav() {
 
 // ---------- Router ----------
 const views = {};
-if(workflowUI){for(const item of workflowUI.workflowNav)views[item.view]=main=>workflowUI.mountWorkflow(main,item);workflowUI.installWorkflowMessages({onExpired:()=>showLock('Please sign in again')});}
 let currentView = '';
 async function route() {
   if (!S.user) return;
-  const first = S.user.integrated&&!S.user.workflow_only?'home':navItems()[0]?.view;
+  const first = navItems()[0]?.view;
   let [name, ...params] = (location.hash.replace('#/', '') || first || 'today').split('?')[0].split('/');
   if (!views[name] || !viewAllowed(name)) { name = first; params = []; }
   if (!name) {
@@ -1457,12 +1436,6 @@ async function openOrder(id, after) {
       ${live && o.stage && o.items.some(i => i.details?.kind === 'cake' && i.details.flavours) ? '<button class="btn" id="od-settle">⚖️ Final weight &amp; add-ons</button>' : ''}
       ${live ? '<button class="btn primary" id="od-fulfil">Hand over</button>' : ''}`,
   });
-  // With the workflows integrated, earlier orders are history: print and look, but money and changes go through the workflows.
-  if (INTEGRATED) {
-    $$('#od-return, #od-waive, #od-fb, #od-einv, #od-cancel, #od-request, #od-pay, #od-confirm, #od-items, #od-modify, #od-settle, #od-ready, #od-reopen, #od-fulfil, #od-resched, [data-paymod], [data-rq], [data-waretry]', m.el)
-      .forEach(b => (b.id === 'od-resched' ? b.closest('.row') : b).remove());
-    m.body.insertAdjacentHTML('afterbegin', '<div class="card notice" style="margin-bottom:10px">📚 Earlier record, read-only here. Payments, refunds, cancellations and new orders go through the Billing, Cashier and Finance workflows.</div>');
-  }
   const refresh = () => { m.close(); after?.(); openOrder(id, after); };
   const patch = body => api(`/orders/${o.id}`, { method: 'PATCH', body: { ...body, taken_by: staff() } });
   $$('[data-print]', m.el).forEach(b => b.onclick = () => printOrders([o.id], b.dataset.print));
@@ -5004,7 +4977,7 @@ views.home = async main => {
   const pay = m => sum(o => o.payments[m]);
   const alerts = [];
   for (const o of d.outlets) {
-    if (o.mode === 'unclosed' && !INTEGRATED) alerts.push(['due', `🌙 ${esc(o.name)}: ${esc(fmtDate(o.day.date))} hasn't been closed — nothing can be sold there until it is.`]);
+    if (o.mode === 'unclosed') alerts.push(['due', `🌙 ${esc(o.name)}: ${esc(fmtDate(o.day.date))} hasn't been closed — nothing can be sold there until it is.`]);
     else if (o.day?.status === 'closing') alerts.push(['open', `⏳ ${esc(o.name)}: End of Day prepared by ${esc(o.day.prepared_by)}, waiting for a manager's approval.`]);
     if (o.expiring > 0) alerts.push(['due', `⚠ ${esc(o.name)}: ${o.expiring} item${o.expiring === 1 ? '' : 's'} at or past best-before.`]);
     if (o.low_stock > 0) alerts.push(['low', `📦 ${esc(o.name)}: ${o.low_stock} product${o.low_stock === 1 ? '' : 's'} low on stock.`]);
@@ -5044,7 +5017,6 @@ views.home = async main => {
     </tbody></table></div>
     <p class="small muted">Figures are by the date things happened today, for all outlets. Use Reports for business-day totals and other periods.</p>`;
   $('#hm-refresh').onclick = () => views.home(main);
-  if(S.user.integrated)await workflowUI.addWorkflowSummary(main);
 };
 
 // ---------- Stock (POS): this outlet's shelf ----------

@@ -1,15 +1,13 @@
-# BakeWise POS — business rules and the move to one billing app
+# BakeWise POS — business rules
 
-Status: **Rules confirmed by the owner on 1 Nov 2026.** Nothing here is built yet unless the table in part 3 says so.
+Status: **Rules confirmed by the owner on 1 Nov 2026.** Part 3 lists what the till still has to do.
 
 How to use this document:
 - Every rule has a number (R1, R2…). Code, tests and change requests refer to these numbers.
 - Rules marked **(you said)** come from your own instructions. Rules marked **(confirmed)** were proposed and confirmed by you on 1 Nov 2026.
-- A rule is "done" only when every screen it applies to is ticked in part 3 and a test checks it, including what must **not** happen.
+- A rule is "done" only when the till follows it on every screen it applies to and a test checks it, including what must **not** happen.
 
-Decision (1 Nov 2026, evening, replaces the morning's): the **counter till is the POS** and the **dashboard is a separate app**. The rules in parts 1–2 are frozen. What the workflow app does that the till does not is copied into the till; the workflow biller and cashier screens are not used for billing.
-
-~~Earlier decision (1 Nov 2026, morning): the workflow app is the only billing app; the counter till moves to `legacy`.~~
+Decision (1 Nov 2026): the **counter till is the POS** (PIN pad, `/`) and the **dashboard is a separate app** for the owner and back office (password, `/dashboard`). Both run on the same server and the same database. The rules in parts 1–2 are frozen.
 
 ---
 
@@ -72,27 +70,7 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 
 ---
 
-## Part 3 — Where each rule is checked (to fill in during the build)
-
-Columns are every way into billing. ✅ built and tested · ❌ missing · — not applicable.
-
-| Rule | Biller: new sale | Biller: cake order | Biller: pickup | Cashier | Kitchen / KOT | Day-end / reports | Online shop | Wholesale |
-|---|---|---|---|---|---|---|---|---|
-| R2 biller takes no money | ✅ | ✅ | ✅ | — | — | — | ? | ? |
-| R4–R6 hold bills | ✅ | ✅ | — | — | — | ✅ | — | — |
-| R7 KOT per section | ✅ | — | ✅ | — | ✅ | — | ? | — |
-| R8 discount codes, manager only | ❌ | ❌ | ❌ | — | — | — | ? | ? |
-| R10–R14 cake advance at cashier | — | ✅ | — | ✅ | ✅ | — | ? | — |
-| R17–R19 cake price list, add-ons, album, kitchen time, delivery | — | ✅ | ✅ | — | ✅ | — | ? | — |
-| R20–R24 pickup settlement | — | — | ✅ | ✅ | — | — | — | — |
-| R30–R31 advances apart from sales | — | — | — | ✅ | — | ✅ | ? | ? |
-| R40–R41 day-end count | — | — | — | — | — | ✅ | — | — |
-
-"?" means the workflow app has no such screen yet (see part 4). The ticks above are for the **workflow app** only and still need the independent check in part 5.
-
----
-
-## Part 4 — Bringing the rules into the counter till (the POS)
+## Part 3 — The rules in the till
 
 Owner's answers (1 Nov 2026, evening): **the biller sends the bill and the cashier collects** (R2 stays), and **kitchen, decorator, production, dispatch and purchasing staff work in the till** (its Kitchen board, indents and dispatch), so cake orders reach them on the same data.
 
@@ -108,36 +86,19 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
 | T4 | R8 | Any biller can apply a discount code. Only a manager may apply one. | ✅ Built 1 Nov 2026 |
 | T5 | R5, R6 | Deleting a held bill needs no reason, and day close does not check for held bills. | ❌ |
 | T6 | R40, R41 | Check that day close needs a physical count of every stock-tracked item. | to check |
-| T7 | — | Demo: the kitchen, decorator, production and purchasing logins and sample data are in the till, not the workflow app. | ❌ |
-| T8 | — | Dashboard as a separate app for the owner and back office; billing screens of the workflow app are hidden. | ❌ |
-
-The workflow app's earlier steps 1–3 (built 1 Nov 2026) stay in the code but are not used for billing.
-
----|---|---|---|
-| 1 | **Till look for the biller**: product grid by category, item codes, cart on the right, Hold/Held, "Send to cashier" issues the bill (R3) | ✅ | ✅ Built 1 Nov 2026 (walk-in sale; the cake form is step 3) |
-| 2 | **Till look for the cashier**: pending payments as cards, cash/UPI/card split, advance and balance collection, receipt print | ✅ | ✅ Built 1 Nov 2026 |
-| 3 | **Cake form**: flavour price list per kg with eggless, add-ons, design album and photo upload, message, voice note; the same add-on list at pickup | ✅ | ✅ Built 1 Nov 2026 |
-| 4 | **Discount codes**, applied only by a manager (R8) | ✅ (codes, but billers can also type discounts) | ❌ |
-| 5 | **Customer records and dues**: find by mobile, history, credit dues | ✅ | Name and mobile on the order only |
-| 6 | **Expenses, paid in / paid out**, counted in expected cash (R32) | ✅ | ❌ |
-| 7 | **Loyalty, gift cards, wallet** | ✅ | ❌ |
-| 8 | **Wholesale**: customers, standing orders, credit, portal | ✅ | ❌ |
-| 9 | **Online shop** orders, following the same rules (advance before kitchen) | ✅ | ❌ |
-| 10 | Switch the shop's startup, the demo and the dashboard to the workflow app; move the till to `legacy/`, keeping old orders readable | — | — |
-
-**Dropped (owner's decision, 1 Nov 2026):** dine-in tables, bundles / hampers, time clock. They are not moved; the live-kitchen KOTs per section (R7) stay.
-
+| T7 | — | Demo: kitchen, decorator, production and purchasing staff and sample data in the till. | Partly: decorator (Nisha) and a purchase order waiting for approval are in; production and dispatch logins to add |
+| T8 | — | Dashboard as a separate app for the owner and back office. | ✅ Done 1 Nov 2026: the till's own `/dashboard`; the workflow app was removed |
 
 ---
 
-## Part 5 — How it is tested
+## Part 4 — How it is tested
 
 1. **Rule tests**: for each rule, automated "given / when / then" tests, including what must not happen (e.g. "a cake with no advance never appears on the kitchen list").
-2. **Independent check**: a separate Claude session that sees only this document and the running demo (not the code or this conversation) walks every cell of part 3 and reports gaps.
+2. **Independent check**: a separate Claude session that sees only this document and the running demo (not the code or this conversation) checks every rule in part 2 and reports gaps.
 3. **Day-in-the-life on the demo**, by you or a staff member in real roles: Start of Day → walk-in sale with ice cream and pizza → hold and resume → cake booking → cashier collects advance → kitchen → final weight and add-on → pickup and balance → excess advance return → day-end count → Z report.
-4. A change is finished only when its rule's row in part 3 is all ✅ or —.
+4. A change is finished only when its step in part 3 is ✅.
 
-## Part 6 — Decisions log
+## Part 5 — Decisions log
 
 - 1 Nov 2026: one billing app (workflow app, with the till's look). All "(to confirm)" rules confirmed as drafted, except R8, rewritten to pre-created discount codes applied only by a manager. Features kept: wholesale, online shop, customer records and dues, loyalty / gift cards / wallet, expenses and paid in/out. Dropped: dine-in tables, bundles, time clock.
 - 1 Nov 2026: step 1 built. The workflow biller's New Sale has the till's item grid, categories, code search, cart with −/+ and kg weights, Hold / Held bills (n) and "Send to cashier". No payment fields on the biller's screen. The "Outlet stock" list under billing was removed; each tile shows its stock.
@@ -156,3 +117,4 @@ The workflow app's earlier steps 1–3 (built 1 Nov 2026) stay in the code but a
   - Still open: the excess-advance refund at cake pickup (R24) is recorded from the biller's settle screen; moving it to the cashier is a follow-up. Unpaid bills at day close are not yet blocked (no rule says so).
 - 1 Nov 2026: T4 built (R8). Billers and cashiers no longer have the right to apply discount codes. A biller can still pick one of the owner's codes on the bill or the cake form; when the bill is sent, a manager's PIN (another person) approves it once, and the bill records "Discount code … approved" with the manager's name. A typed-in discount is refused by the server. Tests cover it.
   - Owner's decision (1 Nov 2026): **automatic offers** (set up by the owner to apply by themselves) and **loyalty points redeemed** stay as they are; they are not discount codes and need no manager.
+- 1 Nov 2026: **workflow app removed** (owner: "remove old workflow and keep it relevant"). The PostgreSQL workflow app, its dashboard on ports 3110 / 3310, its logins (biller, cashier, icing…) and its code are gone. The dashboard is the till's own `/dashboard` (port 3000 live, 3300 demo), signed in with email or mobile and password. Data already saved in PostgreSQL was left in that database untouched; nothing reads it any more. The code before the removal is kept under the git tag `before-workflow-removal`.

@@ -6,7 +6,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0deploy\windows\stop-de
 node scripts\demo-build.mjs
 if errorlevel 1 (
   echo.
-  echo The demo could not be rebuilt. See the message above. Is Docker ^(PostgreSQL^) running?
+  echo The demo could not be rebuilt. See the message above.
   pause
   exit /b 1
 )

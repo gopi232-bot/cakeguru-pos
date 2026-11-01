@@ -7,9 +7,7 @@ New-Item -ItemType Directory -Force (Join-Path $root 'data') | Out-Null
 $Host.UI.RawUI.WindowTitle = 'BakeWise POS demo'
 # The demo runs on its own database and port, so the live till on :3000 is never put online.
 $env:DB_PATH = Join-Path $root 'data\demo\bakewise-demo.sqlite'
-$env:CG_SCHEMA = 'bakewise_demo'
 $env:PORT = '3300'
-$env:NEXT_PORT = '3310'
 $started = @()
 $pidFile = Join-Path $root 'data\demo.pids'
 
@@ -40,15 +38,12 @@ try {
   if (-not (Test-Path $env:DB_PATH)) {
     Write-Host 'Building the Sunrise Bakes demo bakery...'
     & node scripts\demo-build.mjs
-    if ($LASTEXITCODE) { throw 'The demo could not be built. Is Docker (PostgreSQL) running?' }
+    if ($LASTEXITCODE) { throw 'The demo could not be built.' }
   }
   if (Test-App) {
     Write-Host 'The demo is already running.'
   } else {
     Write-Host 'Starting the demo...'
-    # The owner dashboard needs Docker (PostgreSQL); the till below works without it.
-    $started += Start-Process node -ArgumentList 'server\integrated\start.js' -WorkingDirectory $root -WindowStyle Hidden -PassThru `
-      -RedirectStandardOutput 'data\demo-dashboard.log' -RedirectStandardError 'data\demo-dashboard-errors.log'
     $started += Start-Process node -ArgumentList 'server\index.js' -WorkingDirectory $root -WindowStyle Hidden -PassThru `
       -RedirectStandardOutput 'data\demo-server.log' -RedirectStandardError 'data\demo-server-errors.log'
     Save-Pids
@@ -84,7 +79,7 @@ try {
   Write-Host "  Online shop:       $url/shop" -ForegroundColor Cyan
   Write-Host "  Wholesale portal:  $url/portal"
   Write-Host '  Counter till:      http://localhost:3300 on this PC'
-  Write-Host '  Owner dashboard:   http://localhost:3310/dashboard on this PC'
+  Write-Host '  Owner dashboard:   http://localhost:3300/dashboard on this PC'
   Write-Host '  Demo logins:       data\demo\DEMO-LOGINS.txt'
   Write-Host '                     (elsewhere it asks for a setup code: Staff > Devices)'
   Write-Host ''

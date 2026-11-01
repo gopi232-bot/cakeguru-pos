@@ -1,4 +1,4 @@
-// The original till's X/Z report keeps cake-order advances out of sales. Synthetic SQLite file only.
+// The till's X/Z report keeps cake-order advances out of sales. Synthetic SQLite file only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';

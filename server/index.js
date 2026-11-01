@@ -274,7 +274,6 @@ const readCookie = (req, name) => {
   return hit ? decodeURIComponent(hit.slice(name.length + 1)) : null;
 };
 function sessionUser(req, appName = 'pos') {
-  if(appName==='dash'&&req.integratedLegacyUser)return req.integratedLegacyUser;
   const token = readCookie(req, appName === 'dash' ? DASH_COOKIE : COOKIE);
   if (!token) return null;
   const row = db.prepare(`SELECT u.*, s.last_seen, s.outlet_id AS session_outlet, s.token AS session_token, s.app AS session_app
@@ -415,7 +414,7 @@ const userView = u => {
   const o = outletById(requestContext().outletId);
   return { id: u.id, name: u.name, roles: rolesOf(u), perms: [...permsOf(u)], rights: [...rightsOf(u)], clock: clockStatus(u.id), home_outlet: u.home_outlet,
     outlet: o && { id: o.id, name: o.name, kind: o.kind }, can_switch_outlet: !u.home_outlet || can(u, 'manage'),
-    login: u.login || null, has_password: !!u.password_hash, must_change_password: !!u.must_change_password, totp_on: !!u.totp_on, can_dashboard: canDash(u), ...(u.workflowProfile||{}) };
+    login: u.login || null, has_password: !!u.password_hash, must_change_password: !!u.must_change_password, totp_on: !!u.totp_on, can_dashboard: canDash(u) };
 };
 
 app.get('/api/auth/info', h(req => {
@@ -7198,7 +7197,7 @@ app.get('/api/backups/:name', (req, res) => {
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
-export function startLegacyServer() {
+export function startServer() {
   return app.listen(PORT, HOST, () => runContext({}, () => {
   console.log(`Cake Guru POS running at http://localhost:${PORT}`);
   autoGenerate();
@@ -7210,4 +7209,4 @@ export function startLegacyServer() {
   setInterval(() => runContext({},() => { try { waReminders(); } catch (e) { console.error(`[whatsapp] reminders: ${e.message}`); } waFlush(); }), 60 * 1000);
 }));
 }
-if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1])startLegacyServer();
+if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1])startServer();

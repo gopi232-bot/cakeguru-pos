@@ -1,7 +1,7 @@
 // Service worker for the installable apps. It only keeps the app shell (pages, scripts, styles, icons) so
 // the apps open quickly and show a friendly page when there is no connection. Business data (/api, /pay,
 // /uploads) always comes from the server and is never cached.
-const VERSION = 'cg-v25-fresh-api';
+const VERSION = 'cg-v26-till-only';
 const SHELL = ['/', '/dashboard', '/shop', '/portal', '/offline.html', '/app.js', '/app.css', '/shop.js', '/shop.css', '/portal.js', '/site.css',
   '/icons/staff-192.png', '/icons/shop-192.png', '/icons/portal-192.png', '/brand/bakewise-mark.svg', '/brand/fonts/bricolage-grotesque.woff2'];
 
@@ -16,7 +16,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin) return;
-  if (/^\/(api|workflows|privacy|preferences\.html|privacy\.html|pay|uploads|health|healthz|webhooks|integration|\.well-known)(\/|$)/.test(url.pathname)) return;
+  if (/^\/(api|pay|uploads|healthz|razorpay|\.well-known)(\/|$)/.test(url.pathname)) return;
   // Network first, so pages and scripts always match the server after an update; the cached copy
   // (or the offline page) only when there is no connection.
   e.respondWith(fetch(req).then(res => { put(req, res.clone()); return res; })

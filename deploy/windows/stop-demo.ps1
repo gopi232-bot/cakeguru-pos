@@ -1,6 +1,6 @@
 # Stops the Sunrise Bakes demo if it is running, so it can be rebuilt. Only demo processes are stopped:
-# the ones Start demo.cmd recorded, node listening on the demo ports 3300/3310, and "npm run demo" launchers.
-# The live till on :3000 and the dashboard on :3110 are never touched.
+# the ones Start demo.cmd recorded, node listening on the demo port 3300, and "npm run demo" launchers.
+# The live till on :3000 is never touched.
 $root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 $pidFile = Join-Path $root 'data\demo.pids'
 $stopped = 0
@@ -11,7 +11,7 @@ if (Test-Path $pidFile) {
   }
   Remove-Item $pidFile -ErrorAction SilentlyContinue
 }
-foreach ($port in 3300, 3310) {
+foreach ($port in 3300) {
   Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | ForEach-Object {
     Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq 'node' } | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue; $stopped++ }
   }
