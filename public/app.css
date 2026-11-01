@@ -1,6 +1,6 @@
 :root {
   color-scheme: light dark;
-  /* Cake Guru brand: teal #005954 and gold #d6b469, from the logo */
+  /* BakeWise POS: teal #005954 and gold #d6b469, the colours of the bun logo's glasses and sparkles */
   --bg: #f6f3ea;
   --panel: #ffffff;
   --ink: #1d2b29;
@@ -44,7 +44,12 @@ a { color: var(--brand); }
   display: flex; flex-direction: column; height: 100vh; position: sticky; top: 0;
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 18px 16px; font-weight: 700; font-size: 1.1rem; }
-.logo { font-size: 1.6rem; }
+.logo { width: 40px; height: 40px; flex-shrink: 0; }
+.brand-text { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+.wordmark { color: var(--brand); font-weight: 800; }
+.wordmark b, .lock-brand b { color: var(--accent); }
+.pos-tag { display: inline-block; font-size: .62em; font-weight: 800; letter-spacing: .04em; color: var(--brand-ink); background: var(--brand); border-radius: 6px; padding: 2px 6px; vertical-align: middle; }
+#brand-name { font-size: .78rem; font-weight: 500; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 nav a {
   display: flex; gap: 10px; align-items: center; padding: 11px 16px; margin: 2px 8px; border-radius: 10px;
   color: var(--ink); text-decoration: none;
@@ -421,7 +426,11 @@ body.locked .sidebar, body.locked .main-col { visibility: hidden; }
   background: radial-gradient(circle at 30% 20%, var(--brand-soft), var(--bg) 60%); overflow: auto; }
 #lock[hidden] { display: none; }
 .lock-card { width: 100%; max-width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 24px 22px; box-shadow: 0 10px 40px rgba(60,40,30,.15); text-align: center; }
-.lock-brand { font-size: 1.4rem; font-weight: 800; }
+.lock-logo { display: block; width: 132px; height: 132px; margin: -6px auto 2px; animation: bw-bob 3.2s ease-in-out infinite; }
+@keyframes bw-bob { 50% { transform: translateY(-5px) rotate(-2deg); } }
+@media (prefers-reduced-motion: reduce) { .lock-logo { animation: none; } }
+.lock-brand { font-size: 1.7rem; font-weight: 800; color: var(--brand); }
+.lock-shop { color: var(--muted); font-size: .92rem; margin: 2px 0 6px; min-height: 1em; }
 .lock-msg { margin: 10px 0 6px; color: var(--muted); min-height: 1.5em; }
 .lock-msg.bad { color: var(--bad); font-weight: 600; }
 .lock-msg.shake { animation: shake .35s; }

@@ -57,7 +57,7 @@ function accountSettings(){
 
 }
 
-function login(){if(embed)parent.postMessage({type:'cg-workflow-auth-expired'},location.origin);clearTimeout(refresh);$('#navigation').innerHTML='';$('#identity').textContent='';$('#logout').hidden=true;$('#workspace').innerHTML=`<div class="card login"><h1>Sign in</h1>${form('login',field('login','Staff login','text','','required autocomplete="username"')+field('password','Password','password','','required autocomplete="current-password"')+field('code','Authenticator / recovery code (if enabled)','text','','autocomplete="one-time-code"'),'Sign in')}</div>`;bind('login',async b=>{await api('/login',b);await boot();});}
+function login(){if(embed)parent.postMessage({type:'cg-workflow-auth-expired'},location.origin);clearTimeout(refresh);$('#navigation').innerHTML='';$('#identity').textContent='';$('#logout').hidden=true;$('#workspace').innerHTML=`<div class="card login"><img class="login-logo" src="./bakewise-mark.svg" alt="BakeWise POS" width="120" height="120"><h1>Sign in</h1>${form('login',field('login','Staff login','text','','required autocomplete="username"')+field('password','Password','password','','required autocomplete="current-password"')+field('code','Authenticator / recovery code (if enabled)','text','','autocomplete="one-time-code"'),'Sign in')}</div>`;bind('login',async b=>{await api('/login',b);await boot();});}
 
 $('#logout').onclick=async()=>{try{await api('/logout',{});login();}catch(e){message(e.message,true);}};
 

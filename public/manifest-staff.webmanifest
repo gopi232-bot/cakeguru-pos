@@ -1,7 +1,7 @@
 {
   "id": "/?app=staff",
-  "name": "Cake Guru POS",
-  "short_name": "Cake Guru",
+  "name": "BakeWise POS",
+  "short_name": "BakeWise",
   "description": "Till, orders, production and End of Day for the bakery team",
   "start_url": "/?source=app",
   "scope": "/",

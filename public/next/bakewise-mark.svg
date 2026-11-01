@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="BakeWise POS">
+  <title>BakeWise POS</title>
+  <ellipse cx="100" cy="184" rx="60" ry="7" fill="#3a2a1f" opacity=".1"/>
+  <!-- the bun -->
+  <path d="M28 130C28 88 60 64 100 64s72 24 72 66c0 32-30 48-72 48s-72-16-72-48z" fill="#e3974c"/>
+  <path d="M38 122c3-32 30-48 62-48s59 16 62 48c-11-15-33-24-62-24s-51 9-62 24z" fill="#f5be78"/>
+  <path d="M33 148c12 19 38 30 67 30s55-11 67-30c-16 10-40 16-67 16s-51-6-67-16z" fill="#c4763a"/>
+  <path d="M52 100c4-8 10-13 17-16M148 100c-4-8-10-13-17-16" stroke="#fbd9a6" stroke-width="5" stroke-linecap="round" fill="none"/>
+  <!-- chef's hat -->
+  <g stroke="#e4d5bd" stroke-width="3">
+    <circle cx="77" cy="46" r="19" fill="#fffdf7"/>
+    <circle cx="123" cy="46" r="19" fill="#fffdf7"/>
+    <circle cx="100" cy="34" r="23" fill="#fffdf7"/>
+  </g>
+  <rect x="64" y="44" width="72" height="18" fill="#fffdf7"/>
+  <rect x="68" y="56" width="64" height="18" rx="6" fill="#fffdf7" stroke="#e4d5bd" stroke-width="3"/>
+  <path d="M88 60v10M100 60v10M112 60v10" stroke="#efe4d2" stroke-width="3" stroke-linecap="round"/>
+  <!-- wise round glasses -->
+  <circle cx="78" cy="120" r="16" fill="#ffffff" fill-opacity=".35" stroke="#005954" stroke-width="5"/>
+  <circle cx="122" cy="120" r="16" fill="#ffffff" fill-opacity=".35" stroke="#005954" stroke-width="5"/>
+  <path d="M94 118q6-6 12 0" stroke="#005954" stroke-width="5" stroke-linecap="round" fill="none"/>
+  <circle cx="79" cy="122" r="6.5" fill="#3a2a1f"/><circle cx="81.5" cy="119" r="2.4" fill="#fff"/>
+  <circle cx="123" cy="122" r="6.5" fill="#3a2a1f"/><circle cx="125.5" cy="119" r="2.4" fill="#fff"/>
+  <!-- cheeks and smile -->
+  <ellipse cx="57" cy="142" rx="9" ry="5.5" fill="#f2848f" opacity=".6"/>
+  <ellipse cx="143" cy="142" rx="9" ry="5.5" fill="#f2848f" opacity=".6"/>
+  <path d="M90 143q10 11 20 0" stroke="#3a2a1f" stroke-width="4.5" stroke-linecap="round" fill="none"/>
+  <!-- sparkles -->
+  <path d="M164 30l3.5 9 9 3.5-9 3.5-3.5 9-3.5-9-9-3.5 9-3.5z" fill="#d6b469"/>
+  <path d="M34 52l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#d6b469" opacity=".8"/>
+</svg>

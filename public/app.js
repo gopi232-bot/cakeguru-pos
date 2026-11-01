@@ -1,4 +1,4 @@
-// Cake Guru POS — single-page front end. No build step; talks to the JSON API in server/index.js.
+// BakeWise POS — single-page front end. No build step; talks to the JSON API in server/index.js.
 // The same code runs two apps: the POS (/, counter and kitchen of one outlet, PIN sign-in on trusted devices)
 // and the dashboard (/dashboard, owners, managers and the office, password sign-in from anywhere).
 const APP = document.body.dataset.app === 'dash' ? 'dash' : 'pos';
@@ -253,7 +253,7 @@ async function showLock(message = '') {
   if (DASH) return dashLogin(el, message);
   if (lockInfo.device_trusted === false) return deviceSetup(el);
   el.innerHTML = `<div class="lock-card">
-    <div class="lock-brand">🎂 ${esc(lockInfo.bakery_name || 'Cake Guru')}</div>
+    ${brandHead()}
     <div class="lock-msg" id="lk-msg">${esc(message || 'Enter your PIN')}</div>
     <div class="pin-dots" id="lk-dots"></div>
     <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-k="${n}">${n}</button>`).join('')}
@@ -317,13 +317,17 @@ async function showLock(message = '') {
   dots();
 }
 let lockKeys = () => {};
+// Sign-in screens show the BakeWise POS logo; the bakery's own name sits underneath.
+const brandHead = sub => `<img class="lock-logo" src="/brand/bakewise-mark.svg" alt="" width="132" height="132">
+    <div class="lock-brand">Bake<b>Wise</b> <span class="pos-tag">POS</span></div>
+    <div class="lock-shop">${[lockInfo.bakery_name, sub].filter(Boolean).map(esc).join(' · ')}</div>`;
 document.addEventListener('keydown', e => lockKeys(e));
 
 // Away from the shop's own network, staff screens only open on devices set up with a one-time code.
 function deviceSetup(el) {
   lockKeys = () => {};
   el.innerHTML = `<div class="lock-card">
-    <div class="lock-brand">🎂 ${esc(lockInfo.bakery_name || 'Cake Guru')}</div>
+    ${brandHead()}
     <div class="lock-msg" id="ds-msg">Set up this device for staff</div>
     <p class="small muted">This browser isn't a staff device yet. Ask an admin for a setup code (Staff → Devices), then enter it here. Customers: use the <a href="/shop">online shop</a>.</p>
     <div class="form">
@@ -352,7 +356,7 @@ async function lockTill(message) {
 function dashLogin(el, message = '') {
   lockKeys = () => {};
   el.innerHTML = `<div class="lock-card">
-    <div class="lock-brand">📊 ${esc(lockInfo.bakery_name || 'Cake Guru')} dashboard</div>
+    ${brandHead('Dashboard')}
     <div class="lock-msg" id="dl-msg">${esc(message || 'Sign in')}</div>
     <form class="form" id="dl-form">
       <label class="field full">${INTEGRATED?'Staff login / email / mobile':'Email or mobile number'}<input id="dl-login" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
@@ -510,8 +514,8 @@ async function loadBase() {
   S.outlets = o.outlets; S.outletId = o.current; S.canSwitchOutlet = o.can_switch;
   S.multi = S.outlets.filter(x => x.active).length > 1;
   if (S.user) paintNav();
-  $('#brand-name').textContent = S.settings.bakery_name || 'Cake Guru';
-  document.title = `${S.settings.bakery_name || 'Cake Guru'} ${DASH ? 'Dashboard' : 'POS'}`;
+  $('#brand-name').textContent = S.settings.bakery_name || '';
+  document.title = `BakeWise ${DASH ? 'Dashboard' : 'POS'}${S.settings.bakery_name ? ` · ${S.settings.bakery_name}` : ''}`;
 }
 
 const windows = () => lines(S.settings.pickup_windows);

@@ -1,7 +1,7 @@
 {
   "id": "/dashboard?app=dashboard",
-  "name": "Cake Guru Dashboard",
-  "short_name": "CG Dashboard",
+  "name": "BakeWise Dashboard",
+  "short_name": "BakeWise HO",
   "description": "Every outlet at a glance: sales, products, prices, reports, wholesale, staff and settings",
   "start_url": "/dashboard?source=app",
   "scope": "/dashboard",
