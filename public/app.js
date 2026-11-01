@@ -862,6 +862,12 @@ const fmtHM = t => {
   return `${h % 12 || 12}:${pad(m)} ${h < 12 ? 'am' : 'pm'}`;
 };
 const fmtWhen = dt => (dt ? `${fmtDate(dt.slice(0, 10))} ${fmtHM(dt.slice(11, 16))}` : '');
+// R18: the kitchen's deadline is always 1 hour before delivery (the server sets the same).
+const kitchenByText = (date, time) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !/^\d{2}:\d{2}$/.test(time || '')) return '⏰ The kitchen will have it ready 1 hour before the delivery time';
+  const by = new Date(Date.parse(`${date}T${time}:00Z`) - 3600000).toISOString().slice(0, 16).replace('T', ' ');
+  return `⏰ Kitchen ready by <strong>${esc(fmtWhen(by))}</strong> (1 hour before delivery)`;
+};
 // Design photos: uploaded ones and the album designs picked.
 const cakePhotos = d => [...(d?.photos || []), ...(d?.album || []).map(a => a.photo)];
 
@@ -5059,7 +5065,6 @@ views.cakeorder = async (main, [editId] = []) => {
   const byOutlet = new Map();
   menu.staff.forEach(s => { const k = shops.find(o => o.id === s.outlet_id)?.name || 'All outlets'; byOutlet.set(k, [...(byOutlet.get(k) || []), s]); });
   const takerId = order ? menu.staff.find(s => s.name === order.order_taken_by)?.id : S.user.id;
-  const kitchenOn = !!order && order.kitchen_by && order.kitchen_by !== `${order.pickup_date} ${order.pickup_window}`;
   const recipOn = !!(order?.recipient_name || order?.recipient_phone);
   const flavOpts = sel => `<option value="">Choose a flavour…</option>${menu.flavours.map(f => `<option value="${f.id}" ${f.id === Number(sel) ? 'selected' : ''}>${esc(f.name)} · ${money(f.price)}</option>`).join('')}`;
 
@@ -5102,9 +5107,7 @@ views.cakeorder = async (main, [editId] = []) => {
           <div class="form">
             <label class="field">Date *<input id="co-date" type="date" min="${todayStr()}" value="${esc(order?.pickup_date || '')}"></label>
             <label class="field">Time *<input id="co-time" type="time" value="${esc(/^\d{2}:\d{2}$/.test(order?.pickup_window || '') ? order.pickup_window : '')}"></label>
-            <label class="check full"><input type="checkbox" id="co-kon" ${kitchenOn ? 'checked' : ''}> Preparation deadline for the kitchen</label>
-            <label class="field co-k" ${kitchenOn ? '' : 'hidden'}>Kitchen date<input id="co-kdate" type="date" value="${esc(order?.kitchen_by?.slice(0, 10) || '')}"></label>
-            <label class="field co-k" ${kitchenOn ? '' : 'hidden'}>Kitchen time<input id="co-ktime" type="time" value="${esc(order?.kitchen_by?.slice(11, 16) || '')}"></label>
+            <div class="small full" id="co-kby">${kitchenByText(order?.pickup_date, order?.pickup_window)}</div>
             ${shops.length > 1 ? `<label class="field full"><span id="co-outlet-l">Pick-up outlet</span><select id="co-outlet">${shops.map(o => `<option value="${o.id}" ${o.id === (order?.outlet_id || S.outletId) ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select></label>` : ''}
             <label class="field full co-d">Delivery address *<textarea id="co-addr" rows="2" maxlength="300">${esc(order?.delivery_address)}</textarea></label>
             <label class="field full co-d">Delivery instructions<input id="co-dnote" maxlength="300" placeholder="Landmark, call before coming…" value="${esc(order?.delivery_note)}"></label>
@@ -5260,15 +5263,9 @@ views.cakeorder = async (main, [editId] = []) => {
       $('#co-ref-w', main).hidden = !c?.needs_mobile;
       return paintCost();
     }
-    if (el.id === 'co-kon') {
-      $$('.co-k', main).forEach(x => { x.hidden = !el.checked; });
-      if (el.checked && !val('co-kdate')) { $('#co-kdate', main).value = val('co-date'); $('#co-ktime', main).value = val('co-time'); }
-      return;
-    }
     if (el.id === 'co-ron') { $$('.co-r', main).forEach(x => { x.hidden = !el.checked; }); return; }
     if (el.id === 'co-date' || el.id === 'co-time') {
-      // The kitchen deadline follows the delivery time until someone sets it apart.
-      if (!$('#co-kon', main).checked) { $('#co-kdate', main).value = val('co-date'); $('#co-ktime', main).value = val('co-time'); }
+      $('#co-kby', main).innerHTML = kitchenByText(val('co-date'), val('co-time'));
       return;
     }
     if (el.id === 'co-phone') {
@@ -5305,7 +5302,6 @@ views.cakeorder = async (main, [editId] = []) => {
     addons: st.addons.map(a => ({ addon_id: a.addon_id, qty: a.auto ? undefined : Number(a.qty), price: addon(a.addon_id).charge === 'dynamic' ? Number(a.price) : undefined })),
     guest_name: val('co-name').trim(), guest_phone: val('co-phone').trim(), guest_email: val('co-email').trim(),
     fulfillment: st.fulfillment, date: val('co-date'), time: val('co-time'),
-    kitchen_date: $('#co-kon', main).checked ? val('co-kdate') : '', kitchen_time: $('#co-kon', main).checked ? val('co-ktime') : '',
     outlet_id: Number(val('co-outlet')) || undefined,
     delivery_address: st.fulfillment === 'delivery' ? val('co-addr').trim() : '', delivery_note: val('co-dnote').trim(),
     recipient_name: $('#co-ron', main).checked ? val('co-rname').trim() : '', recipient_phone: $('#co-ron', main).checked ? val('co-rphone').trim() : '',

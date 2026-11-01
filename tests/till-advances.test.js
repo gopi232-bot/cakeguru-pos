@@ -58,6 +58,12 @@ test('Z report shows advances apart from sales and still counts their cash in th
     // Booking takes no money: the order waits for the cashier and is not in the kitchen yet.
     assert.equal(booked.status, 'quote');
     assert.equal(booked.paid, 0);
+    // R18: the kitchen's deadline is 1 hour before delivery, and a typed one is ignored.
+    assert.equal(db.prepare('SELECT kitchen_by FROM orders WHERE id = ?').get(booked.id).kitchen_by, `${when} 16:00`);
+    const late = await call('POST', '/api/cake-orders', { guest_name: 'Synthetic guest', guest_phone: '9000000002', date: when, time: '00:30', order_taken_by: me,
+      kitchen_date: when, kitchen_time: '00:30', flavours: [{ flavour_id: flav, qty: 1, uom: 'kg' }], cake_type: 'Regular', advance: 500 });
+    const dayBefore = new Date(Date.parse(when) - 86400000).toISOString().slice(0, 10);
+    assert.equal(db.prepare('SELECT kitchen_by FROM orders WHERE id = ?').get(late.id).kitchen_by, `${dayBefore} 23:30`);
     assert.equal(booked.advance_due, 1000);
     const inKitchen = id => !!db.prepare("SELECT 1 FROM orders WHERE id = ? AND stage IN ('punched','inprocess') AND status = 'open'").get(id);   // the kitchen board's rule
     assert.ok(!inKitchen(booked.id));

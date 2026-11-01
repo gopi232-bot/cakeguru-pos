@@ -1956,6 +1956,9 @@ function cakeItems(b) {
   return items;
 }
 
+// R18: the kitchen always finishes 1 hour before the delivery time; nobody types it in.
+const kitchenDeadline = when => new Date(Date.parse(`${when.replace(' ', 'T')}:00Z`) - 3600000).toISOString().slice(0, 16).replace('T', ' ');
+
 // Guest, delivery and who took it, checked.
 function cakeOrderFields(b) {
   const f = {
@@ -1971,12 +1974,7 @@ function cakeOrderFields(b) {
   need(isDate(b.date) && isTime(b.time), 'Pick the delivery date and time');
   f.when = `${b.date} ${b.time}`;
   need(f.when >= nowLocal().slice(0, 16), "The delivery time can't be in the past");
-  f.kitchen_by = f.when;
-  if (b.kitchen_date || b.kitchen_time) {
-    need(isDate(b.kitchen_date) && isTime(b.kitchen_time), 'Pick the kitchen date and time');
-    f.kitchen_by = `${b.kitchen_date} ${b.kitchen_time}`;
-    need(f.kitchen_by <= f.when, 'The kitchen must finish before the delivery time');
-  }
+  f.kitchen_by = kitchenDeadline(f.when);
   if (f.fulfillment === 'delivery') need(f.address, 'Enter the delivery address');
   f.taken_by = db.prepare('SELECT name FROM users WHERE id = ? AND active = 1').get(Number(b.order_taken_by))?.name;
   need(f.taken_by, 'Choose who took the order');

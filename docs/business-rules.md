@@ -92,12 +92,28 @@ Columns are every way into billing. ✅ built and tested · ❌ missing · — n
 
 ---
 
-## Part 4 — Moving the till's features into the workflow app
+## Part 4 — Bringing the rules into the counter till (the POS)
 
-Order of work, smallest risk first. Each step: you confirm the rules for it → build → test against the rules → you try it on the demo.
+Owner's answers (1 Nov 2026, evening): **the biller sends the bill and the cashier collects** (R2 stays), and **kitchen, decorator, production, dispatch and purchasing staff work in the till** (its Kitchen board, indents and dispatch), so cake orders reach them on the same data.
 
-| Step | What | Till has it | Workflow has it |
+The till already does: holds (R4), KOT per section (R7), typed discounts refused (part of R8), cake advance at the cashier before the kitchen (R10–R16), several flavour rows, add-ons, album and photo, voice notes, delivery and recipient (R17, R17b, R19), pickup settlement (R20–R24), advances apart from sales (R30–R31).
+
+Gaps, in order of work. Each one: build, then test against the rule, then you try it on the demo.
+
+| Step | Rule | Gap in the till | Status |
 |---|---|---|---|
+| T1 | R18 | The kitchen time defaults to the delivery time and can be typed. It must always be 1 hour before delivery, with no field to type. | ✅ Built 1 Nov 2026 |
+| T2 | R17a | Eggless is a separate flavour row by name. Each flavour needs its own eggless rate, and the biller picks Egg or Eggless per row. | ❌ |
+| T3 | R2, R3 | The biller takes the money at checkout. The biller's Pay becomes "Send to cashier" (bill issued, due); the cashier's till lists that shop's waiting bills and collects. Bills only reach cashiers of the same shop. | ❌ |
+| T4 | R8 | Any biller can apply a discount code. Only a manager may apply one. | ❌ |
+| T5 | R5, R6 | Deleting a held bill needs no reason, and day close does not check for held bills. | ❌ |
+| T6 | R40, R41 | Check that day close needs a physical count of every stock-tracked item. | to check |
+| T7 | — | Demo: the kitchen, decorator, production and purchasing logins and sample data are in the till, not the workflow app. | ❌ |
+| T8 | — | Dashboard as a separate app for the owner and back office; billing screens of the workflow app are hidden. | ❌ |
+
+The workflow app's earlier steps 1–3 (built 1 Nov 2026) stay in the code but are not used for billing.
+
+---|---|---|---|
 | 1 | **Till look for the biller**: product grid by category, item codes, cart on the right, Hold/Held, "Send to cashier" issues the bill (R3) | ✅ | ✅ Built 1 Nov 2026 (walk-in sale; the cake form is step 3) |
 | 2 | **Till look for the cashier**: pending payments as cards, cash/UPI/card split, advance and balance collection, receipt print | ✅ | ✅ Built 1 Nov 2026 |
 | 3 | **Cake form**: flavour price list per kg with eggless, add-ons, design album and photo upload, message, voice note; the same add-on list at pickup | ✅ | ✅ Built 1 Nov 2026 |
@@ -128,3 +144,4 @@ Order of work, smallest risk first. Each step: you confirm the rules for it → 
 - 1 Nov 2026: step 2 built. The cashier sees pending bills and advances as cards; the pay panel shows the bill's items (read-only), Cash / UPI / Card / Bank, cash given and change to give, split payments, and prints the receipt. **Gap found and fixed (R13, R15):** the workflow app sent a cake to the kitchen once 25 % was paid, even when the biller had asked for more. It now waits for the whole advance asked for (never less than 25 %). A test checks it.
 - 1 Nov 2026: step 3 built (R17–R22). The owner keeps the cake price list and album under Menu → Cake price list. The biller's Custom cake form has flavour rows (egg or eggless, a weight each), the album and the customer's photos, add-ons (fixed, per kg, priced at order), message, chef instructions and voice notes, pickup or home delivery, and a recipient. Saving prints the advance payment slip. The decorator's card shows "Ready by" (1 hour before delivery), the design, photos and voice notes, with no phone, address or prices. At pickup the biller enters each flavour's weight and adds add-ons from the same list; per-kg add-ons follow the final weight. Cake price-list items can no longer be sold on a walk-in bill. Chef instructions are no longer printed on the customer's slip.
 - 1 Nov 2026 (evening): owner's decision reversed: "i want the old till… we will have separate app for pos, and dashboard. but freeze the business logic." The counter till stays the POS; the workflow app's rules are copied into it. The demo runs the till again on port 3300.
+- 1 Nov 2026: T1 built (R18). The till's cake form no longer has a kitchen date and time to type; it shows "Kitchen ready by …" 1 hour before delivery, and the server sets the same whatever is sent. A test checks it, including a 00:30 delivery whose kitchen time is 23:30 the day before.
