@@ -281,15 +281,15 @@ OWNER DASHBOARD AND WORKFLOWS  http://localhost:${DEMO.dashPort}/dashboard
 ${logins.map(([l, r, what]) => `  ${l.padEnd(11)} ${r.padEnd(36)} ${what}`).join('\n')}
   Billers, cashiers and supervisors: pick "MG Road shop" at the top; the demo's cake orders and sales are there.
 
-LIVE KITCHEN (separate KOTs)   On the counter till and in the workflow billing app
+LIVE KITCHEN (separate KOTs)   On the counter till: Ravi sends the bill, Kavya collects it
   Ice cream counter makes the Ice cream items; Pizza oven makes the Pizza items.
   Bill one ice cream, one pizza and a pastry together: the bill prints, then one KOT for each counter.
 ${live.map(([code, name, category, price]) => `  ${String(code).padEnd(5)} ${name.padEnd(26)} ${category.padEnd(10)} Rs ${price}`).join('\n')}
 
 What is waiting in the demo:
   - 13 days of sales history at MG Road and Jayanagar
-  - Till: today is not started yet, so the demo begins with Start of Day
-  - Custom cake (Billing > Custom cake on the dashboard): ${flavours.length} flavours each with an eggless rate, ${addons.length} add-ons, ${album.length} album designs
+  - Till: today is not started yet, so the demo begins with Start of Day (Kavya or Meera)
+  - Custom cake (Cake order on the counter till; Kavya collects the advance, then it goes to the Cake kitchen): ${flavours.length} flavours each with an eggless rate, ${addons.length} add-ons, ${album.length} album designs
   - Cake orders due today and tomorrow, with advances taken (find Ananya's by mobile 9845000010)
   - This morning's bake dispatched from the kitchen; Jayanagar has not received it yet
   - A purchase order from Coastal Dairy waiting for the owner's approval
@@ -309,9 +309,9 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dde3e0;
 <table><tr><th>Login</th><th>Role</th><th>Shows</th></tr>${logins.map(([l, r, what]) => `<tr><td><code>${esc(l)}</code></td><td>${esc(r)}</td><td>${esc(what)}</td></tr>`).join('')}</table>
 <p class="note">Billers, cashiers and supervisors: choose "MG Road shop" at the top. The demo's cake orders and sales are there.</p>
 <h2>Live kitchen · separate KOTs</h2>
-<p>On the counter till or as a workflow biller, bill one ice cream, one pizza and a pastry together. The bill prints, then one KOT for the <b>Ice cream counter</b> and one for the <b>Pizza oven</b>, each with only its own items. Type the code to add an item.</p>
+<p>On the counter till, Ravi (1111) bills one ice cream, one pizza and a pastry together. The bill prints, then one KOT for the <b>Ice cream counter</b> and one for the <b>Pizza oven</b>, each with only its own items. Type the code to add an item. Ravi's bill goes to Kavya (5555), who collects it from <b>Today → Waiting at the cashier</b>.</p>
 <table><tr><th>Code</th><th>Item</th><th>Section</th><th>Price</th></tr>${rows(live.map(([c, n, cat, p]) => [c, n, cat, '₹' + p]), [0, 1, 2, 3])}</table>
-<h2>Ready to show</h2><ul><li>13 days of sales history at both shops; the till starts with Start of Day.</li><li>Custom cake (Billing &gt; Custom cake on the dashboard): ${flavours.length} flavours each with an eggless rate, ${addons.length} add-ons and ${album.length} designs in the album.</li><li>Cake orders due today and tomorrow with advances taken. Find Ananya's by mobile <code>9845000010</code>.</li>
+<h2>Ready to show</h2><ul><li>13 days of sales history at both shops; the till starts with Start of Day (Kavya or Meera).</li><li>Custom cake (Cake order on the counter till; Kavya collects the advance, then it goes to the Cake kitchen): ${flavours.length} flavours each with an eggless rate, ${addons.length} add-ons and ${album.length} designs in the album.</li><li>Cake orders due today and tomorrow with advances taken. Find Ananya's by mobile <code>9845000010</code>.</li>
 <li>Morning bake dispatched from the kitchen; Jayanagar has not received it yet.</li><li>A Coastal Dairy purchase order waiting for the owner's approval.</li></ul></body></html>`;
 writeFileSync(folder + 'DEMO-LOGINS.html', page);
 writeFileSync(folder + 'DEMO-LOGINS.txt', card);
