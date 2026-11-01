@@ -44,6 +44,9 @@ app.get('/healthz', (req, res) => {
   try { db.prepare('SELECT 1').get(); res.json({ ok: true }); } catch { res.status(500).json({ ok: false }); }
 });
 
+// Live data is never kept by the browser: a till must always see the current day, bills and rights.
+app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+
 // Cookies are Secure whenever the visitor came in over HTTPS (directly or through the proxy).
 function setCookie(req, res, name, value, maxAge) {
   const cookie = `${name}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${req.secure ? '; Secure' : ''}`;
