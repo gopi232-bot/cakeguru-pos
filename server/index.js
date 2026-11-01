@@ -85,18 +85,20 @@ const h = fn => (req, res) => {
 
 // ---------- Staff, sessions & permissions ----------
 // Roles stack: admin > manager > biller; "wholesale" is the wholesale order-taker role. Admins don't record sales.
+// R2: the biller builds bills and takes no money; the cashier collects. One person may hold both roles (R1).
 // Kitchen staff see only the cakes in the kitchen; dispatchers only the deliveries that are ready.
 const ROLE_PERMS = {
   admin: ['admin', 'manage', 'wholesale', 'sell', 'kitchen', 'dispatch'],
   manager: ['manage', 'wholesale', 'sell', 'kitchen', 'dispatch'],
   biller: ['sell'],
+  cashier: ['sell'],
   wholesale: ['wholesale'],
   kitchen: ['kitchen'],
   dispatcher: ['dispatch'],
 };
 const ROLES = Object.keys(ROLE_PERMS);
 const PERM_LABEL = { admin: 'Admins', manage: 'Managers', wholesale: 'Wholesale staff', sell: 'Till staff', kitchen: 'Kitchen staff', dispatch: 'Dispatchers', any: 'Signed-in staff' };
-const rolesOf = u => [...new Set(String(u?.roles || '').split(',').map(r => (r === 'cashier' ? 'biller' : r)).filter(r => ROLES.includes(r)))];
+const rolesOf = u => [...new Set(String(u?.roles || '').split(',').filter(r => ROLES.includes(r)))];
 const permsOf = u => new Set(rolesOf(u).flatMap(r => ROLE_PERMS[r]));
 const can = (u, perm) => !!u && (perm === 'any' || permsOf(u).has(perm));
 
@@ -123,10 +125,13 @@ const RIGHT_LABEL = Object.fromEntries(RIGHT_GROUPS.flatMap(([, rs]) => rs));
 const RIGHT_KEYS = Object.keys(RIGHT_LABEL);
 const BILLING_RIGHTS = RIGHT_GROUPS[0][1].map(([k]) => k);
 const groupKeys = (...names) => RIGHT_GROUPS.filter(([g]) => names.includes(g)).flatMap(([, rs]) => rs.map(([k]) => k));
+// Rights that take money: the cashier's, not the biller's (R2).
+const CASHIER_ONLY = ['bill.collect', 'bill.wallet'];
 const ROLE_RIGHTS = {
   admin: RIGHT_KEYS.filter(k => !BILLING_RIGHTS.includes(k)),
   manager: RIGHT_KEYS,
-  biller: groupKeys('Billing', 'Discounts', 'Cash & day'),
+  biller: groupKeys('Billing', 'Discounts').filter(k => !CASHIER_ONLY.includes(k)),
+  cashier: [...CASHIER_ONLY, 'bill.reprint', ...groupKeys('Cash & day')],
   wholesale: [], kitchen: [], dispatcher: [],
 };
 const roleRights = roles => new Set(roles.flatMap(r => ROLE_RIGHTS[r] || []));
@@ -136,7 +141,7 @@ const parseRights = v => { try { const o = JSON.parse(v || '{}'); return o && ty
 function rightsOf(u) {
   const roles = rolesOf(u), set = roleRights(roles);
   for (const [k, on] of Object.entries(parseRights(u?.rights))) if (RIGHT_KEYS.includes(k)) { if (on) set.add(k); else set.delete(k); }
-  if (billingBarred(roles) || !roles.some(r => ['biller', 'manager'].includes(r))) for (const k of BILLING_RIGHTS) set.delete(k);
+  if (billingBarred(roles) || !roles.some(r => ['biller', 'cashier', 'manager'].includes(r))) for (const k of BILLING_RIGHTS) set.delete(k);
   return set;
 }
 const hasRight = (u, r) => rightsOf(u).has(r);
@@ -183,6 +188,9 @@ function requiredRights(req) {
   else if (is('POST', /^\/inv\/pos\/\d+\/approve$/)) r.push('inv.po_approve');
   else if (m !== 'GET' && /^\/inv\/(suppliers|purchases|supplier-payments|pos)(\/|$)/.test(p)) r.push('inv.purchase');
   if (is('POST', /^\/tabs\/\d+\/items$/) && Array.isArray(b.items) && b.items.some(i => i?.nc)) r.push('bill.nc');
+  // R2: taking money with a bill, an order or a handover is the cashier's job.
+  const takesMoney = (Array.isArray(b.payments) && b.payments.some(x => Number(x?.amount) > 0)) || Number(b.amount) > 0;
+  if (m === 'POST' && takesMoney && /^\/(orders|cake-orders|tabs\/\d+\/bill|orders\/\d+\/fulfill)$/.test(p) && !r.includes('bill.collect')) r.push('bill.collect');
   return r;
 }
 const nowLocal = () => db.prepare("SELECT datetime('now','localtime') AS t").get().t;
@@ -326,7 +334,7 @@ function requiredPerm(req) {
   if (/^\/(expenses|gift-cards)(\/|$)/.test(p) || /^\/customers\/\d+\/wallet$/.test(p)) return 'sell';
   if (/^\/inv(\/|$)/.test(p)) return 'manage';
   if (is('PATCH', /^\/orders\/\d+$/)) return 'sell';                     // cancelling also needs the bill.cancel right
-  if (is('POST', /^\/orders\/\d+\/(payments|fulfill|payment-requests|printed)$/)) return 'sell';
+  if (is('POST', /^\/orders\/\d+\/(payments|fulfill|payment-requests|printed|to-cashier)$/)) return 'sell';
   if (is('PUT', /^\/orders\/\d+\/items$/)) return 'wholesale';
   if (is('POST', /^\/payment-requests\/\d+\/(paid|cancel)$/)) return 'sell';
   if (is('POST', /^\/orders\/\d+\/whatsapp\/\d+\/retry$/)) return 'sell';
@@ -2369,7 +2377,10 @@ function createOrder(body, { internal = false, confirmUnpaid = false, cake = fal
   const pax = body.pax ? Math.max(1, Math.min(999, Math.round(Number(body.pax)) || 1)) : null;
   const servedBy = body.served_by ? cleanText(body.served_by, 80) : null;
   need(!servedBy || db.prepare('SELECT 1 FROM users WHERE name = ? AND active = 1').get(servedBy), `${servedBy} isn't on the staff list`);
-  if (type === 'sale' && kind !== 'due') need(paid >= total - 0.001, 'Walk-in sale must be fully paid');
+  // R2, R3: a biller's bill is issued now and waits at the cashier, who collects it in full.
+  const toCashier = !!body.to_cashier && type !== 'wholesale' && kind !== 'comp';
+  if (toCashier) need(!payments.length, 'The cashier takes the payment');
+  if (type === 'sale' && kind !== 'due' && !toCashier) need(paid >= total - 0.001, 'Walk-in sale must be fully paid');
   if (kind === 'due') need(paid < total - 0.001, 'This bill is fully paid: charge it as a normal sale');
   if (type !== 'sale') need(body.pickup_date >= today(), "The pickup date can't be in the past");
 
@@ -2385,7 +2396,7 @@ function createOrder(body, { internal = false, confirmUnpaid = false, cake = fal
   let status = type === 'sale' ? 'fulfilled' : 'open';
   const requiredPct = Number(getSettings().deposit_required_pct) || 0;
   if (type === 'order') {
-    if (body.as_quote) status = 'quote';
+    if (body.as_quote || toCashier) status = 'quote';
     else if (!confirmUnpaid && paid < round2(total * requiredPct / 100) - 0.001) {
       if (body.override_pin) {
         need(managerOk(body.override_pin), 'Wrong manager PIN');
@@ -2422,6 +2433,7 @@ function createOrder(body, { internal = false, confirmUnpaid = false, cake = fal
       if (l.nc_reason || comm) db.prepare('UPDATE order_items SET menu_price = ?, nc_reason = ?, commission = ? WHERE id = ?').run(l.menu_price, l.nc_reason, comm, li);
     }
     if (roundOff) db.prepare('UPDATE orders SET round_off = ? WHERE id = ?').run(roundOff, id);
+    if (toCashier) db.prepare('UPDATE orders SET cashier_pending = 1 WHERE id = ?').run(id);
     db.prepare(`UPDATE orders SET pax = ?, served_by = ?, counter = ?, tip = ?, tip_method = ?, platform = ?, platform_order_no = ?, platform_commission = ?,
         platform_discount = ?, discount_auto = ? WHERE id = ?`).run(pax ?? tab?.pax ?? null, servedBy ?? tab?.served_by ?? null, requestContext().counter, tip?.amount || 0, tip?.method || null,
       platform?.name || null, platformNo, platform ? round2(total * platform.pct / 100) : 0, platform ? Math.max(0, round2(body.platform_discount)) : 0, autoApplied ? 1 : 0, id);
@@ -2477,7 +2489,10 @@ app.get('/api/today', h(req => {
   const taken = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS total FROM orders
     WHERE type != 'sale' AND status NOT IN ('cancelled','quote') AND date(created_at) = ? AND outlet_id = ?`).get(date, requestContext().outletId);
   // Cake orders booked here and waiting for the cashier to collect the advance before they go to the kitchen.
-  const awaiting = db.prepare(`${orderListSql} WHERE o.status = 'quote' AND o.stage IS NOT NULL AND o.outlet_id = ? ORDER BY o.id DESC LIMIT 30`).all(requestContext().outletId);
+  // Also bills and orders a biller sent to the cashier (R2): only this shop's (R3), until paid (a sale) or confirmed (an order).
+  const awaiting = db.prepare(`${orderListSql} WHERE o.outlet_id = ? AND o.status != 'cancelled' AND ((o.status = 'quote' AND o.stage IS NOT NULL)
+      OR (o.cashier_pending = 1 AND o.total - o.paid > 0.009))
+    ORDER BY o.id DESC LIMIT 50`).all(requestContext().outletId);
   return { date, orders, sales, taken, awaiting };
 }));
 
@@ -2571,6 +2586,8 @@ function cancelOrder(o, by = null, reason = null) {
 app.post('/api/orders/:id/payments', h(req => {
   const o = loadOrder(req.params.id);
   need(o.status !== 'cancelled', 'Order is cancelled');
+  // A bill sent to the cashier is collected at its own shop (R2).
+  need(!o.cashier_pending || o.outlet_id === requestContext().outletId, "This bill is waiting at another shop's cashier");
   const payments = cleanPayments(req.body.payments || [req.body]);
   need(payments.length, 'Amount must be positive');
   const sum = round2(payments.reduce((s, p) => s + p.amount, 0));
@@ -2594,8 +2611,17 @@ app.post('/api/orders/:id/payments', h(req => {
 function confirmIfDeposited(orderId) {
   const pct = Number(getSettings().deposit_required_pct) || 0;
   const r = db.prepare(`UPDATE orders SET status = 'open' WHERE id = ? AND status = 'quote' AND paid >= MAX(ROUND(total * ? / 100, 2), COALESCE(advance_due, 0)) - 0.001`).run(orderId, pct);
-  if (r.changes) notify(orderId, 'confirmed');
+  if (r.changes) { db.prepare('UPDATE orders SET cashier_pending = 0 WHERE id = ?').run(orderId); notify(orderId, 'confirmed'); }
 }
+
+// R2, R23: at pickup the biller sends the balance to the cashier; the order is handed over once it is paid.
+app.post('/api/orders/:id/to-cashier', h(req => {
+  const o = loadOrder(req.params.id);
+  need(['open', 'ready'].includes(o.status), `Order is already ${o.status}`);
+  need(o.total - o.paid > 0.009, 'Nothing is left to pay');
+  db.prepare('UPDATE orders SET cashier_pending = 1 WHERE id = ?').run(o.id);
+  return loadOrder(o.id);
+}));
 
 // Pickup / delivery handover: optionally takes the final payment, then marks fulfilled.
 app.post('/api/orders/:id/fulfill', h(req => fulfilOrder(loadOrder(req.params.id), req.body)));

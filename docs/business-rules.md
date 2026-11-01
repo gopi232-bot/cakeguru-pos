@@ -104,7 +104,7 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
 |---|---|---|---|
 | T1 | R18 | The kitchen time defaults to the delivery time and can be typed. It must always be 1 hour before delivery, with no field to type. | ✅ Built 1 Nov 2026 |
 | T2 | R17a | Eggless is a separate flavour row by name. Each flavour needs its own eggless rate, and the biller picks Egg or Eggless per row. | ✅ Built 1 Nov 2026 |
-| T3 | R2, R3 | The biller takes the money at checkout. The biller's Pay becomes "Send to cashier" (bill issued, due); the cashier's till lists that shop's waiting bills and collects. Bills only reach cashiers of the same shop. | ❌ |
+| T3 | R2, R3 | The biller takes the money at checkout. The biller's Pay becomes "Send to cashier" (bill issued, due); the cashier's till lists that shop's waiting bills and collects. Bills only reach cashiers of the same shop. | ✅ Built 1 Nov 2026 |
 | T4 | R8 | Any biller can apply a discount code. Only a manager may apply one. | ❌ |
 | T5 | R5, R6 | Deleting a held bill needs no reason, and day close does not check for held bills. | ❌ |
 | T6 | R40, R41 | Check that day close needs a physical count of every stock-tracked item. | to check |
@@ -146,3 +146,11 @@ The workflow app's earlier steps 1–3 (built 1 Nov 2026) stay in the code but a
 - 1 Nov 2026 (evening): owner's decision reversed: "i want the old till… we will have separate app for pos, and dashboard. but freeze the business logic." The counter till stays the POS; the workflow app's rules are copied into it. The demo runs the till again on port 3300.
 - 1 Nov 2026: T1 built (R18). The till's cake form no longer has a kitchen date and time to type; it shows "Kitchen ready by …" 1 hour before delivery, and the server sets the same whatever is sent. A test checks it, including a 00:30 delivery whose kitchen time is 23:30 the day before.
 - 1 Nov 2026: T2 built (R17a). The till's Cake menu has an eggless price per flavour (empty = not made eggless; the paste list takes `Name@price@eggless`). On the cake form each flavour row has Egg / Eggless at its own rate; the order's cake type is now Regular or Vegan, and the slip shows "Eggless" on each eggless row. Existing separate "… Eggless" flavour rows still work; the owner can merge them by entering the eggless price on the plain row and switching the old row off.
+- 1 Nov 2026: T3 built (R2, R3, R13, R23). **Cashier is a role of its own again** (Staff → Edit → Roles). A Biller no longer has the rights to take payments, top up wallets or use the drawer and Start/End of Day; a Cashier has them. One person can have both roles (R1); Managers keep everything.
+  - Walk-in bill: the biller's button reads "Send to cashier · ₹…"; the bill gets its invoice number, prints, sends its KOTs and takes the stock at once (R3), unpaid.
+  - Order: placed by the biller as waiting for its deposit; it is confirmed when the cashier collects it.
+  - Pickup: "Hand over" with a balance sends it to the cashier; the biller hands over once it is paid.
+  - The cashier's Today screen lists "Waiting at the cashier" for **this shop only**, with Collect; the server refuses a payment from another shop's till and any payment taken by someone without the right.
+  - The server refuses money from a biller on a bill, order, table or handover, not only on the screen. Tests cover all of this.
+  - **Live shop:** after this update, billers on the live till can no longer take money. Before updating, give the Cashier role to whoever collects (or to the biller too, at a one-person counter).
+  - Still open: the excess-advance refund at cake pickup (R24) is recorded from the biller's settle screen; moving it to the cashier is a follow-up. Unpaid bills at day close are not yet blocked (no rule says so).

@@ -262,7 +262,7 @@ legacy.close();
 
 // The login card: a text file and a printable page with the same content.
 const tills = [['Owner', 'Owner (admin)', '1234', 'Everything, including settings and reports'], ['Meera', 'Manager', '2222', 'Billing, day start/close, reports'],
-  ['Ravi', 'Biller', '1111', 'Billing, cake orders, KOTs'], ['Sam', 'Biller (wholesale)', '3333', 'Billing and wholesale orders'], ['Arjun', 'Time clock only', '4444', 'Clocks in and out; cannot bill']];
+  ['Ravi', 'Biller', '1111', 'Bills and cake orders, sends them to the cashier; KOTs'], ['Kavya', 'Cashier', '5555', 'Collects bills and cake advances (home screen), drawer, Start/End of Day'], ['Sam', 'Biller (wholesale)', '3333', 'Billing and wholesale orders'], ['Arjun', 'Time clock only', '4444', 'Clocks in and out; cannot bill']];
 const logins = [['owner', 'Owner', 'Dashboard, menu and outlet prices, approvals, staff access'], ['biller', 'Biller · MG Road and Jayanagar', 'New sale, Hold bill, cake orders, cake pickup'],
   ['biller2', 'Biller · Jayanagar only', 'Same as biller, one shop only'], ['cashier', 'Cashier · both shops', 'Collects payments, advance receipts, X/Z reports, day close'],
   ['supervisor', 'Shop supervisor · both shops', 'Receives kitchen stock, wastage, day-end stock count'], ['finance', 'Finance', 'Refunds, approves day close, supplier payments'],

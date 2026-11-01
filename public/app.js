@@ -189,7 +189,7 @@ function showRequest(o, pr) {
 }
 
 // ---------- Staff sign-in, lock screen & time clock ----------
-const ROLE_LABEL = { admin: 'Admin', manager: 'Manager', biller: 'Biller', wholesale: 'Wholesale', kitchen: 'Kitchen', dispatcher: 'Dispatcher' };
+const ROLE_LABEL = { admin: 'Admin', manager: 'Manager', biller: 'Biller', cashier: 'Cashier', wholesale: 'Wholesale', kitchen: 'Kitchen', dispatcher: 'Dispatcher' };
 const can = perm => !!S.user && (perm === 'any' || S.user.perms.includes(perm));
 // A right from Staff → Rights (e.g. 'bill.reprint').
 const has = right => !!S.user?.rights?.includes(right);
@@ -1309,6 +1309,18 @@ async function collectAdvance(o) {
   } catch (e) { fail(e); return false; }
 }
 
+// R2: the cashier collects a bill a biller sent, in full, and prints the receipt.
+async function collectBill(o) {
+  const pays = await payModal({ title: `Collect · bill ${billNo(o)}`, due: balanceOf(o) });
+  if (!pays) return false;
+  try {
+    await api(`/orders/${o.id}/payments`, { method: 'POST', body: { payments: pays, taken_by: staff() } });
+    toast(`✅ Bill ${billNo(o)} paid`);
+    printOrders([o.id], 'receipt');
+    return true;
+  } catch (e) { fail(e); return false; }
+}
+
 // ---------- Cake settlement ----------
 // When the finished cake comes back from the kitchen: its actual weight per flavour, and add-ons put on in the kitchen.
 // Nothing else on the order changes; the booked rate per kg stays and payments stay.
@@ -1576,6 +1588,11 @@ async function handOver(o) {
       const choice = await confirmBox(`Wholesale order #${o.id} has ${money(bal)} unpaid. Deliver on account (invoice later)?`, 'Deliver on account');
       if (!choice) return false;
       force = true;
+    } else if (!has('bill.collect')) {
+      // R2, R23: the customer pays the balance at the cashier first.
+      try { await api(`/orders/${o.id}/to-cashier`, { method: 'POST' }); } catch (e) { fail(e); return false; }
+      toast(`#${o.id}: the customer pays ${money(bal)} at the cashier. Hand it over once it is paid`);
+      return true;
     } else {
       payments = await payModal({ title: `Collect balance · #${o.id}`, due: bal });
       if (!payments) return false;
@@ -1619,11 +1636,13 @@ views.today = async main => {
       <div class="card kpi"><div class="v">${counts.fulfilled}</div><div class="l">Handed over</div></div>
       <div class="card kpi"><div class="v">${money(dueTotal)}</div><div class="l">Balance to collect</div></div>
     </div>
-    ${d.awaiting?.length ? `<div class="spacer"></div><div class="card"><h2>💳 Waiting for advance at the cashier (${d.awaiting.length})</h2>
-      <p class="small muted">Cake orders booked by the biller. They go to the kitchen once the advance is collected.</p>
-      <div class="table-wrap"><table class="table">${d.awaiting.map(o => `<tr data-await="${o.id}"><td><strong>#${o.id}</strong></td><td>${esc(o.customer_name || '')} <span class="muted small">${esc(o.customer_phone || '')}</span><div class="small muted">${esc(o.summary || '')}</div></td>
-        <td class="small">Due ${esc(fmtDate(o.pickup_date))} ${esc(o.pickup_window || '')}</td><td class="num">Advance <strong>${money(depositDue(o))}</strong><div class="small muted">of ${money(o.total)}</div></td>
-        <td class="right nowrap"><button class="btn sm" data-await-open>Open</button> <button class="btn sm primary" data-collect>Collect advance</button></td></tr>`).join('')}</table></div></div>` : ''}
+    ${d.awaiting?.length ? `<div class="spacer"></div><div class="card"><h2>💳 Waiting at the cashier (${d.awaiting.length})</h2>
+      <p class="small muted">Bills and orders sent by the billers of this shop. Cake orders go to the kitchen once the advance is collected.</p>
+      <div class="table-wrap"><table class="table">${d.awaiting.map(o => `<tr data-await="${o.id}"><td><strong>${o.type === 'sale' ? esc(billNo(o)) : `#${o.id}`}</strong>${o.taken_by ? `<div class="small muted">${esc(o.taken_by)}</div>` : ''}</td><td>${esc(o.customer_name || o.bill_name || (o.type === 'sale' ? 'Walk-in' : ''))} <span class="muted small">${esc(o.customer_phone || '')}</span><div class="small muted">${esc(o.summary || '')}</div></td>
+        ${o.status !== 'quote' ? `<td class="small">${o.type === 'sale' ? `Bill · ${esc(fmtHM(String(o.created_at || '').slice(11, 16)))}` : `Balance at pickup · ${esc(fmtDate(o.pickup_date))}`}</td><td class="num">To pay <strong>${money(balanceOf(o))}</strong></td>
+        <td class="right nowrap"><button class="btn sm" data-await-open>Open</button> <button class="btn sm primary" data-collect>Collect ${money(balanceOf(o))}</button></td></tr>`
+        : `<td class="small">Due ${esc(fmtDate(o.pickup_date))} ${esc(o.pickup_window || '')}</td><td class="num">Advance <strong>${money(depositDue(o))}</strong><div class="small muted">of ${money(o.total)}</div></td>
+        <td class="right nowrap"><button class="btn sm" data-await-open>Open</button> <button class="btn sm primary" data-collect>Collect advance</button></td></tr>`}`).join('')}</table></div></div>` : ''}
     <div class="spacer"></div>
     <div class="toolbar">
       <div class="tabs">${['all', 'open', 'ready', 'fulfilled'].map(f => `<button class="tab ${todayState.filter === f ? 'active' : ''}" data-filter="${f}">${f === 'all' ? 'All' : STATUS_LABEL[f]} (${counts[f]})</button>`).join('')}</div>
@@ -1660,7 +1679,7 @@ views.today = async main => {
     if (aw) {
       const o = d.awaiting.find(x => x.id === Number(aw.dataset.await));
       if (b.dataset.awaitOpen !== undefined) return openOrder(o.id, go);
-      if (b.dataset.collect !== undefined) { if (await collectAdvance(o)) go(); }
+      if (b.dataset.collect !== undefined) { if (await (o.status !== 'quote' ? collectBill(o) : collectAdvance(o))) go(); }
       return;
     }
     const card = e.target.closest('.pickup');
@@ -2071,7 +2090,7 @@ function paintCart() {
         <button class="btn ${S.held?.length ? 'primary' : ''}" data-act="held" title="Bills on hold at this shop">📋 Held${S.held?.length ? ` (${S.held.length})` : ''}</button>
         ${isOrder ? `<button class="btn" data-act="quote" ${cart.lines.length ? '' : 'disabled'}>Save quote</button>` : ''}
         ${isTable ? `<button class="btn" data-act="send" ${cart.lines.length && cart.tab ? '' : 'disabled'}>🍳 Send to kitchen</button>` : ''}
-        <button class="btn primary big grow" data-act="checkout" ${hasItems ? '' : 'disabled'}>${isOrder ? 'Place order' : isTable ? `Bill ${money(t.total)}` : `Charge ${money(t.total)}`}</button>
+        <button class="btn primary big grow" data-act="checkout" ${hasItems ? '' : 'disabled'}>${!has('bill.collect') ? `Send to cashier · ${money(t.total)}` : isOrder ? 'Place order' : isTable ? `Bill ${money(t.total)}` : `Charge ${money(t.total)}`}</button>
       </div>
     </div>`;
 
@@ -2360,7 +2379,12 @@ async function checkout(asQuote = false, kind = null) {
   const reqPct = Number(S.settings.deposit_required_pct) || 0;
   const required = round2(t.total * reqPct / 100);
   let payments = [];
-  if (kind === 'due') {
+  // R2: without the right to take payments, the bill (or the order's deposit) is paid at the cashier.
+  const toCashier = !has('bill.collect') && kind !== 'comp';
+  if (toCashier) {
+    extra = { to_cashier: true };
+    if (kind === 'due') { const d = await dueBillModal(t.total); if (!d) return; extra = { due_bill: { name: d.name, phone: d.phone } }; }
+  } else if (kind === 'due') {
     const d = await dueBillModal(t.total);
     if (!d) return;
     payments = d.payments; extra = { due_bill: { name: d.name, phone: d.phone } };
@@ -2423,10 +2447,11 @@ function doneModal(o) {
   const isOrder = o.type !== 'sale';
   const quote = o.status === 'quote';
   const m = modal({
-    title: quote ? `Quote #${o.id} saved` : isOrder ? `Order #${o.id} placed` : o.bill_kind === 'due' ? `Due bill ${billNo(o)} saved`
+    title: o.cashier_pending ? `${isOrder ? `Order #${o.id}` : `Bill ${billNo(o)}`} sent to the cashier` : quote ? `Quote #${o.id} saved` : isOrder ? `Order #${o.id} placed` : o.bill_kind === 'due' ? `Due bill ${billNo(o)} saved`
       : o.bill_kind === 'comp' ? `Complimentary bill ${billNo(o)}` : `${o.table_label ? `Table ${o.table_label}: bill` : 'Sale'} ${billNo(o)} complete`,
     body: `<div class="done-big">${quote ? '📝' : o.bill_kind === 'due' ? '🧾' : o.bill_kind === 'comp' ? '🎁' : '✅'} ${money(o.bill_kind === 'comp' ? o.subtotal : o.total)}</div>
-      <p class="c">${isOrder ? `${esc(o.customer_name)} · ${fulfilLine(o)}<br>${quote
+      <p class="c">${o.cashier_pending ? `The customer pays <strong>${money(isOrder ? depositDue(o) : balanceOf(o))}</strong> at the cashier${isOrder ? ' (deposit); the order is confirmed once it is paid' : ''}.`
+      : isOrder ? `${esc(o.customer_name)} · ${fulfilLine(o)}<br>${quote
         ? `Not on production yet — <strong>${money(depositDue(o))}</strong> deposit confirms it.`
         : balanceOf(o) > 0.009 ? `Paid ${money(o.paid)} · <strong>${money(balanceOf(o))} due at handover</strong>` : 'Paid in full'}`
       : o.bill_kind === 'due' ? `${esc(o.bill_name)} · ${esc(o.bill_phone)}<br>Paid ${money(o.paid)} · <strong>${money(balanceOf(o))} still due</strong>`
@@ -4032,7 +4057,7 @@ async function team(main, head) {
         <td class="right">${can('admin') ? '<button class="btn sm" data-edit>Edit</button>' : ''}</td></tr>`).join('')}
     </tbody></table></div>
     <p class="small muted">Roles: <strong>Admin</strong> everything incl. settings, staff and rights, except recording sales · <strong>Manager</strong> billing, cancellations, refunds, reports, products, time sheets, approvals ·
-      <strong>Biller</strong> bills, tables, orders and payments · <strong>Wholesale</strong> wholesale orders & standing orders. Each person's rights can be changed under Edit → Rights.</p>`;
+      <strong>Biller</strong> bills, tables and orders, sends them to the cashier · <strong>Cashier</strong> collects payments and advances, drawer and day · <strong>Wholesale</strong> wholesale orders & standing orders. Each person's rights can be changed under Edit → Rights.</p>`;
   const go = () => team(main, head);
   main.onclick = e => {
     const b = e.target.closest('[data-edit]');

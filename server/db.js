@@ -616,6 +616,7 @@ if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n === 0) {
       const add = db.prepare('INSERT INTO users (name, roles, pin_key) VALUES (?, ?, ?)');
       add.run('Meera', 'manager,biller', pinKey('2222'));
       add.run('Ravi', 'biller', pinKey('1111'));
+      add.run('Kavya', 'cashier', pinKey('5555'));
       add.run('Sam', 'biller,wholesale', pinKey('3333'));
       add.run('Arjun (dishes)', '', pinKey('4444'));
     }
@@ -1042,7 +1043,8 @@ CREATE TABLE IF NOT EXISTS cake_album (
 // Cake orders move punched → inprocess (allocated to the kitchen) → ready (prepared) → fulfilled (delivered).
 addColumn('orders', 'stage', 'TEXT');
 addColumn('cake_flavours', 'eggless_price', 'REAL');  // R17a: its own eggless rate; empty means it isn't made eggless
-addColumn('orders', 'kitchen_by', 'TEXT');           // 'YYYY-MM-DD HH:MM' the kitchen must finish by
+addColumn('orders', 'kitchen_by', 'TEXT');
+addColumn('orders', 'cashier_pending', 'INTEGER NOT NULL DEFAULT 0');   // R2: sent by a biller, waiting for the cashier to collect           // 'YYYY-MM-DD HH:MM' the kitchen must finish by
 addColumn('orders', 'order_taken_by', 'TEXT');       // the staff member who took the order (may differ from who keyed it)
 addColumn('orders', 'recipient_name', 'TEXT');
 addColumn('orders', 'recipient_phone', 'TEXT');
@@ -1143,7 +1145,8 @@ addColumn('orders', 'table_label', 'TEXT');
 addColumn('orders', 'cancelled_at', 'TEXT');
 addColumn('orders', 'cancelled_by', 'TEXT');
 addColumn('orders', 'cancel_reason', 'TEXT');
-// Roles and rights: "cashier" is now "biller", and admins don't record sales (an admin who must bill is given the Biller role on purpose).
+// Roles and rights: admins don't record sales (an admin who must bill is given the Biller role on purpose).
+// (This once also turned "cashier" into "biller"; Cashier is a role of its own again since R2.)
 addColumn('users', 'rights', 'TEXT');
 addColumn('users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0');   // set when someone else chose the password
 db.exec(`CREATE TABLE IF NOT EXISTS staff_audit (
@@ -1151,7 +1154,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS staff_audit (
 if (db.prepare("SELECT value FROM settings WHERE key = 'roles_v2'").get()?.value !== '1') {
   db.exec('BEGIN');
   for (const u of db.prepare('SELECT id, roles FROM users').all()) {
-    let roles = String(u.roles || '').split(',').filter(Boolean).map(r => (r === 'cashier' ? 'biller' : r));
+    let roles = String(u.roles || '').split(',').filter(Boolean);
     if (roles.includes('admin')) roles = roles.filter(r => r !== 'biller');
     const next = [...new Set(roles)].join(',');
     if (next !== u.roles) {
