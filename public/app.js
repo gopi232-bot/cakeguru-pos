@@ -1288,6 +1288,62 @@ async function printOrders(ids, kind) {
   } catch (e) { fail(e); }
 }
 
+// ---------- Cake settlement ----------
+// When the finished cake comes back from the kitchen: its actual weight per flavour, and add-ons put on in the kitchen.
+// Nothing else on the order changes; the booked rate per kg stays and payments stay.
+async function settleCake(o) {
+  const cake = o.items.find(i => i.details?.kind === 'cake' && i.details.flavours);
+  let menu; try { menu = await api('/cake-menu'); } catch (e) { fail(e); return false; }
+  const d = cake.details, added = [];
+  const kept = o.items.filter(i => i.details?.kind === 'cake_addon');
+  return new Promise(resolve => {
+    let done = false;
+    const m = modal({ title: `Final weight & add-ons · #${o.id}`, wide: true, onClose: () => { if (!done) resolve(false); },
+      body: `<p class="small muted">Only the weight and new add-ons change. Rates, design, guest, dates and payments stay as booked.</p>
+        <table class="table"><tr><th>Flavour</th><th>Booked</th><th style="width:130px">Final</th><th class="num">Rate</th><th class="num">Amount</th></tr>
+        ${d.flavours.map((f, i) => `<tr><td>${esc(f.name)}</td><td>${f.qty} ${esc(f.uom)}</td><td><input type="number" min="0.001" step="0.001" inputmode="decimal" data-w="${i}" value="${f.qty}"></td><td class="num">${money(f.price)}</td><td class="num" data-amt="${i}">${money(f.qty * f.price)}</td></tr>`).join('')}</table>
+        ${d.booked_weight != null && d.booked_weight !== d.weight ? `<p class="small muted">Booked at ${d.booked_weight} ${esc(d.flavours[0]?.uom || 'kg')}; already settled once.</p>` : ''}
+        <h3>Add-ons</h3>${kept.length ? `<ul class="small">${kept.map(i => `<li>${esc(i.name)} × ${i.qty}${i.details.charge === 'per_unit' ? ' (follows the weight)' : ''} · ${money(i.line_total)}</li>`).join('')}</ul>` : '<p class="small muted">None booked.</p>'}
+        <div id="st-added"></div>
+        <div class="row"><select id="st-addon" class="grow"><option value="">Add an add-on used in the kitchen…</option>${menu.addons.map(a => `<option value="${a.id}">${esc(a.name)} · ${a.charge === 'dynamic' ? 'price at order' : `${money(a.price)}${a.charge === 'per_unit' ? ` / ${esc(a.unit || 'unit')}` : ''}`}</option>`).join('')}</select></div>
+        ${o.paid > 0 ? `<label class="field">If the advance is more than the final bill, return the difference by<select id="st-refund">${[['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card'], ['bank', 'Bank']].map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>` : ''}
+        <p id="st-sum"></p>`,
+      foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="st-save">Update bill</button>' });
+    const weights = () => $$('[data-w]', m.el).map(x => Number(x.value));
+    const paint = () => {
+      const w = weights();
+      w.forEach((q, i) => { $(`[data-amt="${i}"]`, m.el).textContent = money(q * d.flavours[i].price); });
+      $('#st-added', m.el).innerHTML = added.map((a, i) => `<div class="row" data-ai="${i}"><span class="grow">${esc(a.name)}</span>
+        ${a.charge === 'per_unit' ? `<span class="small muted">× final weight</span>` : `<input type="number" min="1" step="1" style="width:80px" data-aq value="${a.qty}">`}
+        ${a.charge === 'dynamic' ? `<input type="number" min="0" step="1" style="width:100px" placeholder="Price" data-ap value="${a.price || ''}">` : `<span>${money(a.price)}</span>`}
+        <button class="btn sm danger" data-arm>×</button></div>`).join('');
+      const total = w.reduce((t, q, i) => t + q * d.flavours[i].price, 0);
+      $('#st-sum', m.el).innerHTML = `Cake now <strong>${money(total)}</strong> (was ${money(cake.line_total)}). The bill, tax and balance are worked out again when you update.`;
+    };
+    m.el.addEventListener('input', e => {
+      const row = e.target.closest('[data-ai]');
+      if (row) { const a = added[Number(row.dataset.ai)]; if (e.target.matches('[data-aq]')) a.qty = Number(e.target.value); if (e.target.matches('[data-ap]')) a.price = Number(e.target.value); return; }
+      if (e.target.matches('[data-w]')) paint();
+    });
+    m.el.addEventListener('click', e => { const rm = e.target.closest('[data-arm]'); if (rm) { added.splice(Number(rm.closest('[data-ai]').dataset.ai), 1); paint(); } });
+    $('#st-addon', m.el).onchange = e => {
+      const a = menu.addons.find(x => x.id === Number(e.target.value)); e.target.value = '';
+      if (a) { added.push({ addon_id: a.id, name: a.name, charge: a.charge, price: a.charge === 'dynamic' ? 0 : a.price, qty: 1 }); paint(); }
+    };
+    $('#st-save', m.el).onclick = async () => {
+      try {
+        const after = await api(`/cake-orders/${o.id}/settle`, { method: 'POST', body: {
+          weights: weights(), refund_method: $('#st-refund', m.el)?.value, taken_by: staff(),
+          addons: added.map(a => ({ addon_id: a.addon_id, qty: a.charge === 'per_unit' ? undefined : a.qty, price: a.charge === 'dynamic' ? a.price : undefined })) } });
+        const bal = balanceOf(after);
+        toast(bal > 0.009 ? `Bill updated: ${money(after.total)}. Balance to collect ${money(bal)}` : `Bill updated: ${money(after.total)}. Nothing more to collect`);
+        done = true; m.close(); resolve(true);
+      } catch (e) { fail(e); }
+    };
+    paint();
+  });
+}
+
 // ---------- Order detail ----------
 async function openOrder(id, after) {
   let o;
@@ -1364,11 +1420,12 @@ async function openOrder(id, after) {
       ${o.type === 'wholesale' ? '<button class="btn" id="od-invoice">🧾 Invoice</button>' : ''}
       ${o.status === 'open' && (!o.stage || can('manage')) ? '<button class="btn" id="od-ready">Mark ready</button>' : ''}
       ${o.status === 'ready' ? '<button class="btn" id="od-reopen">Back to open</button>' : ''}
+      ${live && o.stage && o.items.some(i => i.details?.kind === 'cake' && i.details.flavours) ? '<button class="btn" id="od-settle">⚖️ Final weight &amp; add-ons</button>' : ''}
       ${live ? '<button class="btn primary" id="od-fulfil">Hand over</button>' : ''}`,
   });
   // With the workflows integrated, earlier orders are history: print and look, but money and changes go through the workflows.
   if (INTEGRATED) {
-    $$('#od-return, #od-waive, #od-fb, #od-einv, #od-cancel, #od-request, #od-pay, #od-confirm, #od-items, #od-modify, #od-ready, #od-reopen, #od-fulfil, #od-resched, [data-paymod], [data-rq], [data-waretry]', m.el)
+    $$('#od-return, #od-waive, #od-fb, #od-einv, #od-cancel, #od-request, #od-pay, #od-confirm, #od-items, #od-modify, #od-settle, #od-ready, #od-reopen, #od-fulfil, #od-resched, [data-paymod], [data-rq], [data-waretry]', m.el)
       .forEach(b => (b.id === 'od-resched' ? b.closest('.row') : b).remove());
     m.body.insertAdjacentHTML('afterbegin', '<div class="card notice" style="margin-bottom:10px">📚 Earlier record, read-only here. Payments, refunds, cancellations and new orders go through the Billing, Cashier and Finance workflows.</div>');
   }
@@ -1385,6 +1442,7 @@ async function openOrder(id, after) {
     } catch (e) { fail(e); }
   });
   $('#od-request', m.el)?.addEventListener('click', async () => { if (await requestPayment(o)) { after?.(); } });
+  $('#od-settle', m.el)?.addEventListener('click', async () => { if (await settleCake(o)) refresh(); });
   m.el.addEventListener('click', async e => {
     const w = e.target.closest('[data-waretry]');
     if (w) { try { await api(`/orders/${o.id}/whatsapp/${w.closest('[data-wid]').dataset.wid}/retry`, { method: 'POST' }); toast('Sending again'); setTimeout(refresh, 1500); } catch (er) { fail(er); } return; }

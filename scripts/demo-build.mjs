@@ -102,11 +102,27 @@ const methods = ['cash', 'cash', 'upi', 'upi', 'upi', 'card'];
 // Cake orders waiting for today and tomorrow, taken yesterday with an advance, so Today and Production have work on them.
 // They are taken while yesterday is still open; otherwise Start of Day asks to confirm them as late payments.
 const upcoming = [[0, '11:00-12:00', 1], [0, '16:00-17:00', 1], [0, '18:00-19:00', jnId], [0, '19:00-20:00', 1], [1, '10:00-11:00', 1], [1, '17:00-18:00', jnId], [2, '12:00-13:00', 1]];
+// Each is a custom cake as the cake form makes it: flavour by weight at the per-kg rate, a design from the album, an add-on, 5% GST.
+// Today's first MG Road cake is already back from the kitchen, so Final weight & add-ons can be shown at pickup.
+const cakeItem = legacy.prepare('INSERT INTO order_items (order_id, product_id, name, qty, unit_price, line_total, details, tax_rate, tax_amount) VALUES (?, NULL, ?, ?, ?, ?, ?, 5, ?)');
+let readyShown = false;
 function takeUpcoming(shop) {
+  const flavourRows = legacy.prepare('SELECT id, name, price FROM cake_flavours ORDER BY sort').all();
+  const designs = legacy.prepare('SELECT id, category, name, photo FROM cake_album').all();
+  const topperAddon = legacy.prepare("SELECT * FROM cake_addons WHERE name LIKE 'Cake topper%'").get();
   for (const [offset, window] of upcoming.filter(u => u[2] === shop)) {
-    const [name, price] = pick(cakes), c = pick(customers), advance = Math.round(price * 0.5);
-    const id = Number(order.run('order', 'open', c.id, day(offset), window, price, price, advance, 'Message: "Happy Birthday ' + c.name.split(' ')[0] + '"', staffByShop[shop][0], `${day(-1)} 15:00:00`, null, null, shop, 'waiting').lastInsertRowid);
-    item.run(id, null, name, 1, price, price);
+    const c = pick(customers), f = pick(flavourRows), qty = pick([1, 1, 1.5, 2, 0.5]), design = pick(designs), first = c.name.split(' ')[0];
+    const amount = Math.round(qty * f.price), topper = topperAddon.price, subtotal = amount + topper, tax = Math.round(subtotal * 5) / 100, total = Math.round((subtotal + tax) * 100) / 100;
+    const advance = Math.round(total * 0.5), ready = !readyShown && shop === 1 && offset === 0;
+    if (ready) readyShown = true;
+    const id = Number(order.run('order', ready ? 'ready' : 'open', c.id, day(offset), window.slice(0, 5), subtotal, total, advance, null, staffByShop[shop][0], `${day(-1)} 15:00:00`,
+      ready ? `${day(0)} 09:30:00` : null, null, shop, ready ? 'inprocess' : 'punched').lastInsertRowid);
+    legacy.prepare('UPDATE orders SET tax = ?, order_taken_by = ?, kitchen_by = ? WHERE id = ?').run(tax, staffByShop[shop][0], `${day(offset)} ${window.slice(0, 5)}`, id);
+    if (ready) legacy.prepare("UPDATE orders SET chef = 'Arjun', chef_at = ? WHERE id = ?").run(`${day(0)} 07:00:00`, id);
+    const details = { kind: 'cake', version: 3, flavours: [{ id: f.id, name: f.name, qty, uom: 'kg', price: f.price, amount }], weight: qty, cake_type: f.name.includes('Eggless') ? 'Eggless' : 'Regular',
+      message: `Happy Birthday ${first}`, photos: [], album: [design], voice_notes: [], guest_note: '', chef_note: '' };
+    cakeItem.run(id, `Custom cake · ${f.name}`, 1, amount, amount, JSON.stringify(details), Math.round(amount * 5) / 100);
+    cakeItem.run(id, topperAddon.name, 1, topper, topper, JSON.stringify({ kind: 'cake_addon', addon_id: topperAddon.id, charge: topperAddon.charge, unit: topperAddon.unit, gst_rate: 5 }), Math.round(topper * 5) / 100);
     pay.run(id, advance, 'upi', staffByShop[shop][0], `${day(-1)} 15:00:00`);
   }
 }

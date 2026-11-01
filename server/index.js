@@ -312,6 +312,7 @@ function requiredPerm(req) {
   if (/^\/cake-kitchen(\/|$)/.test(p)) return 'kitchen';
   if (/^\/dispatch(\/|$)/.test(p)) return 'dispatch';
   if (/^\/cake-orders$/.test(p)) return 'sell';
+  if (is('POST', /^\/cake-orders\/\d+\/settle$/)) return 'sell';
   if (/^\/cake-orders\/\d+$/.test(p)) return 'manage';
   if (/^\/(cake-menu|cake-flavours|cake-addons|cake-album)(\/|$)/.test(p)) return m === 'GET' ? 'sell' : 'manage';
   if (/^\/kitchen-counters(\/|$)/.test(p)) return m === 'GET' ? 'sell' : 'manage';
@@ -2041,6 +2042,65 @@ app.put('/api/cake-orders/:id', h(req => {
     db.prepare("UPDATE orders SET override_by = COALESCE(?, override_by), override_note = TRIM(COALESCE(override_note || '; ', '') || ?, '; ') WHERE id = ?")
       .run(note ? requestContext().approver : null, changed, o.id);
     confirmIfDeposited(o.id);
+  });
+  return loadOrder(o.id);
+}));
+
+// Settlement at pickup: the finished cake's actual weight and any add-ons put on in the kitchen. Only these change:
+// each flavour keeps its booked rate, per-unit add-ons that followed the weight follow it again, existing add-ons,
+// design, guest, dates and payments stay. If the advance is now more than the bill, the difference goes back.
+app.post('/api/cake-orders/:id/settle', h(req => {
+  const o = loadOrder(req.params.id);
+  need(o.stage && ['open', 'ready'].includes(o.status), 'Only a cake order that has not been handed over can be settled');
+  const b = req.body || {};
+  const rows = db.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id').all(o.id).map(i => ({ ...i, details: i.details ? JSON.parse(i.details) : null }));
+  const cake = rows.find(i => i.details?.kind === 'cake' && Array.isArray(i.details.flavours));
+  need(cake, 'This order has no custom cake to settle');
+  const d = cake.details, oldWeight = Number(d.weight) || 0;
+  const qtys = Array.isArray(b.weights) ? b.weights : [];
+  need(qtys.length === d.flavours.length, 'Enter the final quantity for each flavour');
+  const flavours = d.flavours.map((f, i) => {
+    const qty = qty3(qtys[i]);
+    need(qty > 0 && qty <= 1000, `${f.name}: enter the final quantity`);
+    return { ...f, qty, amount: round2(qty * f.price) };
+  });
+  const weight = qty3(flavours.reduce((t, f) => t + f.qty, 0));
+  const changes = flavours.map((f, i) => (f.qty !== d.flavours[i].qty ? `${f.name} ${d.flavours[i].qty} → ${f.qty} ${f.uom}` : null)).filter(Boolean);
+  const lines = rows.map(i => {
+    if (i === cake) return { ...i, unit_price: round2(flavours.reduce((t, f) => t + f.amount, 0)), details: { ...d, flavours, weight, booked_weight: d.booked_weight ?? oldWeight } };
+    if (i.details?.kind === 'cake_addon' && i.details.charge === 'per_unit' && Math.abs(i.qty - oldWeight) < 0.001) return { ...i, qty: weight };
+    return i;
+  });
+  const addons = new Map(db.prepare('SELECT * FROM cake_addons WHERE active = 1').all().map(a => [a.id, a]));
+  for (const a of Array.isArray(b.addons) ? b.addons : []) {
+    const x = addons.get(Number(a?.addon_id));
+    need(x, "An add-on isn't on the list any more");
+    const qty = x.charge === 'per_unit' ? (Number(a.qty) > 0 ? qty3(a.qty) : weight) : Math.max(1, qty3(a.qty) || 1);
+    const price = x.charge === 'dynamic' ? round2(a.price) : x.price;
+    need(price > 0, `${x.name}: enter its price`);
+    lines.push({ product_id: null, name: x.name, qty, unit_price: price, details: { kind: 'cake_addon', addon_id: x.id, charge: x.charge, unit: x.unit, gst_rate: x.gst_rate, added_at_settlement: true } });
+    changes.push(`added ${x.name}${qty !== 1 ? ` × ${qty}` : ''}`);
+  }
+  need(changes.length || weight !== oldWeight, 'Nothing to change: enter the final weight or add an add-on');
+  const priced = lines.map(l => ({ ...l, line_total: round2(l.qty * l.unit_price), details: JSON.stringify(l.details) }));
+  const subtotal = round2(priced.reduce((t, l) => t + l.line_total, 0));
+  const discount = o.bill_kind === 'comp' ? subtotal : Math.min(subtotal, o.discount_flat != null ? o.discount_flat : round2(subtotal * (o.discount_pct || 0) / 100));
+  const cust = db.prepare('SELECT * FROM customers WHERE id = ?').get(o.customer_id);
+  const taxed = lineTaxes(priced, discount, !!cust?.tax_exempt, o.tax_inclusive === 1);
+  const total = round2(subtotal - discount + (o.tax_inclusive === 1 ? 0 : taxed.tax) + (Number(o.delivery_charge) || 0));
+  const excess = round2(o.paid - total);
+  if (excess > 0.009) need(['cash', 'card', 'upi', 'bank', 'other'].includes(b.refund_method), `The advance is ₹${excess} more than the new bill. Choose how it goes back to the guest`);
+  const by = req.user?.name || b.taken_by || null;
+  tx(() => {
+    db.prepare('DELETE FROM order_items WHERE order_id = ?').run(o.id);
+    const ins = db.prepare('INSERT INTO order_items (order_id, product_id, name, qty, unit_price, line_total, details, tax_rate, tax_amount, hsn) VALUES (?,?,?,?,?,?,?,?,?,?)');
+    for (const l of taxed.lines) ins.run(o.id, l.product_id, l.name, l.qty, l.unit_price, l.line_total, l.details, l.tax_rate, l.tax_amount, l.hsn);
+    db.prepare('UPDATE orders SET subtotal = ?, discount = ?, tax = ?, total = ? WHERE id = ?').run(subtotal, discount, taxed.tax, total, o.id);
+    if (excess > 0.009) {
+      db.prepare("INSERT INTO payments (order_id, amount, method, taken_by, note) VALUES (?, ?, ?, ?, 'Refund: advance above final bill')").run(o.id, -excess, b.refund_method, by);
+      db.prepare('UPDATE orders SET paid = paid - ? WHERE id = ?').run(excess, o.id);
+    }
+    audit(o.id, 'settle', { item: changes.join('; ') || `weight ${oldWeight} → ${weight}`, old: o.total, now: total, by });
   });
   return loadOrder(o.id);
 }));
