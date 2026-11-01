@@ -31,7 +31,8 @@ async function api(path, { method = 'GET', body, approve = true, managerPin } = 
   const headers = { 'x-cg-app': APP };
   if (body) headers['Content-Type'] = 'application/json';
   if (managerPin) headers['x-manager-pin'] = managerPin;
-  const res = await fetch(`/api${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  // Never from the browser's cache: an old copy (e.g. kept while the till was briefly closed) would hide today's state.
+  const res = await fetch(`/api${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && data.code === 'AUTH' && S.user) showLock('Please sign in again');
