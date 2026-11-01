@@ -316,6 +316,7 @@ function requiredPerm(req) {
   if (/^\/(cake-menu|cake-flavours|cake-addons|cake-album)(\/|$)/.test(p)) return m === 'GET' ? 'sell' : 'manage';
   if (/^\/kitchen-counters(\/|$)/.test(p)) return m === 'GET' ? 'sell' : 'manage';
   if (/^\/tabs(\/|$)/.test(p)) return 'sell';
+  if (/^\/held-carts(\/|$)/.test(p)) return 'sell';
   if (is('POST', /^\/orders$/)) return b.type === 'wholesale' ? 'wholesale' : 'sell';
   if (/^\/kots(\/|$)/.test(p)) return m === 'GET' ? 'any' : 'kitchen';
   if (is('POST', /^\/offers\/check$/)) return 'sell';
@@ -3405,6 +3406,23 @@ function counterBody(b, id = null) {
   }
   return { name, categories: JSON.stringify(categories), active };
 }
+app.get('/api/held-carts', h(() => db.prepare('SELECT id, label, items, total, held_by, held_at FROM held_carts WHERE outlet_id = ? ORDER BY id').all(requestContext().outletId)));
+app.post('/api/held-carts', h(req => {
+  const { label, cart, total } = req.body || {}, raw = JSON.stringify(cart ?? null);
+  need(cart && Array.isArray(cart.lines) && cart.lines.length, 'Nothing to hold');
+  need(raw.length <= 50000, 'This bill is too large to hold');
+  const name = String(label || '').trim().slice(0, 60) || 'Walk-in';
+  const id = Number(db.prepare('INSERT INTO held_carts (outlet_id, label, cart, items, total, held_by) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(requestContext().outletId, name, raw, cart.lines.length, Number(total) || 0, req.user.name).lastInsertRowid);
+  return { id, label: name };
+}));
+app.post('/api/held-carts/:id/resume', h(req => {
+  const row = db.prepare('SELECT * FROM held_carts WHERE id = ? AND outlet_id = ?').get(req.params.id, requestContext().outletId);
+  if (!row) throw new HttpError(404, 'This bill was already resumed or deleted');
+  db.prepare('DELETE FROM held_carts WHERE id = ?').run(row.id);
+  return { id: row.id, label: row.label, cart: JSON.parse(row.cart) };
+}));
+app.delete('/api/held-carts/:id', h(req => { db.prepare('DELETE FROM held_carts WHERE id = ? AND outlet_id = ?').run(req.params.id, requestContext().outletId); return { ok: true }; }));
 app.get('/api/kitchen-counters', h(() => db.prepare('SELECT * FROM kitchen_counters ORDER BY sort, id').all().map(counterRow)));
 app.post('/api/kitchen-counters', h(req => {
   const c = counterBody(req.body || {});

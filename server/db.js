@@ -1062,6 +1062,19 @@ for (const [k, v] of [['round_off', '0'], ['legal_name', ''], ['fssai', '']]) db
 // Categories made to order belong to a kitchen counter (ice-cream counter, pizza counter…). Every bill with
 // their items prints one KOT per counter, numbered from 1 each business day per outlet. Dine-in tables are
 // tabs: each round sent to the kitchen prints KOTs for its new items only, and the bill is made at the end.
+// Held bills: a cart parked at the till so the biller can serve someone else and finish it later, on any till of the outlet.
+// Resuming takes the bill off the list, so two tills cannot both finish it.
+db.exec(`CREATE TABLE IF NOT EXISTS held_carts (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  outlet_id INTEGER NOT NULL DEFAULT 1 REFERENCES outlets(id),
+  label     TEXT NOT NULL,
+  cart      TEXT NOT NULL,                   -- the till's cart as JSON
+  items     INTEGER NOT NULL DEFAULT 0,
+  total     REAL NOT NULL DEFAULT 0,
+  held_by   TEXT,
+  held_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+)`);
+
 db.exec(`CREATE TABLE IF NOT EXISTS kitchen_counters (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   name       TEXT NOT NULL,

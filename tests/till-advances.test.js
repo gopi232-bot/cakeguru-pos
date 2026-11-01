@@ -36,6 +36,15 @@ test('Z report shows advances apart from sales and still counts their cash in th
     assert.equal(z.cash.expected, 500 + 200 + 700);
     assert.equal(z.advances.received, 850);
     assert.equal(z.advances.adjusted, 400);
+    // A held bill comes back once, then leaves the list so a second till cannot finish it too.
+    const cart = { mode: 'sale', lines: [{ key: 1, product_id: 1, name: 'Synthetic bun', qty: 2, unit_price: 40 }], customer: null };
+    const held = await call('POST', '/api/held-carts', { label: '  Blue shirt ', cart, total: 80 });
+    assert.equal(held.label, 'Blue shirt');
+    assert.deepEqual((await call('GET', '/api/held-carts')).map(x => [x.label, x.items, x.total]), [['Blue shirt', 1, 80]]);
+    assert.deepEqual((await call('POST', `/api/held-carts/${held.id}/resume`)).cart, cart);
+    assert.equal((await call('GET', '/api/held-carts')).length, 0);
+    const again = await fetch(`${base}/api/held-carts/${held.id}/resume`, { method: 'POST', headers: { cookie } });
+    assert.equal(again.status, 404);
   } finally {
     server.close(); db.close(); rmSync(folder, { recursive: true, force: true });
   }

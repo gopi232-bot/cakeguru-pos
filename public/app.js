@@ -1656,7 +1656,7 @@ function addLine(line) {
 }
 
 views.pos = async main => {
-  [S.products, S.discountCodes, S.counters] = await Promise.all([api('/products'), api('/discount-codes').catch(() => []), api('/kitchen-counters').catch(() => [])]);
+  [S.products, S.discountCodes, S.counters, S.held] = await Promise.all([api('/products'), api('/discount-codes').catch(() => []), api('/kitchen-counters').catch(() => []), api('/held-carts').catch(() => [])]);
   // Another till may have added to, billed or cancelled the table since.
   if (cart.tab) cart.tab = await api(`/tabs/${cart.tab.id}`).then(t => (t.status === 'open' ? t : null)).catch(() => null);
   const cats = ['All', ...new Set(S.products.map(p => p.category))];
@@ -1879,6 +1879,41 @@ async function voidTab() {
   } catch (e) { fail(e); }
 }
 
+// Hold: park the cart on the server (any till of this shop can resume it) and start a new one.
+async function holdCart() {
+  const label = await textBox({ title: 'Hold this bill', label: 'Name or note to find it again', value: cart.customer?.name || '', placeholder: 'e.g. Blue shirt, Table by the window' });
+  if (label === null) return;
+  try {
+    const held = await api('/held-carts', { method: 'POST', body: { label, cart, total: cartTotals().total } });
+    cart = freshCart(); S.held = await api('/held-carts');
+    toast(`Bill held: ${held.label}`);
+  } catch (e) { toast(e.message, true); }
+}
+async function heldCartsModal() {
+  try { S.held = await api('/held-carts'); } catch (e) { return toast(e.message, true); }
+  if (!S.held.length) { paintCart(); return toast('No bills on hold'); }
+  const m = modal({ title: 'Bills on hold', wide: true, body: `<table class="table"><tr><th>Name</th><th>Items</th><th>Total</th><th>Held</th><th></th></tr>${S.held.map(x => `<tr>
+      <td><strong>${esc(x.label)}</strong></td><td>${x.items}</td><td>${money(x.total)}</td><td class="small muted">${esc(String(x.held_at).slice(11, 16))} · ${esc(x.held_by || '')}</td>
+      <td class="right"><button class="btn sm primary" data-resume="${x.id}">Resume</button> <button class="btn sm danger" data-drop="${x.id}">Delete</button></td></tr>`).join('')}</table>` });
+  m.el.onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    try {
+      if (b.dataset.resume) {
+        if (cart.lines.length && !(await confirmBox('The cart has items. Replace them with the held bill? (Hold the current one first to keep it.)', 'Replace', true))) return;
+        const held = await api(`/held-carts/${b.dataset.resume}/resume`, { method: 'POST' });
+        cart = { ...freshCart(), ...held.cart, tab: null };
+        for (const l of cart.lines) l.key = ++lineKey;
+        m.close(); toast(`Resumed: ${held.label}`);
+      } else if (b.dataset.drop) {
+        if (!(await confirmBox('Delete this held bill?', 'Delete', true))) return;
+        await api(`/held-carts/${b.dataset.drop}`, { method: 'DELETE' });
+        m.close();
+      } else return;
+      S.held = await api('/held-carts'); paintCart();
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
 function paintCart() {
   const el = $('#pos-cart');
   if (!el) return;
@@ -1941,6 +1976,8 @@ function paintCart() {
       </div>
       <div class="row">
         <button class="btn" data-act="clear" ${cart.lines.length ? '' : 'disabled'}>Clear</button>
+        ${!isTable ? `<button class="btn" data-act="hold" ${cart.lines.length ? '' : 'disabled'} title="Park this bill and serve the next customer">⏸ Hold</button>` : ''}
+        <button class="btn ${S.held?.length ? 'primary' : ''}" data-act="held" title="Bills on hold at this shop">📋 Held${S.held?.length ? ` (${S.held.length})` : ''}</button>
         ${isOrder ? `<button class="btn" data-act="quote" ${cart.lines.length ? '' : 'disabled'}>Save quote</button>` : ''}
         ${isTable ? `<button class="btn" data-act="send" ${cart.lines.length && cart.tab ? '' : 'disabled'}>🍳 Send to kitchen</button>` : ''}
         <button class="btn primary big grow" data-act="checkout" ${hasItems ? '' : 'disabled'}>${isOrder ? 'Place order' : isTable ? `Bill ${money(t.total)}` : `Charge ${money(t.total)}`}</button>
@@ -1990,6 +2027,8 @@ function paintCart() {
       }
       case 'extras': await extrasModal(); break;
       case 'clear': if (await confirmBox('Clear this cart?', 'Clear', true)) cart = freshCart(); break;
+      case 'hold': await holdCart(); break;
+      case 'held': await heldCartsModal(); break;
       case 'note': {
         const v = await textBox({ title: line.name, label: 'Note for the kitchen', value: line.note || '', placeholder: 'e.g. less spicy, no onion' });
         if (v !== null) line.note = v;
