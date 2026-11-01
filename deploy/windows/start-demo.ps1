@@ -6,7 +6,7 @@ Set-Location $root
 New-Item -ItemType Directory -Force (Join-Path $root 'data') | Out-Null
 $Host.UI.RawUI.WindowTitle = 'BakeWise POS demo'
 # The demo runs on its own database and port, so the live till on :3000 is never put online.
-$env:DB_PATH = Join-Path $root 'data\demoakewise-demo.sqlite'
+$env:DB_PATH = Join-Path $root 'data\demo\bakewise-demo.sqlite'
 $env:CG_SCHEMA = 'bakewise_demo'
 $env:PORT = '3300'
 $env:NEXT_PORT = '3310'

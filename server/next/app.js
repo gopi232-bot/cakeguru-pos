@@ -298,9 +298,11 @@ export function createApp(db,{mfaKey=localMfaKey(),payments=paymentConfig(),mess
   app.get('/api/icing',handle(async(req,res)=>{
     const result=await db.transaction(async c=>{
       await authorize(c,req.user,id(req.query.outletId),'icing');
-      return (await c.query(`SELECT id,preparation_state,preparation_date,delivery_date,details FROM orders WHERE kitchen_id=$1 AND kind='cake'
-        AND state IN ('confirmed','issued') AND ($2::date IS NULL OR preparation_date=$2::date) AND ($3::date IS NULL OR delivery_date=$3::date)
-        ORDER BY delivery_date,id LIMIT 200`,[req.query.outletId,req.query.preparationDate||null,req.query.deliveryDate||null])).rows;
+      return (await c.query(`SELECT o.id,o.preparation_state,o.preparation_date,o.delivery_date,o.details,a.number,s.name shop,
+        COALESCE((SELECT json_agg(json_build_object('name',l.name,'unit',l.unit,'qtyMilli',l.qty_milli) ORDER BY l.name) FROM order_lines l WHERE l.order_id=o.id),'[]') lines
+        FROM orders o JOIN outlets s ON s.id=o.outlet_id LEFT JOIN advance_documents a ON a.order_id=o.id WHERE o.kitchen_id=$1 AND o.kind='cake'
+        AND o.state IN ('confirmed','issued') AND ($2::date IS NULL OR o.preparation_date=$2::date) AND ($3::date IS NULL OR o.delivery_date=$3::date)
+        ORDER BY o.delivery_date,o.details->>'deliveryTime',o.id LIMIT 200`,[req.query.outletId,req.query.preparationDate||null,req.query.deliveryDate||null])).rows;
     });res.json(result);
   }));
   app.get('/api/operations',handle(async(req,res)=>{
