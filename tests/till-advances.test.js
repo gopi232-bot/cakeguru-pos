@@ -109,7 +109,7 @@ test('Z report shows advances apart from sales and still counts their cash in th
     assert.ok(light.paid <= light.total + 0.001 && light.paid < 1000 && !light.refund_due);
     await call('POST', '/api/auth/pin', { pin: '1111' });
 
-    // R2, R3: a walk-in bill. The biller can't charge it; "Send to cashier" issues it unpaid, and only this shop's cashier collects it.
+    // R2, R3: a walk-in bill. The biller can't charge it; "Send to cashier" makes an estimate, and only this shop's cashier collects it.
     const prod = db.prepare("SELECT id, name, price FROM products WHERE active = 1 AND price > 0 AND kind = 'standard' LIMIT 1").get();
     const sale = { type: 'sale', items: [{ product_id: prod.id, name: prod.name, qty: 2, unit_price: prod.price }], taken_by: 'Ravi' };
     const charged = await fetch(`${base}/api/orders`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ ...sale, payments: [{ method: 'cash', amount: 2 * prod.price }] }) });
@@ -117,20 +117,20 @@ test('Z report shows advances apart from sales and still counts their cash in th
     const unpaid = await fetch(`${base}/api/orders`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(sale) });
     assert.equal(unpaid.status, 400);   // a walk-in bill is either paid or sent to the cashier
     const sent = await call('POST', '/api/orders', { ...sale, to_cashier: true });
-    assert.equal(sent.status, 'fulfilled');
-    assert.ok(sent.invoice_no, 'the bill is issued when the biller sends it');
-    assert.equal(sent.paid, 0);
-    assert.ok((await call('GET', '/api/today')).awaiting.some(a => a.id === sent.id));
-    const shop = db.prepare('SELECT outlet_id FROM orders WHERE id = ?').get(sent.id).outlet_id;
-    db.prepare('UPDATE orders SET outlet_id = ? WHERE id = ?').run(shop + 1000, sent.id);   // as if sent at another shop
+    assert.equal(sent.is_estimate, true);
+    assert.equal(sent.invoice_no, null);   // the invoice comes with the payment
+    assert.ok((await call('GET', '/api/today')).estimates.some(a => a.id === sent.id));
+    const shop = db.prepare('SELECT outlet_id FROM estimates WHERE id = ?').get(sent.id).outlet_id;
+    db.prepare('UPDATE estimates SET outlet_id = ? WHERE id = ?').run(shop + 1000, sent.id);   // as if made at another shop
     await call('POST', '/api/auth/pin', { pin: '5555' });
-    assert.ok(!(await call('GET', '/api/today')).awaiting.some(a => a.id === sent.id));
-    const otherShop = await fetch(`${base}/api/orders/${sent.id}/payments`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ payments: [{ method: 'cash', amount: sent.total }] }) });
+    assert.ok(!(await call('GET', '/api/today')).estimates.some(a => a.id === sent.id));
+    const otherShop = await fetch(`${base}/api/estimates/${sent.id}/convert`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ payments: [{ method: 'cash', amount: sent.total }] }) });
     assert.equal(otherShop.status, 400);
-    db.prepare('UPDATE orders SET outlet_id = ? WHERE id = ?').run(shop, sent.id);
-    const collected = await call('POST', `/api/orders/${sent.id}/payments`, { payments: [{ method: 'cash', amount: sent.total }] });
+    db.prepare('UPDATE estimates SET outlet_id = ? WHERE id = ?').run(shop, sent.id);
+    const collected = await call('POST', `/api/estimates/${sent.id}/convert`, { payments: [{ method: 'cash', amount: sent.total }] });
     assert.equal(collected.paid, sent.total);
-    assert.ok(!(await call('GET', '/api/today')).awaiting.some(a => a.id === sent.id));
+    assert.ok(collected.invoice_no);
+    assert.ok(!(await call('GET', '/api/today')).estimates.some(a => a.id === sent.id));
 
     // R2, R13, R23: an order placed by the biller waits for its deposit at the cashier; at pickup the balance goes to the cashier too.
     await call('POST', '/api/auth/pin', { pin: '1111' });

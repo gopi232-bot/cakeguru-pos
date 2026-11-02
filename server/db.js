@@ -1457,8 +1457,33 @@ CREATE TABLE IF NOT EXISTS material_indent_items (
   PRIMARY KEY (indent_id, material_id)
 )`);
 addColumn('material_transfers', 'indent_id', 'INTEGER REFERENCES material_indents(id)');
-// R37: a bill returned by the cashier, what replaced it, and KOTs stopped by a void.
-addColumn('held_carts', 'from_order_id', 'INTEGER');
-addColumn('orders', 'replaces_order_id', 'INTEGER');
+// R3: a walk-in bill starts as an estimate. It is not a sale: the invoice, KOTs and stock come when the cashier collects or accepts it.
+db.exec(`CREATE TABLE IF NOT EXISTS estimates (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  outlet_id     INTEGER NOT NULL DEFAULT 1,
+  business_date TEXT NOT NULL,
+  estimate_no   INTEGER NOT NULL,                -- from 1 each business day per outlet, kept if it is returned and sent again
+  status        TEXT NOT NULL DEFAULT 'open',    -- open | returned | converted | voided
+  kind          TEXT NOT NULL DEFAULT 'normal',  -- normal | due | comp
+  body          TEXT NOT NULL,                   -- what the biller sent, frozen, without any PIN
+  preview       TEXT NOT NULL,                   -- the bill as it will read
+  stock         TEXT NOT NULL DEFAULT '[]',      -- JSON [{product_id, qty}] reserved while open
+  total         REAL NOT NULL DEFAULT 0,
+  auto_offer    INTEGER NOT NULL DEFAULT 0,
+  taken_by      TEXT,
+  approved_by   TEXT,
+  order_id      INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+  decided_by    TEXT,
+  decided_at    TEXT,
+  reason        TEXT,
+  created_at    TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  UNIQUE (outlet_id, business_date, estimate_no)
+)`);
+addColumn('held_carts', 'from_estimate_id', 'INTEGER');
+addColumn('orders', 'estimate_id', 'INTEGER');
+addColumn('orders', 'accepted_by', 'TEXT');
+// R37: a KOT stopped by a void; a kitchen section's own network printer, and whether it last failed.
 addColumn('kots', 'voided_at', 'TEXT');
+addColumn('kots', 'print_error', 'TEXT');
+addColumn('kitchen_counters', 'printer', 'TEXT');
 for (const f of ['tables', 'bundles', 'timeclock']) db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run(`feature_${f}`, '1');   // R60

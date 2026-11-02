@@ -15,11 +15,11 @@ Decision (2 Nov 2026, owner's note): there are **two applications**. The **POS**
 
 | Role | App | Does | Never does |
 |---|---|---|---|
-| Biller | POS | Builds bills and cake orders, holds and resumes bills, sets final cake weight at pickup | Takes money (R2), gives discounts (R8) |
-| Cashier | POS | Collects payments and advances, returns excess advance, X report; changes a payment mode, returns an unpaid bill to the biller or voids it (R35, R36). Sees only money on their home screen | Changes items or prices on a bill |
+| Biller | POS | Makes estimates and cake orders, holds and resumes bills, sets final cake weight at pickup | Takes money (R2), gives discounts (R8) |
+| Cashier | POS | Collects payments and advances, returns excess advance, X report; changes a payment mode, returns an estimate to the biller or voids it (R35, R36). Sees only money on their home screen | Changes items or prices on a bill |
 | Supervisor (shop) | POS | Receives and counts kitchen stock, asks for stock (R58), records wastage, day-end stock count. Approves at the counter with their PIN: discount codes (R8), a cake without advance (R16), cancellation refunds (R34), cancelling an unpaid bill (R35) | Collects money, types in an arbitrary discount |
 | Icing team | POS | Makes cakes, marks them prepared | Sees prices or the guest's phone |
-| Finance manager | Dashboard | Refunds, approves day close, supplier payments | Bills |
+| Finance manager | Dashboard | Refunds, approves day close, supplier payments, assigns rush-hour cashiers (R38) | Bills |
 | Production manager | Dashboard | Raises indents for raw materials, records finished goods, transfers them to outlets | Raises purchase orders |
 | Purchase manager | Dashboard | Maintains raw-material stock, raises purchase orders, receives goods, transfers materials to production | Records finished goods |
 | Admin (owner) | Dashboard | Menu, prices, discount codes, staff, approvals, all reports; can view the production module but not change it, apart from approving purchase orders (R57) | — |
@@ -30,11 +30,11 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 
 ### Billing (walk-in sale)
 - R2 **(you said)** The biller builds the bill; the customer pays at the cashier. The biller's screen never records money.
-- R3 **(confirmed)** A walk-in bill is issued (invoice number given) when the biller finishes it; it stays "due" until the cashier collects the full amount.
+- R3 **(you said, 2 Nov 2026)** A walk-in bill starts as a numbered estimate, marked "Not a tax invoice", at a frozen price with its stock reserved. The tax invoice, KOTs and stock movement come only when the cashier collects the full amount. Due and complimentary bills go to the cashier too, who accepts them, so the maker and the checker are different people. Goods are handed over only against an invoice with the seal (PAID, DUE BILL or COMPLIMENTARY).
 - R4 **(you said)** A bill can be put on hold and resumed later on any till of the same shop. Holding gives no invoice number, takes no payment and does not touch stock.
 - R5 **(confirmed)** Deleting a held bill needs a reason and is recorded.
 - R6 **(you said)** Day close is blocked while held bills are still open.
-- R7 **(you said)** Live-kitchen items (e.g. ice cream, pizza) print one KOT per kitchen section along with the bill, each KOT with only its own items.
+- R7 **(you said)** Live-kitchen items (e.g. ice cream, pizza) get one KOT per kitchen section once the bill is paid or accepted, each KOT with only its own items.
 - R8 **(you said)** Nobody can type in a discount. Discounts exist only as **discount codes created in advance** by the owner, and only a **supervisor** can apply a code to a bill. Billers cannot give any discount.
 
 ### Cake orders
@@ -64,9 +64,10 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 - R32 **(confirmed)** Expected cash in the drawer includes cash advances and excludes advance refunds paid out.
 - R33 **(confirmed)** Refunds on issued invoices are done by finance, with a reason.
 - R34 **(you said, 2 Nov 2026)** A customer cancels a cake order after paying the advance: before the kitchen starts, the whole advance is refunded; after it starts, a supervisor decides how much, with a reason. The cashier pays it out either way.
-- R35 **(you said, 2 Nov 2026)** End of Day is blocked while a bill sent to the cashier is unpaid. The cashier collects it, or the cashier or a supervisor voids it with a reason if the customer doesn't want it (owner, 2 Nov 2026).
-- R36 **(you said, 2 Nov 2026)** On a bill, the cashier prints the receipt, collects, changes the payment mode, returns an unpaid bill to the biller, or voids it. A returned bill waits in the biller's held bills to be changed and sent again. The cashier's home screen and menu show money only: no pickups, orders, customers, gift cards or KOTs.
-- R37 **(built 2 Nov 2026, owner to confirm)** A bill the kitchen already has can still go back to the biller, and the kitchen carries on meanwhile. Sent again, the kitchen hears only the difference: added items get a KOT, removed items get a cancel KOT, unchanged items print nothing. Removing an item, voiding the bill or deleting the returned bill needs a supervisor when the kitchen has it, and sends a cancel KOT. Every one shows in the Items cancelled after KOT report.
+- R35 **(you said, 2 Nov 2026)** End of Day is blocked while an estimate waits at the cashier. The cashier collects it, or returns or voids it with a reason if the customer doesn't want it. No PIN is needed, because no invoice or KOT exists yet.
+- R36 **(you said, 2 Nov 2026)** On an estimate, the cashier collects or accepts, prints it, returns it to the biller or voids it. A returned estimate waits in held bills with the same number, to be changed and sent again. On a bill, the cashier prints the receipt, collects and changes the payment mode. The cashier's home screen and menu show money only: no pickups, orders, customers, gift cards or KOTs. Estimates that never became bills are in the Estimates not billed report.
+- R37 **(you said, 2 Nov 2026)** KOTs reach the kitchen in every way a bakery wants: printed at the cashier desk with the invoice (Settings), always on the kitchen's KOTs screen, and on a kitchen section's own network printer if it has one. Cancelling a paid bill the kitchen has needs a supervisor and sends a cancel KOT. Tables keep their KOTs round by round, with the bill at the end.
+- R38 **(you said, 2 Nov 2026)** In a rush, the finance manager gives a biller the cashier role from the dashboard (Rush-hour cashiers), and that biller bills and collects in one step. Each change is recorded.
 
 ### Stock and day-end
 - R40 **(you said)** At day-end the supervisor enters a physical count for every stock-tracked item; the day cannot close without it.
@@ -158,8 +159,15 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
   - A refund waiting for the cashier does not block End of Day (R35 covers unpaid bills only). It stays on the cashier's list into the next day.
   - Refunds on a paid walk-in bill stay with finance (R33); only cake advances go through the supervisor and cashier (R34).
 - 2 Nov 2026: cashier's screens (R35, R36). Choices made while building, for the owner to overrule:
-  - A returned bill already had its invoice number, so that bill is cancelled with the reason and the changed bill gets a new number when sent again. No number is reused or lost.
-  - A returned bill stays in held bills until it goes out again or is deleted, even after the biller opens it, so clearing the cart can't lose what the kitchen is making. It can only go out again as a walk-in bill.
-  - When a kitchen item is cancelled, its ingredients go back into stock even if the kitchen already made it. Making that wastage is not built yet.
-  - A discount code on a returned bill has to be approved again.
+  - When a paid kitchen item is cancelled, its ingredients go back into stock even if the kitchen already made it. Making that wastage is not built yet.
+  - A discount code on a returned estimate has to be approved again.
+  - A returned estimate stays in held bills until it goes out again or is deleted, even after the biller opens it, so clearing the cart can't lose it.
   - Gift cards and wallet top-ups are no longer on the cashier's screens.
+- 2 Nov 2026: **estimate first, invoice on payment** (R3, R7, R35 to R38). Choices made while building, for the owner to overrule:
+  - Online platform orders from a biller also go through the cashier as estimates, like any walk-in.
+  - A due bill's seal reads DUE BILL and a complimentary bill's reads COMPLIMENTARY, each with the cashier's name, since neither can read PAID.
+  - A biller who has the cashier role (R1, R38) bills, collects, and accepts their own due and complimentary bills in one step, so maker-checker does not apply to them.
+  - The rush-hour cashier role stays until finance turns it off. It does not end by itself.
+  - Reserved stock lowers the count shown on the till. As before, a tile at zero warns but does not stop a sale.
+  - If tax rates or bundle prices change while an estimate waits, the cashier is told to return it to the biller, rather than charging a different amount.
+  - GST: the owner's CA is to confirm this flow before it is sold to other bakeries.

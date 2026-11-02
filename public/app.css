@@ -585,6 +585,8 @@ tr.totals-row td { font-weight: 800; border-top: 2px solid var(--ink); }
 .bill .bill-items td + td { padding-left: 4px; white-space: nowrap; }
 .bill .bill-totals td.rs { white-space: nowrap; padding: 0 4px; }
 .bill .bill-due { text-align: center; font-size: 18px; font-weight: 700; border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 6px 0; margin: 6px 0; }
+.bill .bill-seal { text-align: center; font-size: 22px; font-weight: 800; letter-spacing: 2px; border: 3px double #000; margin: 8px auto; padding: 4px 10px; width: fit-content; }
+.bill .bill-seal-est { font-size: 18px; letter-spacing: 1px; }
 .bill .bill-kot { font-size: 18px; font-weight: 700; margin: 6px 0; }
 .bill .bill-foot { margin-top: 8px; }
 
