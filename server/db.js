@@ -388,6 +388,7 @@ addColumn('orders', 'due_date', 'TEXT');                                 // invo
 addColumn('payments', 'note', 'TEXT');
 addColumn('payments', 'credit_id', 'INTEGER REFERENCES credits(id) ON DELETE SET NULL');
 addColumn('payments', 'drawer_session_id', 'INTEGER REFERENCES drawer_sessions(id) ON DELETE SET NULL');
+addColumn('payments', 'finance_settled', 'INTEGER NOT NULL DEFAULT 0');   // R39: a due bill settled by finance, outside the shop's drawer and day
 addColumn('products', 'online_enabled', 'INTEGER NOT NULL DEFAULT 1');   // shown in the online shop
 addColumn('orders', 'public_token', 'TEXT');                             // customer's order-tracking link
 addColumn('orders', 'channel', "TEXT NOT NULL DEFAULT 'staff'");         // staff | shop | portal

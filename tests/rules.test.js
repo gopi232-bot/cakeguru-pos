@@ -156,10 +156,6 @@ test('R3 due and complimentary bills go to the cashier, who accepts them (maker-
   assert.equal(dueBill.bill_kind, 'due');
   assert.ok(dueBill.invoice_no);
   assert.equal(dueBill.accepted_by, 'Kavya');
-  assert.ok((await kavya.ok('GET', '/api/today')).dues.some(o => o.id === dueBill.id));
-  assert.deepEqual((await ravi.ok('GET', '/api/today')).dues, []);
-  await collect(dueBill.id, dueBill.total);
-  assert.ok(!(await kavya.ok('GET', '/api/today')).dues.some(o => o.id === dueBill.id));
   const comp = { to_cashier: true, complimentary: { reason: 'Test gift' }, override_pin: SUNIL };
   assert.equal((await ravi.call('POST', '/api/orders', sale({ ...comp, override_pin: undefined }))).status, 409);   // the supervisor still approves it first
   const est = await ravi.ok('POST', '/api/orders', sale(comp));
@@ -577,6 +573,79 @@ test('R38 finance gives a biller the cashier role for the rush, and they collect
   assert.equal((await ravi.call('POST', '/api/orders', sale({ payments: money }))).status, 403);
   const kavya = db.prepare("SELECT id FROM users WHERE name = 'Kavya'").get().id;
   assert.equal((await farah.call('POST', `/api/rush-cashiers/${kavya}`, { on: false })).status, 400);   // not a biller
+});
+// A due bill the cashier has accepted.
+const dueBill = async (name = 'Test Due') => (await as(KAVYA)).ok('POST', `/api/estimates/${(await (await as(RAVI)).ok('POST', '/api/orders', sale({ to_cashier: true, due_bill: { name, phone: '9000000111' } }))).id}/convert`, {});
+// Finance signed in on the dashboard: the only place a due bill is settled.
+async function financeOnDash() {
+  const farah = db.prepare("SELECT id FROM users WHERE name = 'Farah'").get().id;
+  await (await as(OWNER)).ok('PUT', `/api/staff/${farah}`, { name: 'Farah', roles: ['finance'], active: 1, login: 'farah@rules.test', password: 'rules-test-pass' });
+  const r = await fetch(`${base}/api/auth/dash/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-cg-app': 'dash' }, body: JSON.stringify({ login: 'farah@rules.test', password: 'rules-test-pass' }) });
+  assert.ok(r.ok, 'Farah should sign in to the dashboard');
+  const cookie = r.headers.get('set-cookie').split(';')[0];
+  return async (method, path, body) => { const res = await fetch(base + path, { method, headers: { 'content-type': 'application/json', 'x-cg-app': 'dash', cookie }, body: body === undefined ? undefined : JSON.stringify(body) }); return { status: res.status, data: await res.json() }; };
+}
+test('R39 only finance settles a due bill, on the dashboard; the cashier only accepts it', async () => {
+  const kavya = await as(KAVYA), ravi = await as(RAVI), farahPos = await as(FARAH);
+  const estimate = await ravi.ok('POST', '/api/orders', sale({ to_cashier: true, due_bill: { name: 'No Money', phone: '9000000112' } }));
+  const noMoney = await kavya.ok('POST', `/api/estimates/${estimate.id}/convert`, { payments: [{ method: 'cash', amount: estimate.total }] });
+  assert.equal(noMoney.paid, 0, 'accepting takes no money, even if sent');
+  const o = await dueBill();
+  const pay = { payments: [{ method: 'cash', amount: 1 }] };
+  assert.equal((await kavya.call('POST', `/api/orders/${o.id}/payments`, pay)).status, 400);
+  assert.equal((await kavya.call('POST', `/api/orders/${o.id}/payment-requests`, { amount: 1 })).status, 400);
+  assert.equal((await kavya.call('POST', `/api/due-bills/${o.id}/settle`, pay)).status, 403);
+  assert.equal((await kavya.call('GET', '/api/due-bills')).status, 403);
+  assert.equal((await farahPos.call('POST', `/api/due-bills/${o.id}/settle`, pay)).status, 400, 'finance at a till is refused too');
+  assert.equal('dues' in await kavya.ok('GET', '/api/today'), false);
+
+  const finance = await financeOnDash();
+  assert.equal((await finance('POST', `/api/due-bills/${o.id}/settle`, { payments: [{ method: 'gift', ref: 'GC1', amount: 1 }] })).status, 400);
+  assert.equal((await finance('POST', `/api/due-bills/${o.id}/settle`, { payments: [{ method: 'cash', amount: o.total + 1 }] })).status, 400);
+  const before = (await zReport()).cash.expected;
+  const part = (await finance('POST', `/api/due-bills/${o.id}/settle`, pay)).data;
+  assert.equal(part.paid, 1);
+  assert.ok((await finance('POST', `/api/orders/${o.id}/printed`, {})).status < 400, 'finance prints the receipt');
+  assert.ok(!part.settled_at, 'part paid stays open');
+  const row = db.prepare('SELECT * FROM payments WHERE order_id = ?').get(o.id);
+  assert.equal(row.finance_settled, 1);
+  assert.equal(row.drawer_session_id, null);
+  assert.equal(row.taken_by, 'Farah');
+  assert.equal(row.role, 'finance');
+  assert.equal((await zReport()).cash.expected, before, "finance's cash stays out of the cashier's drawer");
+  assert.ok(!(await kavya.ok('GET', '/api/today')).payments_today.some(p => p.order_id === o.id));
+  assert.equal((await kavya.call('POST', `/api/payments/${row.id}/method`, { method: 'upi', reason: 'x' })).status, 400);
+
+  const today = inDays(0);
+  const list = async q => (await finance('GET', `/api/due-bills?${new URLSearchParams(q)}`)).data;
+  assert.ok((await list({ range: 'today' })).bills.some(b => b.order_id === o.id));
+  assert.ok(!(await list({ from: inDays(-5), to: inDays(-4) })).bills.some(b => b.order_id === o.id), 'searched by day');
+  assert.ok((await list({ from: today, to: today, q: o.invoice_no })).bills.some(b => b.order_id === o.id));
+  assert.ok((await list({ range: 'today' })).received.some(p => p.order_id === o.id && p.amount === 1));
+  const done = (await finance('POST', `/api/due-bills/${o.id}/settle`, { payments: [{ method: 'upi', amount: round(o.total - 1) }] })).data;
+  assert.equal(done.settled_by, 'Farah');
+  assert.ok(!(await list({ range: 'today' })).bills.some(b => b.order_id === o.id));
+  assert.ok((await list({ range: 'today', state: 'settled' })).bills.some(b => b.order_id === o.id));
+  assert.equal((await finance('POST', `/api/due-bills/${o.id}/settle`, pay)).status, 400);
+  const report = (await finance('GET', `/api/report?kind=due_received&range=today`)).data;
+  assert.ok(report.tables[0].rows.some(r => r.order_id === o.id), 'a due bill settled the same day is counted');
+});
+test('R39 the cashier reads their own shop\'s reports; a biller does not', async () => {
+  const kavya = await as(KAVYA), ravi = await as(RAVI);
+  const o = await dueBill('Report Due');
+  const paid = await paidBill();
+  const dues = await kavya.ok('GET', `/api/report?kind=cash_dues&range=today&state=pending&q=${encodeURIComponent('Report Due')}`);
+  assert.ok(dues.tables[0].rows.some(r => r.order_id === o.id));
+  assert.equal((await kavya.ok('GET', `/api/report?kind=cash_dues&from=${inDays(-5)}&to=${inDays(-4)}&q=${encodeURIComponent('Report Due')}`)).tables[0].rows.length, 0);
+  const pays = await kavya.ok('GET', '/api/report?kind=cash_payments&range=today&method=cash');
+  assert.ok(pays.tables[1].rows.some(r => r.order_id === paid.id));
+  const day = await kavya.ok('GET', '/api/report?kind=cash_day&range=today');
+  assert.ok(day.tables[0].rows[0].net > 0);
+  const drawers = await kavya.ok('GET', '/api/report?kind=cash_drawers&range=today');
+  assert.ok(drawers.tables[0].rows.length && drawers.tables[0].columns.some(c => c.key === 'expected'));
+  assert.equal((await ravi.call('GET', '/api/report?kind=cash_day&range=today')).status, 403);
+  assert.equal((await kavya.call('GET', '/api/report?kind=summary&range=today')).status, 403, 'not the back-office reports');
+  assert.equal((await kavya.call('GET', '/api/report.xlsx?kind=cash_day&range=today')).status === 200, false, 'no downloads');
 });
 test('R36 the cashier changes the payment mode and sees the day\'s payments; the biller does neither', async () => {
   const kavya = await as(KAVYA), ravi = await as(RAVI);

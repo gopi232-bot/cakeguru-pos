@@ -117,7 +117,7 @@ const can = (u, perm) => !!u && (perm === 'any' || permsOf(u).has(perm));
 // A role ticks its rights by default; the admin can tick or untick any right for one person.
 const RIGHT_GROUPS = [
   ['Billing', [['bill.sale', 'Take-away bills'], ['bill.tables', 'Dine-in tables'], ['bill.orders', 'Orders and cake orders'], ['bill.due', 'Due bills (pay later)'],
-    ['bill.comp', 'Ask for complimentary bills'], ['bill.collect', 'Take payments and collect dues'], ['bill.handover', 'Hand over orders'],
+    ['bill.comp', 'Ask for complimentary bills'], ['bill.collect', 'Take payments'], ['bill.handover', 'Hand over orders'],
     ['bill.wallet', 'Top up wallets and sell gift cards']]],
   ['Bill control', [['bill.reprint', 'Reprint a bill'], ['bill.cancel', 'Cancel bills and refund'], ['bill.cancel_kot', 'Take items off a table after the KOT'],
     ['bill.cancel_table', 'Cancel a table'], ['bill.reject', 'Return an estimate to the biller or void it'], ['bill.nc', 'Give an item free (non-chargeable)'], ['bill.return', 'Take back items (sales return)'],
@@ -127,7 +127,7 @@ const RIGHT_GROUPS = [
     ['cash.expense', 'Record expenses']]],
   ['Reports', [['rep.sales', 'Sales reports'], ['rep.items', 'Item reports'], ['rep.tax', 'Tax reports'], ['rep.customers', 'Customers & dues reports'],
     ['rep.control', 'Control reports'], ['rep.staff', 'Staff & kitchen reports'], ['rep.stock', 'Stock reports'], ['rep.inventory', 'Inventory and purchase reports'],
-    ['rep.online', 'Online orders, wallet and gift card reports'], ['rep.export', 'Download reports (Excel, CSV)']]],
+    ['rep.online', 'Online orders, wallet and gift card reports'], ['rep.cash', 'Cashier reports (this shop, view only)'], ['rep.export', 'Download reports (Excel, CSV)']]],
   ['Products', [['prod.edit', 'Add and change products and prices']]],
   ['Inventory', [['inv.recipes', 'Raw materials and recipes'], ['inv.stock', 'Count stock, wastage, production and transfers'],
     ['inv.purchase', 'Purchases, suppliers and supplier payments'], ['inv.po_approve', 'Approve purchase orders']]],
@@ -145,7 +145,7 @@ const ROLE_RIGHTS = {
   supervisor: ['disc.code', 'bill.cancel', 'bill.reject', 'bill.cancel_kot', 'bill.cancel_table', 'bill.reprint'],
   // R8: a biller's bill with a code needs a supervisor's PIN.
   biller: groupKeys('Billing', 'Discounts').filter(k => !CASHIER_ONLY.includes(k) && k !== 'disc.code'),
-  cashier: [...CASHIER_ONLY, 'bill.reprint', 'bill.reject', 'bill.paymod', ...groupKeys('Cash & day')],
+  cashier: [...CASHIER_ONLY, 'bill.reprint', 'bill.reject', 'bill.paymod', 'rep.cash', ...groupKeys('Cash & day')],
   wholesale: [], kitchen: [], dispatcher: [],
   finance: [...groupKeys('Reports'), 'bill.return', 'bill.waive', 'bill.paymod', 'bill.reprint', 'inv.purchase'],
   production_manager: ['inv.recipes', 'inv.stock', 'rep.stock', 'rep.inventory'],
@@ -162,6 +162,7 @@ function rightsOf(u) {
   return set;
 }
 const hasRight = (u, r) => rightsOf(u).has(r);
+const DUE_MSG = 'Due bills are settled by finance on the dashboard. The cashier only accepts them.';   // R39
 const REPORT_GROUP = Object.fromEntries(Object.entries({
   sales: ['executive', 'summary', 'collection', 'daywise', 'transactions', 'orders', 'paywise', 'payments', 'invoices', 'timing', 'counters', 'returns', 'expenses'],
   items: ['items', 'item_status', 'item_day', 'item_hourly', 'item_bills', 'biller_items', 'category', 'cakes', 'groups'],
@@ -170,7 +171,7 @@ const REPORT_GROUP = Object.fromEntries(Object.entries({
   staff: ['staff', 'kitchen_time', 'pax', 'waiters', 'commission', 'tips', 'kot_time'], stock: ['wastage', 'stock', 'expiry'],
   inventory: ['inv_stock', 'inv_flow', 'inv_consumption', 'inv_order_use', 'inv_costing', 'inv_purchases', 'inv_returns', 'inv_supplier_pay', 'inv_dues',
     'inv_transfers', 'inv_variance', 'inv_po', 'inv_manual', 'inv_wastage', 'inv_asof', 'ledger'],
-  online: ['online_orders', 'platforms', 'wallet', 'gift_cards'],
+  online: ['online_orders', 'platforms', 'wallet', 'gift_cards'], cash: ['cash_dues', 'cash_payments', 'cash_day', 'cash_drawers'],
 }).flatMap(([g, ks]) => ks.map(k => [k, g])));
 // The rights a request needs, besides its role permission.
 function requiredRights(req) {
@@ -331,7 +332,7 @@ function requiredPerm(req) {
   if (is('POST', /^\/indents\/\d+\/dispatch$/) || is('POST', /^\/kitchen\/send$/)) return 'production';
   if (/^\/(indents|kitchen)(\/|$)/.test(p)) return m === 'GET' ? 'sell' : 'approve';
   if (/^\/outlets(\/|$)/.test(p)) return /\/(menu|prices|copy-menu)$/.test(p) ? 'manage' : (m === 'GET' ? 'manage' : 'admin');
-  if (is('GET', /^\/report(\.xlsx)?$/)) return req.query.kind === 'delivery' ? 'sell' : 'back_view';
+  if (is('GET', /^\/report(\.xlsx)?$/)) return req.query.kind === 'delivery' || REPORT_GROUP[req.query.kind] === 'cash' ? 'sell' : 'back_view';
   if (/^\/drawer(\/|$)/.test(p)) return 'sell';
   if (/^\/(saved-reports|report-runs)(\/|$)/.test(p)) return 'back_view';
   if (is('GET', /^\/staff-names$/)) return 'sell';
@@ -362,7 +363,7 @@ function requiredPerm(req) {
   if (/^\/kitchen-counters(\/|$)/.test(p)) return m === 'GET' ? 'sell' : 'manage';
   if (/^\/tabs(\/|$)/.test(p)) return 'sell';
   if (/^\/held-carts(\/|$)/.test(p) || /^\/estimates\//.test(p)) return 'sell';
-  if (/^\/rush-cashiers(\/|$)/.test(p)) return 'finance';
+  if (/^\/(rush-cashiers|due-bills)(\/|$)/.test(p)) return 'finance';
   if (is('POST', /^\/orders$/)) return b.type === 'wholesale' ? 'wholesale' : 'sell';
   if (/^\/kots(\/|$)/.test(p)) return m === 'GET' ? 'any' : 'kitchen';
   if (is('POST', /^\/offers\/check$/)) return 'sell';
@@ -382,7 +383,8 @@ function requiredPerm(req) {
     return 'purchase';                                                                 // R50, R52, R54
   }
   if (is('PATCH', /^\/orders\/\d+$/)) return 'sell';                     // cancelling also needs the bill.cancel right
-  if (is('POST', /^\/orders\/\d+\/(payments|fulfill|payment-requests|printed|to-cashier)$/)) return 'sell';
+  if (is('POST', /^\/orders\/\d+\/printed$/)) return can(req.user, 'finance') ? 'finance' : 'sell';   // R39: finance prints the receipt for a due bill it settles
+  if (is('POST', /^\/orders\/\d+\/(payments|fulfill|payment-requests|to-cashier)$/)) return 'sell';
   if (is('PUT', /^\/orders\/\d+\/items$/)) return 'wholesale';
   if (is('POST', /^\/payment-requests\/\d+\/(paid|cancel)$/)) return 'sell';
   if (is('POST', /^\/orders\/\d+\/whatsapp\/\d+\/retry$/)) return 'sell';
@@ -2465,6 +2467,7 @@ function createOrder(body, { internal = false, confirmUnpaid = false, cake = fal
   const total = round2(exact + roundOff);
   if (frozen) need(Math.abs(total - frozen.total) < 0.01, 'The price list changed after this estimate was made. Return it to the biller');
   const payments = cleanPayments(body.payments);
+  need(kind !== 'due' || !payments.length, DUE_MSG);
   const paid = round2(payments.reduce((s, p) => s + p.amount, 0));
   need(paid <= total + 0.001, 'Payment exceeds order total');
   checkStoredValue(payments, body.customer_id);
@@ -2601,10 +2604,8 @@ app.get('/api/today', h(req => {
   // The cashier's own record of the day, so a wrong payment mode can be found and corrected (R36).
   const payments_today = collects(req) ? db.prepare(`SELECT p.id, p.order_id, p.amount, p.method, p.created_at, p.taken_by, p.note, o.invoice_no, o.type, COALESCE(c.name, o.bill_name) AS customer
     FROM payments p JOIN orders o ON o.id = p.order_id LEFT JOIN customers c ON c.id = o.customer_id
-    WHERE o.outlet_id = ? AND date(p.created_at) = ? ORDER BY p.id DESC LIMIT 100`).all(requestContext().outletId, date) : [];
-  // Due bills the cashier accepted, until their balance comes in.
-  const dues = collects(req) ? db.prepare(`${orderListSql} WHERE o.outlet_id = ? AND o.bill_kind = 'due' AND o.status != 'cancelled' AND o.total - o.paid > 0.009 ORDER BY o.id DESC LIMIT 100`).all(requestContext().outletId) : [];
-  return { date, orders, sales, taken, awaiting, estimates, dues, refunds_due, payments_today };
+    WHERE o.outlet_id = ? AND date(p.created_at) = ? AND p.finance_settled = 0 ORDER BY p.id DESC LIMIT 100`).all(requestContext().outletId, date) : [];
+  return { date, orders, sales, taken, awaiting, estimates, refunds_due, payments_today };
 }));
 
 app.get('/api/orders/:id', h(req => ({ ...loadOrder(req.params.id),
@@ -2673,7 +2674,7 @@ function openEstimate(id) {
 app.post('/api/estimates/:id/convert', h(req => {
   const e = openEstimate(req.params.id);
   const by = req.body?.taken_by || req.user.name;
-  const payments = e.kind === 'comp' ? [] : req.body?.payments;
+  const payments = ['comp', 'due'].includes(e.kind) ? [] : req.body?.payments;   // R3, R39: the cashier only accepts these
   return loadOrder(tx(() => {
     const id = createOrder({ ...JSON.parse(e.body), to_cashier: false, payments, collected_by: by }, { internal: true, frozen: e });
     closeEstimate(e.id, 'converted', { orderId: id, by });
@@ -2866,6 +2867,7 @@ app.post('/api/orders/:id/refund-out', h(req => {
 app.post('/api/orders/:id/payments', h(req => {
   const o = loadOrder(req.params.id);
   need(o.status !== 'cancelled', 'Order is cancelled');
+  need(o.bill_kind !== 'due', DUE_MSG);
   // A bill sent to the cashier is collected at its own shop (R2).
   need(!o.cashier_pending || o.outlet_id === requestContext().outletId, "This bill is waiting at another shop's cashier");
   const payments = cleanPayments(req.body.payments || [req.body]);
@@ -2908,6 +2910,7 @@ app.post('/api/orders/:id/fulfill', h(req => fulfilOrder(loadOrder(req.params.id
 function fulfilOrder(o, body) {
   need(['open', 'ready'].includes(o.status), `Order is already ${o.status}`);
   const payments = cleanPayments(body.payments);
+  need(o.bill_kind !== 'due' || !payments.length, DUE_MSG);
   const sum = round2(payments.reduce((s, p) => s + p.amount, 0));
   need(sum <= round2(o.total - o.paid) + 0.001, 'Payment exceeds balance due');
   const balanceAfter = round2(o.total - o.paid - sum);
@@ -2932,6 +2935,62 @@ function fulfilOrder(o, body) {
   });
   return loadOrder(o.id);
 }
+
+// ---------- Due bills: settled by finance on the dashboard (R39) ----------
+const DUE_MODES = ['cash', 'upi', 'card', 'bank', 'cheque', 'other'];
+// Finance holds this money, so it stays out of the shop's drawer and day figures.
+const financeSettled = id => db.prepare('UPDATE payments SET finance_settled = 1, drawer_session_id = NULL WHERE id = ?').run(id);
+const dueFilters = ({ q, outlet }, where, args) => {
+  if (outlet) { where.push('o.outlet_id = ?'); args.push(Number(outlet)); }
+  if (q) {
+    where.push("(COALESCE(o.bill_name, '') LIKE ? OR COALESCE(c.name, '') LIKE ? OR COALESCE(o.bill_phone, '') LIKE ? OR COALESCE(c.phone, '') LIKE ? OR COALESCE(o.invoice_no, '') LIKE ?)");
+    args.push(...Array(5).fill(`%${q}%`));
+  }
+};
+function dueBillRows({ from, to, state, q, outlet }) {
+  const where = ["o.bill_kind = 'due'", "o.status != 'cancelled'"], args = [];
+  if (from) { where.push('date(o.created_at) BETWEEN ? AND ?'); args.push(from, to); }
+  if (state === 'pending') where.push('o.total - o.paid > 0.009');
+  if (state === 'settled') where.push('o.total - o.paid <= 0.009');
+  dueFilters({ q, outlet }, where, args);
+  return db.prepare(`SELECT o.id AS order_id, COALESCE(o.invoice_no, '#' || o.id) AS bill, date(o.created_at) AS day, COALESCE(o.bill_name, c.name, '') AS customer, COALESCE(o.bill_phone, c.phone, '') AS phone,
+      o.taken_by AS biller, o.accepted_by, o.total, o.paid, ROUND(o.total - o.paid, 2) AS balance, o.settled_at, o.settled_by, ou.name AS outlet,
+      CAST(julianday(date('now','localtime')) - julianday(date(o.created_at)) AS INTEGER) AS age
+    FROM orders o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN outlets ou ON ou.id = o.outlet_id WHERE ${where.join(' AND ')} ORDER BY o.id DESC`).all(...args);
+}
+app.get('/api/due-bills', h(req => {
+  const { range: named, from, q: text, outlet, state = 'pending' } = req.query;
+  const range = named || from ? resolveRange(req.query) : null, q = cleanText(text, 80);
+  const where = ["o.bill_kind = 'due'", 'p.amount > 0', "p.method != 'credit'"], args = [];
+  if (range) { where.push('date(p.created_at) BETWEEN ? AND ?'); args.push(range.from, range.to); }
+  dueFilters({ q, outlet }, where, args);
+  const received = db.prepare(`SELECT p.id, p.order_id, p.created_at AS at, COALESCE(o.invoice_no, '#' || o.id) AS bill, COALESCE(o.bill_name, c.name, '') AS customer, p.method, p.amount, p.taken_by, ou.name AS outlet
+    FROM payments p JOIN orders o ON o.id = p.order_id LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN outlets ou ON ou.id = o.outlet_id
+    WHERE ${where.join(' AND ')} ORDER BY p.id DESC`).all(...args);
+  return { period: range, bills: dueBillRows({ from: range?.from, to: range?.to, state, q, outlet }), received };
+}));
+// Full or part payment, on the dashboard only: never at a till.
+app.post('/api/due-bills/:id/settle', h(req => {
+  need(req.get('x-cg-app') === 'dash', DUE_MSG);
+  const o = loadOrder(req.params.id);
+  need(o.bill_kind === 'due', 'This is not a due bill');
+  need(o.status !== 'cancelled', 'Order is cancelled');
+  const payments = cleanPayments(req.body.payments);
+  need(payments.length, 'Amount must be positive');
+  need(payments.every(p => DUE_MODES.includes(p.method)), 'Choose cash, UPI, card, bank, cheque or other');
+  const sum = round2(payments.reduce((s, p) => s + p.amount, 0));
+  need(sum <= round2(o.total - o.paid) + 0.001, 'Payment exceeds balance due');
+  tx(() => {
+    const pay = db.prepare('INSERT INTO payments (order_id, amount, method, taken_by) VALUES (?,?,?,?)');
+    let last = 0;
+    for (const p of payments) { last = Number(pay.run(o.id, p.amount, p.method, req.user.name).lastInsertRowid); financeSettled(last); }
+    db.prepare('UPDATE orders SET paid = paid + ? WHERE id = ?').run(sum, o.id);
+    settleIfPaid(o.id, req.user.name);
+    audit(o.id, 'payment_added', { item: payments.map(p => `${p.method.toUpperCase()} ₹${p.amount}`).join(' + '), old: o.paid, now: round2(o.paid + sum), by: req.user.name });
+    notify(o.id, 'paid', { ref: `pay${last}`, amount: sum });
+  });
+  return loadOrder(o.id);
+}));
 
 // ---------- After-print audit, settlement, offers, wallet, gift cards, platforms ----------
 // Every change to a bill once it was printed or sent to the kitchen is logged here (the after-print reports read it).
@@ -3180,6 +3239,7 @@ app.post('/api/orders/:id/waive', h(req => {
 app.post('/api/payments/:id/method', h(req => {
   const p = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
   need(p, 'Payment not found');
+  need(!p.finance_settled || can(req.user, 'finance'), DUE_MSG);
   const method = String(req.body.method || '');
   need(['cash', 'card', 'upi', 'bank', 'cheque', 'other'].includes(method), 'Choose cash, card, UPI, bank, cheque or other');
   need(!['wallet', 'gift', 'credit', 'online'].includes(p.method), "Wallet, gift card, account and platform payments can't be changed");
@@ -4082,6 +4142,7 @@ const requestView = (req, pr) => ({ ...pr, url: `${baseUrl(req)}/pay/${pr.token}
 
 app.post('/api/orders/:id/payment-requests', h(req => {
   const o = loadOrder(req.params.id);
+  need(o.bill_kind !== 'due', DUE_MSG);
   need(['quote', 'open', 'ready'].includes(o.status), `Order is ${o.status}`);
   const balance = round2(o.total - o.paid);
   const amount = round2(req.body.amount ?? balance);
@@ -4109,7 +4170,8 @@ function markRequestPaid(prId, { method = 'upi', by = null, note = null, gateway
     need(o.status !== 'cancelled', 'Order is cancelled');
     const amount = Math.min(pr.amount, round2(o.total - o.paid));
     need(amount > 0, 'Nothing left to pay on this order');
-    db.prepare('INSERT INTO payments (order_id, amount, method, taken_by, note) VALUES (?, ?, ?, ?, ?)').run(o.id, amount, method, by, note);
+    const payId = db.prepare('INSERT INTO payments (order_id, amount, method, taken_by, note) VALUES (?, ?, ?, ?, ?)').run(o.id, amount, method, by, note).lastInsertRowid;
+    if (o.bill_kind === 'due') financeSettled(payId);   // a link sent before R39, paid online
     db.prepare('UPDATE orders SET paid = paid + ? WHERE id = ?').run(amount, o.id);
     notify(o.id, 'paid', { ref: `pr${pr.id}`, amount });
     db.prepare("UPDATE payment_requests SET status = 'paid', paid_at = datetime('now','localtime'), gateway_payment_id = COALESCE(?, gateway_payment_id) WHERE id = ?")
@@ -4118,7 +4180,10 @@ function markRequestPaid(prId, { method = 'upi', by = null, note = null, gateway
     return loadOrder(o.id);
   });
 }
-app.post('/api/payment-requests/:id/paid', h(req => markRequestPaid(Number(req.params.id), { method: String(req.body.method || 'upi'), by: req.body.taken_by || null })));
+app.post('/api/payment-requests/:id/paid', h(req => {
+  need(!db.prepare("SELECT 1 FROM payment_requests r JOIN orders o ON o.id = r.order_id WHERE r.id = ? AND o.bill_kind = 'due'").get(req.params.id), DUE_MSG);
+  return markRequestPaid(Number(req.params.id), { method: String(req.body.method || 'upi'), by: req.body.taken_by || null });
+}));
 app.post('/api/payment-requests/:id/cancel', h(req => {
   db.prepare("UPDATE payment_requests SET status = 'cancelled' WHERE id = ? AND status = 'pending'").run(req.params.id);
   return { ok: true };
@@ -5195,6 +5260,7 @@ const REPORTS = {
   executive: 'Executive summary', collection: 'POS collection', daywise: 'Day / month / year wise', orders: 'Orders master', paywise: 'Payment wise bills',
   invoices: 'Invoice series', item_status: 'Items by result', item_day: 'Items by day', item_hourly: 'Hourly sales', item_bills: 'Items with bill numbers',
   biller_items: 'Biller wise items', category: 'Category wise', item_tax: 'Tax by item', hsn: 'HSN wise', customers: 'Customer spend',
+  cash_dues: 'Due bills', cash_payments: 'Payments', cash_day: 'Day collection', cash_drawers: 'Drawer history',
   cancelled: 'Cancelled bills', due_received: 'Due payments received', advance: 'Advance orders', timing: 'Time slot sales', loyalty: 'Loyalty points',
   discounts: 'Discounted bills & coupons', cakes: 'Cake flavours, sizes & add-ons', estimates: 'Estimates not billed', kot_cancels: 'Items cancelled after KOT', reprints: 'Reprinted bills',
   kitchen_time: 'Cake kitchen times',
@@ -6177,9 +6243,53 @@ const builders = {
   },
 
   // Balances collected later: due bills and advance-order balances.
+  // ----- The cashier's reports: their own shop, view only (R39). buildReport fixes p.outlet. -----
+  cash_dues(p, range) {
+    const rows = dueBillRows({ from: range.from, to: range.to, state: p.state, q: cleanText(p.q, 80), outlet: p.outlet });
+    const cols = [col('bill', 'Bill no.'), col('day', 'Bill date', 'date'), col('customer', 'Customer'), col('phone', 'Mobile'), col('biller', 'Billed by'), col('accepted_by', 'Accepted by'),
+      col('total', 'Total', 'money'), col('paid', 'Paid', 'money'), col('balance', 'Still owed', 'money'), ncol('age', 'Days old', 'int')];
+    return { kpis: [{ label: 'Still owed', value: sum(rows, 'balance'), fmt: 'money' }, { label: 'Due bills', value: rows.length, fmt: 'int' }, { label: 'Paid so far', value: sum(rows, 'paid'), fmt: 'money' }],
+      tables: [{ title: 'Due bills', columns: cols, rows, totals: autoTotals(cols, rows) }], notes: ['Filtered by the bill date. Finance settles due bills on the dashboard.'] };
+  },
+  cash_payments(p, range) {
+    const where = ['date(p.created_at) BETWEEN ? AND ?', 'o.outlet_id = ?', "p.method != 'credit'", 'p.finance_settled = 0'], args = [range.from, range.to, Number(p.outlet)];
+    if (p.method) { where.push('p.method = ?'); args.push(p.method); }
+    const rows = db.prepare(`SELECT p.created_at AS at, p.order_id, COALESCE(o.invoice_no, '#' || o.id) AS bill, COALESCE(c.name, o.bill_name, 'Walk-in') AS customer, upper(p.method) AS method, p.amount, p.taken_by,
+        CASE WHEN p.amount < 0 THEN 'Refund' ELSE COALESCE(p.note, '') END AS note
+      FROM payments p JOIN orders o ON o.id = p.order_id LEFT JOIN customers c ON c.id = o.customer_id WHERE ${where.join(' AND ')} ORDER BY p.id DESC`).all(...args);
+    const byMode = [...rows.reduce((m, r) => { const x = m.get(r.method) || { method: r.method, count: 0, amount: 0 }; x.count++; x.amount = round2(x.amount + r.amount); return m.set(r.method, x); }, new Map()).values()];
+    const c1 = [col('method', 'Mode'), col('count', 'Payments', 'int'), col('amount', 'Net amount', 'money')];
+    const c2 = [col('at', 'When', 'datetime'), col('bill', 'Bill no.'), col('customer', 'Customer'), col('method', 'Mode'), col('amount', 'Amount', 'money'), col('taken_by', 'Taken by'), col('note', 'Note')];
+    return { kpis: [{ label: 'Net collected', value: sum(rows, 'amount'), fmt: 'money' }, { label: 'Payments', value: rows.length, fmt: 'int' }],
+      tables: [{ title: 'By mode', columns: c1, rows: byMode, totals: autoTotals(c1, byMode) }, { title: 'All payments', columns: c2, rows, totals: autoTotals(c2, rows) }] };
+  },
+  cash_day(p, range) {
+    const days = new Map();
+    for (const r of db.prepare(`SELECT date(p.created_at) AS day, p.method, p.amount FROM payments p JOIN orders o ON o.id = p.order_id
+      WHERE date(p.created_at) BETWEEN ? AND ? AND o.outlet_id = ? AND p.method != 'credit' AND p.finance_settled = 0`).all(range.from, range.to, Number(p.outlet))) {
+      const x = days.get(r.day) || { day: r.day, cash: 0, upi: 0, card: 0, other: 0, refunds: 0, net: 0 };
+      if (r.amount < 0) x.refunds = round2(x.refunds - r.amount);
+      else { const k = ['cash', 'upi', 'card'].includes(r.method) ? r.method : 'other'; x[k] = round2(x[k] + r.amount); }
+      x.net = round2(x.net + r.amount);
+      days.set(r.day, x);
+    }
+    const rows = [...days.values()].sort((a, b) => b.day.localeCompare(a.day));
+    const cols = [col('day', 'Date', 'date'), col('cash', 'Cash', 'money'), col('upi', 'UPI', 'money'), col('card', 'Card', 'money'), col('other', 'Other', 'money'), col('refunds', 'Refunds', 'money'), col('net', 'Net collected', 'money')];
+    return { kpis: [{ label: 'Net collected', value: sum(rows, 'net'), fmt: 'money' }, { label: 'Cash', value: sum(rows, 'cash'), fmt: 'money' }, { label: 'Refunds', value: sum(rows, 'refunds'), fmt: 'money' }],
+      tables: [{ title: 'Day collection', columns: cols, rows, totals: autoTotals(cols, rows) }], notes: ['Money taken at this shop. Due bills settled by finance are not part of it.'] };
+  },
+  cash_drawers(p, range) {
+    const model = builders.drawers(p, range);
+    const moves = db.prepare(`SELECT m.created_at AS at, CASE WHEN m.kind = 'paid_in' THEN 'Paid in' ELSE 'Paid out' END AS kind, m.amount, m.reason, m.created_by FROM drawer_movements m JOIN drawer_sessions s ON s.id = m.session_id
+      WHERE date(m.created_at) BETWEEN ? AND ? AND s.outlet_id = ? ORDER BY m.id DESC`).all(range.from, range.to, Number(p.outlet));
+    model.tables.push({ title: 'Paid in and paid out', columns: [col('at', 'When', 'datetime'), col('kind', 'Type'), ncol('amount', 'Amount', 'money'), col('reason', 'Reason'), col('created_by', 'By')], rows: moves });
+    return model;
+  },
+
   due_received(p, range) {
     const byBill = p.by === 'invoice';
-    const where = ['p.amount > 0', "p.method != 'credit'", 'date(o.created_at) < date(p.created_at)'], args = [];
+    // A due bill's payments all count, even on the day it was made; on other bills only balances on older ones.
+    const where = ['p.amount > 0', "p.method != 'credit'", "(o.bill_kind = 'due' OR date(o.created_at) < date(p.created_at))"], args = [];
     if (byBill) where.push('date(o.created_at) BETWEEN ? AND ?'); else where.push('date(p.created_at) BETWEEN ? AND ?');
     args.push(range.from, range.to);
     timeWindow(p, 'p.created_at', where, args);
@@ -6900,6 +7010,7 @@ function buildReport(kind, params = {}) {
   if (kind === 'due_received') p.basis = p.by === 'invoice' ? 'entry' : 'payment';
   if (kind === 'kot_cancels') p.basis = 'business';
   if (kind === 'kitchen_time') p.basis = 'fulfilment';
+  if (REPORT_GROUP[kind] === 'cash') { p.outlet = String(requestContext().outletId); p.basis = 'payment'; }
   const range = resolveRange(p);
   const model = builders[kind](p, range);
   return finishTables({
@@ -6909,7 +7020,13 @@ function buildReport(kind, params = {}) {
 }
 app.get('/api/report', h(req => {
   const { kind, ...params } = req.query;
-  return buildReport(kind, params);
+  const model = buildReport(kind, params);
+  // Without the right to see it, the cash a drawer should hold stays hidden (blind count).
+  if (kind === 'cash_drawers' && !hasRight(req.user, 'drawer.expected')) {
+    model.kpis = model.kpis.filter(k => k.label === 'Drawers');
+    for (const t of model.tables) t.columns = t.columns.filter(c => !['expected', 'over_short'].includes(c.key));
+  }
+  return model;
 }));
 
 // ----- Rendering for email and the report inbox (the app has its own richer view) -----
@@ -7258,13 +7375,13 @@ const realPayments = "p.method != 'credit'";
 function paymentTotals(date, late, outlet = requestContext().outletId) {
   const rows = db.prepare(`SELECT p.method, COUNT(*) AS n, ROUND(SUM(CASE WHEN p.amount > 0 THEN p.amount ELSE 0 END), 2) AS taken,
       ROUND(SUM(CASE WHEN p.amount < 0 THEN -p.amount ELSE 0 END), 2) AS refunded, ROUND(SUM(p.amount), 2) AS net
-    FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.business_date = ? AND p.late = ? AND o.outlet_id = ? AND ${realPayments}
+    FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.business_date = ? AND p.late = ? AND o.outlet_id = ? AND p.finance_settled = 0 AND ${realPayments}
     GROUP BY p.method ORDER BY p.method`).all(date, late ? 1 : 0, outlet);
   return { rows, net: round2(rows.reduce((a, r) => a + r.net, 0)), byMethod: Object.fromEntries(rows.map(r => [r.method, r.net])) };
 }
 function lateSummary(date, outlet = requestContext().outletId) {
   const pays = db.prepare(`SELECT p.*, o.type FROM payments p JOIN orders o ON o.id = p.order_id
-    WHERE p.business_date = ? AND p.late = 1 AND o.outlet_id = ? AND ${realPayments} ORDER BY p.id`).all(date, outlet);
+    WHERE p.business_date = ? AND p.late = 1 AND o.outlet_id = ? AND p.finance_settled = 0 AND ${realPayments} ORDER BY p.id`).all(date, outlet);
   const t = paymentTotals(date, true, outlet);
   return { count: pays.length, orders: new Set(pays.map(p => p.order_id)).size, total: t.net, by_method: t.byMethod, cash: t.byMethod.cash || 0, payments: pays,
     sales: db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS total FROM orders WHERE business_date = ? AND late = 1 AND type = 'sale' AND status != 'cancelled' AND outlet_id = ?").get(date, outlet) };

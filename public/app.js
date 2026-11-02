@@ -551,6 +551,8 @@ const NAV = [
   { view: 'customers', icon: '👥', label: 'Customers', perm: ['sell', 'oversee'], app: 'both', at: 'shop', notCashier: true },
   { view: 'giftcards', icon: '🎁', label: 'Gift cards', perm: 'sell', app: 'both', at: 'shop', notCashier: true },
   { view: 'expenses', icon: '🧾', label: 'Expenses', perm: 'sell', app: 'both' },
+  { view: 'cashreports', icon: '📈', label: 'Reports', perm: 'sell', app: 'pos', right: 'rep.cash' },
+  { view: 'duebills', icon: '🧾', label: 'Due bills', perm: 'finance', app: 'dash' },
   { view: 'wholesale', icon: '🚚', label: 'Wholesale', perm: 'wholesale', app: 'dash' },
   { view: 'products', icon: '🥐', label: 'Products', perm: 'manage', app: 'dash' },
   { view: 'cakemenu', icon: '🎂', label: 'Cake menu', perm: 'manage', app: 'dash' },
@@ -566,21 +568,22 @@ const NAV = [
   { view: 'sod', perm: 'sell', app: 'pos', menu: 'none' },
 ];
 const atKitchen = () => S.outlets?.find(o => o.id === S.outletId)?.kind === 'kitchen';
-const viewAllowed = name => { const n = NAV.find(x => x.view === name); return !n || ((n.app === 'both' || n.app === APP) && can(n.perm) && !(n.notCashier && cashierOnly())); };
+const viewAllowed = name => { const n = NAV.find(x => x.view === name); return !n || ((n.app === 'both' || n.app === APP) && can(n.perm) && (!n.right || has(n.right)) && !(n.notCashier && cashierOnly())); };
 function navItems() {
   return NAV.filter(n => (n.menu || n.app) === APP || (n.menu || n.app) === 'both')
     .filter(n => can(n.perm) && (DASH || !n.at || (n.at === 'kitchen') === atKitchen())
       && (!n.multi || S.multi) && (!n.multiOrAdmin || S.multi || can('admin'))
-      && (!n.billing || has('bill.sale') || has('bill.tables') || has('bill.orders')) && !(n.notCashier && cashierOnly()));
+      && (!n.billing || has('bill.sale') || has('bill.tables') || has('bill.orders')) && (!n.right || has(n.right)) && !(n.notCashier && cashierOnly()));
 }
 // Menu headings for each app; a screen not listed here stays at the top level (Home, Today, New Sale).
 const POS_NAV_GROUPS = [
   { id: 'orders', icon: '📋', label: 'Orders', views: ['cakeorder', 'orders', 'customers', 'giftcards'] },
   { id: 'kitchen', icon: '👩‍🍳', label: 'Kitchen', views: ['cakekitchen', 'kots', 'dispatch'] },
   { id: 'stock', icon: '📦', label: 'Stock & expenses', views: ['stock', 'indents', 'expenses'] },
+  { id: 'cashrep', icon: '📈', label: 'Reports', views: ['cashreports'] },
 ];
 const DASH_NAV_GROUPS = [
-  { id: 'sales', icon: '🧾', label: 'Sales', views: ['orders', 'customers', 'giftcards', 'expenses', 'wholesale'] },
+  { id: 'sales', icon: '🧾', label: 'Sales', views: ['orders', 'customers', 'giftcards', 'expenses', 'duebills', 'wholesale'] },
   { id: 'module', icon: '🏭', label: 'Production module', views: ['inventory', 'production', 'finished'] },
   { id: 'menu', icon: '🥐', label: 'Menu', views: ['products', 'cakemenu'] },
   { id: 'people', icon: '🏬', label: 'Outlets & staff', views: ['outlets', 'staff', 'rush'] },
@@ -716,10 +719,10 @@ function cakeSpecLines(d, who = 'staff') {
 
 // ---------- Payment modal ----------
 // Resolves to an array of {amount, method}, or null if dismissed.
-function payModal({ title = 'Take payment', due, minimum = due, suggestions = [], platform = '', wallet = 0 }) {
+function payModal({ title = 'Take payment', due, minimum = due, suggestions = [], platform = '', wallet = 0, only = null }) {
   return new Promise(resolve => {
     const pays = [];
-    const methods = [...(platform ? [['online', `🛵 Paid on ${platform}`]] : []), ...METHODS, ...(wallet > 0.009 ? [['wallet', `👛 Wallet (${money(wallet)})`]] : []), ['gift', '🎁 Gift card']];
+    const methods = only || [...(platform ? [['online', `🛵 Paid on ${platform}`]] : []), ...METHODS, ...(wallet > 0.009 ? [['wallet', `👛 Wallet (${money(wallet)})`]] : []), ['gift', '🎁 Gift card']];
     let method = platform ? 'online' : 'cash', done = false;
     const m = modal({
       title,
@@ -1321,8 +1324,8 @@ async function collectAdvance(o) {
 }
 
 // R2: the cashier collects a bill a biller sent, in full, and prints the receipt.
-async function collectBill(o, minimum) {
-  const pays = await payModal({ title: `Collect · bill ${billNo(o)}`, due: balanceOf(o), ...(minimum ? { minimum } : {}) });
+async function collectBill(o) {
+  const pays = await payModal({ title: `Collect · bill ${billNo(o)}`, due: balanceOf(o) });
   if (!pays) return false;
   try {
     await api(`/orders/${o.id}/payments`, { method: 'POST', body: { payments: pays, taken_by: staff() } });
@@ -1466,7 +1469,7 @@ async function openOrder(id, after) {
       </div>
       ${o.status !== 'cancelled' && o.status !== 'fulfilled' ? '<button class="btn danger" id="od-cancel">Cancel</button>' : ''}
       ${o.status === 'fulfilled' ? '<button class="btn danger" id="od-cancel">Void</button>' : ''}
-      ${(editable || (o.bill_kind === 'due' && o.status !== 'cancelled')) && bal > 0.009 ? '<button class="btn" id="od-request">📲 Request payment</button><button class="btn" id="od-pay">Take payment</button>' : ''}
+      ${editable && o.bill_kind !== 'due' && bal > 0.009 ? '<button class="btn" id="od-request">📲 Request payment</button><button class="btn" id="od-pay">Take payment</button>' : ''}
       ${o.status === 'quote' ? '<button class="btn primary" id="od-confirm">Confirm order</button>' : ''}
       ${o.type === 'wholesale' && live ? '<button class="btn" id="od-items">Edit items</button>' : ''}
       ${o.stage && ['quote', 'open'].includes(o.status) && can('approve') && !DASH ? '<button class="btn" id="od-modify">✏️ Modify</button>' : ''}
@@ -1676,10 +1679,6 @@ async function cashierHome(main, quiet = false) {
     </div>
     ${refundsCard(d)}
     ${awaitingCard(d)}
-    ${d.dues.length ? `<div class="spacer"></div><div class="card"><h2>🧾 Due bills to collect (${d.dues.length})</h2><div class="await-grid">${d.dues.map(o => `<div class="await-tile" data-due="${o.id}">
-      <div class="row"><strong class="grow">${esc(billNo(o))}</strong><strong class="await-amt">${money(balanceOf(o))}</strong></div>
-      <div class="await-who">${esc(o.customer_name || o.bill_name || '')}</div><div class="small muted">${esc(o.customer_phone || o.bill_phone || '')} · ${esc(fmtDate(String(o.created_at || '').slice(0, 10)))}</div>
-      <div class="row await-acts"><button class="btn sm primary grow" data-due-go>Collect</button></div></div>`).join('')}</div></div>` : ''}
     ${waitingCount || d.refunds_due.length ? '' : '<div class="spacer"></div><div class="card empty">Nothing is waiting. New bills from the billers appear here.</div>'}
     <div class="spacer"></div>
     <div class="card"><h2>Today's payments (${pays.length})</h2>${pays.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Time</th><th>Bill</th><th>Customer</th><th>Mode</th><th>Taken by</th><th class="num">Amount</th><th></th></tr></thead><tbody>
@@ -1702,7 +1701,6 @@ async function cashierHome(main, quiet = false) {
     const b = e.target.closest('button');
     const est = b && e.target.closest('[data-est]');
     if (est) return estimateClick(b, d.estimates.find(x => x.id === Number(est.dataset.est)), go);
-    if (b?.dataset.dueGo !== undefined) { if (await collectBill(d.dues.find(x => x.id === Number(b.closest('[data-due]').dataset.due)), 0.01)) go(); return; }
     const aw = b && e.target.closest('[data-await]');
     if (!aw) return;
     const o = d.awaiting.find(x => x.id === Number(aw.dataset.await));
@@ -2334,21 +2332,19 @@ function dueBillModal(total) {
       body: `<div class="form">
           <label class="field">Name<input id="db-name" value="${esc(c?.name || '')}" maxlength="80"></label>
           <label class="field">Mobile number<input id="db-phone" inputmode="numeric" maxlength="14" value="${esc(c?.phone || '')}" placeholder="10-digit mobile"></label>
-          ${has('bill.collect') ? `<label class="field">Paid now (optional)<input id="db-paid" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0"></label>
-          <label class="field">Paid by<select id="db-method">${METHODS.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>` : ''}</div>
-        <p class="small muted">${has('bill.collect') ? 'The rest stays on the bill. Collect it later from Due bills to collect.' : 'The cashier accepts it, and the due bill is generated then.'}</p>`,
+</div>
+        <p class="small muted">${has('bill.collect') ? 'Saved as a due bill. Finance settles it on the dashboard.' : 'The cashier accepts it, and the due bill is generated then. Finance settles it on the dashboard.'}</p>`,
       foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" id="db-ok">${has('bill.collect') ? 'Save due bill' : 'Send to cashier'}</button>`,
       onClose: () => resolve(out),
     });
     $('#db-ok', m.el).onclick = () => {
-      const name = $('#db-name', m.el).value.trim(), phone = mobileOf($('#db-phone', m.el).value), paid = round2(Number($('#db-paid', m.el)?.value) || 0);
+      const name = $('#db-name', m.el).value.trim(), phone = mobileOf($('#db-phone', m.el).value);
       if (!name) return toast("Enter the customer's name", true);
       if (!phone) return toast('Enter a 10-digit mobile number', true);
-      if (paid < 0 || paid >= total) return toast(`Paid now must be less than ${money(total)}. If it's all paid, use Charge`, true);
-      out = { name, phone, payments: paid > 0 ? [{ amount: paid, method: $('#db-method', m.el).value }] : [] };
+      out = { name, phone };
       m.close();
     };
-    setTimeout(() => ((c && $('#db-paid', m.el)) || $('#db-name', m.el)).focus(), 30);
+    setTimeout(() => $('#db-name', m.el).focus(), 30);
   });
 }
 
@@ -2505,7 +2501,6 @@ async function checkout(asQuote = false, kind = null) {
   if (kind === 'due') {
     const d = await dueBillModal(t.total);
     if (!d) return;
-    if (!toCashier) payments = d.payments;
     extra = { ...extra, due_bill: { name: d.name, phone: d.phone } };
   } else if (kind === 'comp') {
     const c = await compModal(t.sub);
@@ -3847,10 +3842,10 @@ const tableLines = t => [...t.rows.map(r => ({ r, cls: r._sub ? 'sub-row' : '' }
   ...(t.stats ? ['min', 'max', 'avg'].map(k => ({ r: t.stats[k], cls: 'stats-row' })) : [])];
 const jsonParam = v => { try { return JSON.parse(v || '{}'); } catch { return {}; } };
 
-function reportBodyHtml(m, { print = false } = {}) {
+function reportBodyHtml(m, { print = false, plain = false } = {}) {
   const maxPt = Math.max(1, ...(m.chart?.points || []).map(p => p.value));
   const sub = jsonParam(m.params?.sub), hide = jsonParam(m.params?.hide);
-  const tools = (t, i) => (print || t.kv || !t.all_columns || !t.rows.length ? '' : `<div class="rep-tools">
+  const tools = (t, i) => (print || plain || t.kv || !t.all_columns || !t.rows.length ? '' : `<div class="rep-tools">
     <details class="multi" ${repState.openCols === t.title ? 'open' : ''}><summary>Columns${(hide[t.title] || []).length ? ` · ${hide[t.title].length} hidden` : ''}</summary><div class="multi-list">
       ${t.all_columns.slice(1).map(c => `<label class="check"><input type="checkbox" data-col="${esc(c.key)}" data-t="${i}" ${(hide[t.title] || []).includes(c.key) ? '' : 'checked'}> ${esc(c.label)}</label>`).join('')}</div></details>
     <label class="small">Sub-totals by <select data-sub="${i}"><option value="">—</option>${t.all_columns.filter(c => !isNumCol(c)).map(c => `<option value="${esc(c.key)}" ${sub[t.title] === c.key ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label></div>`);
@@ -5997,6 +5992,89 @@ views.rush = async main => {
     });
   };
   paint(await api('/rush-cashiers'));
+};
+
+// ---------- View: Due bills, settled by finance (R39) ----------
+const DUE_RANGES = [['', 'All dates'], ['today', 'Today'], ['yesterday', 'Yesterday'], ['this_week', 'This week'], ['this_month', 'This month'], ['last_month', 'Last month'], ['custom', 'Custom dates']];
+const DUE_METHODS = [['cash', '💵 Cash'], ['upi', '📱 UPI'], ['card', '💳 Card'], ['bank', '🏦 Bank'], ['cheque', '🧾 Cheque'], ['other', '🔁 Other']];
+let dueState = { range: '', from: '', to: '', state: 'pending', q: '', outlet: '' };
+views.duebills = async main => {
+  const s = dueState;
+  const params = Object.entries(s).filter(([k, v]) => v && (!['from', 'to'].includes(k) || s.range === 'custom'));
+  const d = await api(`/due-bills?${new URLSearchParams(params)}`);
+  const owed = d.bills.reduce((a, o) => a + o.balance, 0), got = d.received.reduce((a, p) => a + p.amount, 0);
+  const sel = (id, opts, val, label) => `<label class="field">${label}<select id="${id}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+  main.innerHTML = `<div class="toolbar"><h1>🧾 Due bills</h1></div>
+    <div class="card"><div class="form">
+      ${sel('du-range', DUE_RANGES, s.range, 'Period')}
+      ${s.range === 'custom' ? `<label class="field">From<input type="date" id="du-from" value="${esc(s.from || todayStr())}"></label><label class="field">To<input type="date" id="du-to" value="${esc(s.to || s.from || todayStr())}"></label>` : ''}
+      ${sel('du-state', [['pending', 'Still owed'], ['settled', 'Settled'], ['all', 'All']], s.state, 'Status')}
+      ${S.multi ? sel('du-outlet', [['', 'All outlets'], ...S.outlets.filter(o => o.active).map(o => [o.id, o.name])], s.outlet, 'Outlet') : ''}
+      <label class="field">Customer, mobile or bill no.<input id="du-q" value="${esc(s.q)}" placeholder="Press Enter to search" autocomplete="off"></label>
+    </div></div><div class="spacer"></div>
+    <div class="grid g4">
+      <div class="card kpi"><div class="v">${money(owed)}</div><div class="l">Still owed on these bills</div></div>
+      <div class="card kpi"><div class="v">${d.bills.length}</div><div class="l">Bills</div></div>
+      <div class="card kpi"><div class="v">${money(got)}</div><div class="l">Received${d.period ? ' in this period' : ' so far'}</div></div>
+    </div><div class="spacer"></div>
+    <div class="card"><h2>Bills</h2><p class="small muted">Dates here are the bill date.</p>${d.bills.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Bill</th><th>Date</th><th>Customer</th>${S.multi ? '<th>Outlet</th>' : ''}<th>Accepted by</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Still owed</th><th class="num">Days old</th><th></th></tr></thead><tbody>
+      ${d.bills.map(o => `<tr data-bill="${o.order_id}"><td><strong>${esc(o.bill)}</strong></td><td>${esc(fmtDate(o.day))}</td><td>${esc(o.customer)}<div class="small muted">${esc(o.phone)}</div></td>${S.multi ? `<td>${esc(o.outlet || '')}</td>` : ''}<td>${esc(o.accepted_by || '')}</td>
+        <td class="num">${money(o.total)}</td><td class="num">${money(o.paid)}</td><td class="num"><strong>${money(o.balance)}</strong></td><td class="num">${o.age}</td>
+        <td class="right"><button class="btn sm" data-bill-open>Open</button> <button class="btn sm" data-bill-print>🧾 Receipt</button> ${o.balance > 0.009 ? '<button class="btn sm primary" data-bill-settle>Settle</button>' : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No due bills match this search.</div>'}</div>
+    <div class="spacer"></div>
+    <div class="card"><h2>Money received (${d.received.length})</h2><p class="small muted">Dates here are the day the money came in.</p>${d.received.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>When</th><th>Bill</th><th>Customer</th>${S.multi ? '<th>Outlet</th>' : ''}<th>Mode</th><th>Taken by</th><th class="num">Amount</th></tr></thead><tbody>
+      ${d.received.map(p => `<tr><td>${esc(fmtDateTime(p.at))}</td><td><strong>${esc(p.bill)}</strong></td><td>${esc(p.customer)}</td>${S.multi ? `<td>${esc(p.outlet || '')}</td>` : ''}<td>${esc(p.method.toUpperCase())}</td><td>${esc(p.taken_by || '')}</td><td class="num">${money(p.amount)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nothing received in this period.</p>'}</div>`;
+  const go = () => views.duebills(main), on = (id, ev, fn) => $(id)?.addEventListener(ev, fn);
+  const set = (k, v) => { dueState = { ...dueState, [k]: v }; go(); };
+  [['#du-range', 'range'], ['#du-state', 'state'], ['#du-outlet', 'outlet'], ['#du-from', 'from'], ['#du-to', 'to'], ['#du-q', 'q']].forEach(([id, k]) => on(id, 'change', e => set(k, e.target.value.trim())));
+  main.onclick = async e => {
+    const b = e.target.closest('button'), row = b?.closest('[data-bill]');
+    if (!row) return;
+    const id = Number(row.dataset.bill), bill = d.bills.find(o => o.order_id === id);
+    if (b.dataset.billOpen !== undefined) return openOrder(id, go);
+    if (b.dataset.billPrint !== undefined) return printOrders([id], 'receipt');
+    if (b.dataset.billSettle === undefined) return;
+    const payments = await payModal({ title: `Settle · bill ${bill.bill}`, due: bill.balance, minimum: 0.01, only: DUE_METHODS });
+    if (!payments) return;
+    try {
+      const o = await api(`/due-bills/${id}/settle`, { method: 'POST', body: { payments } });
+      toast(balanceOf(o) > 0.009 ? `✅ Part paid · ${money(balanceOf(o))} still owed` : `✅ Bill ${bill.bill} settled`);
+      printOrders([id], 'receipt');
+      go();
+    } catch (er) { fail(er); }
+  };
+};
+
+// ---------- View: Cashier's reports, this shop and view only (R39) ----------
+const CASH_REPORTS = [['cash_dues', '🧾 Due bills'], ['cash_payments', '💳 Payments'], ['cash_day', '📅 Day collection'], ['cash_drawers', '💵 Drawer history']];
+const CASH_RANGES = [['today', 'Today'], ['yesterday', 'Yesterday'], ['this_week', 'This week'], ['this_month', 'This month'], ['last_month', 'Last month'], ['custom', 'Custom dates']];
+let cashRep = { kind: 'cash_dues', range: 'this_month', from: '', to: '', state: 'pending', q: '', method: '' };
+views.cashreports = async main => {
+  const s = cashRep, kind = s.kind;
+  const params = { kind, range: s.range, ...(s.range === 'custom' ? { from: s.from || todayStr(), to: s.to || s.from || todayStr() } : {}),
+    ...(kind === 'cash_dues' ? { state: s.state, q: s.q } : {}), ...(kind === 'cash_payments' && s.method ? { method: s.method } : {}) };
+  let model = null, err = null;
+  try { model = await api(`/report?${new URLSearchParams(params)}`); } catch (e) { err = e.message; }
+  const sel = (id, opts, val, label) => `<label class="field">${label}<select id="${id}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+  main.innerHTML = `<div class="toolbar"><h1>📈 Reports</h1></div>
+    <div class="row">${CASH_REPORTS.map(([k, l]) => `<button class="btn ${k === kind ? 'primary' : ''}" data-rep="${k}">${l}</button>`).join('')}</div><div class="spacer"></div>
+    <div class="card"><div class="form">
+      ${sel('cr-range', CASH_RANGES, s.range, 'Period')}
+      ${s.range === 'custom' ? `<label class="field">From<input type="date" id="cr-from" value="${esc(s.from || todayStr())}"></label><label class="field">To<input type="date" id="cr-to" value="${esc(s.to || s.from || todayStr())}"></label>` : ''}
+      ${kind === 'cash_dues' ? `${sel('cr-state', [['pending', 'Still owed'], ['settled', 'Settled'], ['', 'All']], s.state, 'Status')}<label class="field">Customer, mobile or bill no.<input id="cr-q" value="${esc(s.q)}" placeholder="Press Enter to search" autocomplete="off"></label>` : ''}
+      ${kind === 'cash_payments' ? sel('cr-method', [['', 'All modes'], ...['cash', 'upi', 'card', 'bank', 'cheque', 'other', 'wallet', 'gift'].map(x => [x, x.toUpperCase()])], s.method, 'Mode') : ''}
+    </div></div><div class="spacer"></div>
+    ${err ? `<div class="empty card">⚠️ ${esc(err)}</div>` : `<div class="toolbar"><h2 class="grow" style="margin:0">${esc(model.title)} <span class="muted small">· ${esc(model.period.label)}</span></h2><button class="btn" id="cr-print">🖨 Print</button></div>${reportBodyHtml(model, { plain: true })}`}`;
+  const go = () => views.cashreports(main), on = (id, ev, fn) => $(id)?.addEventListener(ev, fn);
+  const set = (k, v) => { cashRep = { ...cashRep, [k]: v }; go(); };
+  [['#cr-range', 'range'], ['#cr-from', 'from'], ['#cr-to', 'to'], ['#cr-state', 'state'], ['#cr-method', 'method'], ['#cr-q', 'q']].forEach(([id, k]) => on(id, 'change', e => set(k, e.target.value.trim())));
+  on('#cr-print', 'click', () => printHtml(reportPrintHtml(model)));
+  main.onclick = e => {
+    const b = e.target.closest('[data-rep],[data-oid],[data-zid]');
+    if (b?.dataset.rep) return set('kind', b.dataset.rep);
+    if (b?.dataset.oid) return openOrder(Number(b.dataset.oid));
+    if (b?.dataset.zid) return showZ(Number(b.dataset.zid));
+  };
 };
 
 // ---------- View: Expenses ----------

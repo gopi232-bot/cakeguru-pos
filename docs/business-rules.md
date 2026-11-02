@@ -16,10 +16,10 @@ Decision (2 Nov 2026, owner's note): there are **two applications**. The **POS**
 | Role | App | Does | Never does |
 |---|---|---|---|
 | Biller | POS | Makes estimates and cake orders, holds and resumes bills, sets final cake weight at pickup | Takes money (R2), gives discounts (R8) |
-| Cashier | POS | Collects payments and advances, returns excess advance, X report; changes a payment mode, returns an estimate to the biller or voids it (R35, R36). Sees only money on their home screen | Changes items or prices on a bill |
+| Cashier | POS | Collects payments and advances, returns excess advance, X report; changes a payment mode, returns an estimate to the biller or voids it (R35, R36); accepts due bills; reads the shop's cashier reports (R39). Sees only money on their home screen | Changes items or prices on a bill; settles a due bill (R39) |
 | Supervisor (shop) | POS | Receives and counts kitchen stock, asks for stock (R58), records wastage, day-end stock count. Approves at the counter with their PIN: discount codes (R8), a cake without advance (R16), cancellation refunds (R34), cancelling an unpaid bill (R35) | Collects money, types in an arbitrary discount |
 | Icing team | POS | Makes cakes, marks them prepared | Sees prices or the guest's phone |
-| Finance manager | Dashboard | Refunds, approves day close, supplier payments, assigns rush-hour cashiers (R38) | Bills |
+| Finance manager | Dashboard | Refunds, approves day close, supplier payments, assigns rush-hour cashiers (R38), settles due bills (R39) | Bills |
 | Production manager | Dashboard | Raises indents for raw materials, records finished goods, transfers them to outlets | Raises purchase orders |
 | Purchase manager | Dashboard | Maintains raw-material stock, raises purchase orders, receives goods, transfers materials to production | Records finished goods |
 | Admin (owner) | Dashboard | Menu, prices, discount codes, staff, approvals, all reports; can view the production module but not change it, apart from approving purchase orders (R57) | — |
@@ -68,6 +68,8 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 - R36 **(you said, 2 Nov 2026)** On an estimate, the cashier collects or accepts, prints it, returns it to the biller or voids it. A returned estimate waits in held bills with the same number, to be changed and sent again. On a bill, the cashier prints the receipt, collects and changes the payment mode. The cashier's home screen and menu show money only: no pickups, orders, customers, gift cards or KOTs. Estimates that never became bills are in the Estimates not billed report.
 - R37 **(you said, 2 Nov 2026)** KOTs reach the kitchen in every way a bakery wants: printed at the cashier desk with the invoice (Settings), always on the kitchen's KOTs screen, and on a kitchen section's own network printer if it has one. Cancelling a paid bill the kitchen has needs a supervisor and sends a cancel KOT. Tables keep their KOTs round by round, with the bill at the end.
 - R38 **(you said, 2 Nov 2026)** In a rush, the finance manager gives a biller the cashier role from the dashboard (Rush-hour cashiers), and that biller bills and collects in one step. Each change is recorded.
+
+- R39 **(you said, 2 Nov 2026)** Due bills are settled only by finance, on the dashboard's Due bills screen, which searches by day, customer, mobile or bill number and takes a full or part payment. The cashier only accepts a due bill and takes no money on it at any point. Finance's money is kept out of the cashier's drawer and the shop's day figures. The cashier has a Reports tab, for their own shop and view only: due bills, payments, day collection and drawer history.
 
 ### Stock and day-end
 - R40 **(you said)** At day-end the supervisor enters a physical count for every stock-tracked item; the day cannot close without it.
@@ -171,3 +173,9 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
   - Reserved stock lowers the count shown on the till. As before, a tile at zero warns but does not stop a sale.
   - If tax rates or bundle prices change while an estimate waits, the cashier is told to return it to the biller, rather than charging a different amount.
   - GST: the owner's CA is to confirm this flow before it is sold to other bakeries.
+- 2 Nov 2026: due bills move to finance (R39), replacing the cashier's Due bills to collect list. Choices made while building, for the owner to overrule:
+  - No part payment when a due bill is made, even by a rush-hour cashier: the whole amount goes to finance.
+  - Cash finance receives is finance's to bank. It is not in any drawer, X or Z report or End of Day; it shows on the Due bills screen and in the Due payments received report.
+  - One payment settles one bill. A customer paying for several bills means settling each in turn.
+  - Writing off what is left stays the existing Waive off on the bill, which finance can open from this screen.
+  - Cash already collected on due bills before this change stays in the drawers it went to.
