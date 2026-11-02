@@ -611,7 +611,7 @@ if (db.prepare('SELECT COUNT(*) AS n FROM wholesale_menus').get().n === 0) {
 if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n === 0) {
   tx(() => {
     const legacy = db.prepare("SELECT value FROM settings WHERE key = 'manager_pin_hash'").get()?.value || hashPin('1234');
-    db.prepare("INSERT INTO users (name, roles, legacy_pin_hash) VALUES ('Owner', 'admin,manager,wholesale', ?)").run(legacy);
+    db.prepare("INSERT INTO users (name, roles, legacy_pin_hash) VALUES ('Owner', 'admin,wholesale', ?)").run(legacy);
     if (isEmpty) {
       const add = db.prepare('INSERT INTO users (name, roles, pin_key) VALUES (?, ?, ?)');
       add.run('Meera', 'manager,biller', pinKey('2222'));
@@ -1432,3 +1432,29 @@ for (const t of ['expenses', 'material_moves']) {
 }
 db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('expense_categories', ?)").run('Raw materials\nGas & fuel\nSalaries & wages\nRent\nElectricity\nRepairs\nTransport\nCleaning\nPackaging\nMarketing\nWithdrawal (owner)\nOther');
 db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('platforms', ?)").run('Swiggy|22\nZomato|22');
+
+// ---------- New workflow (docs/business-rules.md, 2 Nov 2026) ----------
+addColumn('payments', 'role', 'TEXT');                 // R1: the role the person used
+addColumn('orders', 'role', 'TEXT');
+addColumn('orders', 'refund_due', 'REAL NOT NULL DEFAULT 0');   // R24, R34: owed back to the guest; the cashier pays it out
+addColumn('held_carts', 'deleted_at', 'TEXT');         // R5: a deleted held bill stays on record
+addColumn('held_carts', 'deleted_by', 'TEXT');
+addColumn('held_carts', 'delete_reason', 'TEXT');
+db.exec(`CREATE TABLE IF NOT EXISTS material_indents (  -- R53: what the production manager needs from stores
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  outlet_id  INTEGER NOT NULL REFERENCES outlets(id),
+  status     TEXT NOT NULL DEFAULT 'open',              -- open | partial | filled | cancelled
+  needed_on  TEXT,
+  notes      TEXT,
+  raised_by  TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS material_indent_items (
+  indent_id   INTEGER NOT NULL REFERENCES material_indents(id) ON DELETE CASCADE,
+  material_id INTEGER NOT NULL REFERENCES materials(id),
+  qty         REAL NOT NULL,
+  qty_sent    REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (indent_id, material_id)
+)`);
+addColumn('material_transfers', 'indent_id', 'INTEGER REFERENCES material_indents(id)');
+for (const f of ['tables', 'bundles', 'timeclock']) db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run(`feature_${f}`, '1');   // R60

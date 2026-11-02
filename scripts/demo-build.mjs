@@ -22,7 +22,7 @@ try {
 process.env.DB_PATH = dbFile;
 
 // A brand-new database seeds the sample menu, staff PINs, customers and wholesale accounts.
-const { db, setPassword } = await import('../server/db.js');
+const { db, setPassword, pinKey } = await import('../server/db.js');
 const { cakePng } = await import('./demo-cake-art.mjs');
 
 // Repeatable "random" numbers, so every rebuild tells the same story.
@@ -150,8 +150,16 @@ db.prepare('INSERT OR REPLACE INTO outlet_stock (outlet_id, product_id, stock) S
 db.prepare('INSERT OR REPLACE INTO outlet_stock (outlet_id, product_id, stock) SELECT ?, id, stock FROM products WHERE track_stock = 1').run(jnId);
 db.exec('COMMIT');
 
-// Dashboard sign-in (password) for the owner and Meera; everyone else uses the till's PIN pad.
-const dashLogins = [['Owner', 'owner@sunrise.demo'], ['Meera', 'meera@sunrise.demo']];
+// One login per role in docs/business-rules.md: Meera is the shop's supervisor; the back office works from the kitchen.
+db.prepare("UPDATE users SET roles = 'supervisor' WHERE name = 'Meera'").run();
+const addStaff = db.prepare('INSERT INTO users (name, roles, pin_key, home_outlet) VALUES (?, ?, ?, ?)');
+addStaff.run('Farah', 'finance', pinKey('7001'), null);
+addStaff.run('Prem', 'production_manager', pinKey('7002'), kitchenId);
+addStaff.run('Parvati', 'purchase_manager', pinKey('7003'), kitchenId);
+
+// Dashboard sign-in (password) for the back office; the shop floor uses the till's PIN pad.
+const dashLogins = [['Owner', 'owner@sunrise.demo', 'Admin: approves purchase orders, views production, all reports'], ['Farah', 'finance@sunrise.demo', 'Finance manager: refunds, approves the day close, pays suppliers'],
+  ['Prem', 'production@sunrise.demo', 'Production manager: material indents, baked stock, fills shop indents, sends stock'], ['Parvati', 'purchase@sunrise.demo', 'Purchase manager: raw-material stock, purchase orders, receives goods, sends materials to production']];
 for (const [name, login] of dashLogins) {
   const u = db.prepare('SELECT id FROM users WHERE name = ?').get(name);
   setPassword(u.id, DEMO.password);
@@ -170,16 +178,24 @@ for (const [name, unit, min, cost, gst, qty] of [['Maida (refined flour)', 'kg',
 const supplier = db.prepare('INSERT INTO suppliers (name, phone) VALUES (?, ?)');
 supplier.run('Annapurna Flour Mills (demo)', '9000020001');
 const dairy = Number(supplier.run('Coastal Dairy (demo)', '9000020002').lastInsertRowid);
-const po = Number(db.prepare("INSERT INTO purchase_orders (supplier_id, outlet_id, status, expected_on, notes, raised_by) VALUES (?, ?, 'raised', ?, ?, 'Meera')")
+const po = Number(db.prepare("INSERT INTO purchase_orders (supplier_id, outlet_id, status, expected_on, notes, raised_by) VALUES (?, ?, 'raised', ?, ?, 'Parvati')")
   .run(dairy, kitchenId, day(1), 'Weekend cake orders need extra cream').lastInsertRowid);
 const poItem = db.prepare('INSERT INTO po_items (po_id, material_id, qty, rate) VALUES (?, ?, ?, ?)');
 poItem.run(po, mat['White butter'], 20, 520); poItem.run(po, mat['Fresh cream'], 15, 280); poItem.run(po, mat['Eggs'], 360, 7);
+
+// Production asks purchasing for materials, and MG Road asks the kitchen for tomorrow's stock.
+const rawIndent = Number(db.prepare("INSERT INTO material_indents (outlet_id, needed_on, notes, raised_by) VALUES (?, ?, 'Weekend bake', 'Prem')").run(kitchenId, day(1)).lastInsertRowid);
+const rawLine = db.prepare('INSERT INTO material_indent_items (indent_id, material_id, qty) VALUES (?, ?, ?)');
+rawLine.run(rawIndent, mat['Sugar'], 10); rawLine.run(rawIndent, mat['Fresh cream'], 3);
+const slot = Number(db.prepare("INSERT INTO dispatch_slots (kitchen_id, name, cutoff_time, cutoff_days) VALUES (?, 'Morning run', '23:59', 0)").run(kitchenId).lastInsertRowid);
+const shopIndent = Number(db.prepare("INSERT INTO indents (outlet_id, kitchen_id, slot_id, date, status, created_by, submitted_by, submitted_at) VALUES (1, ?, ?, ?, 'submitted', 'Meera', 'Meera', datetime('now','localtime'))").run(kitchenId, slot, day(1)).lastInsertRowid);
+for (const r of db.prepare('SELECT id FROM products WHERE track_stock = 1 AND active = 1 ORDER BY id LIMIT 3').all()) db.prepare('INSERT INTO indent_items (indent_id, product_id, qty_requested) VALUES (?, ?, 6)').run(shopIndent, r.id);
 db.close();
 
 // The login card: a text file and a printable page with the same content.
-const tills = [['Owner', 'Owner (admin)', '1234', 'Everything, including settings and reports'], ['Meera', 'Manager', '2222', 'Billing, day start/close, reports'],
+const tills = [['Meera', 'Supervisor', '2222', 'PIN approvals at the counter, asks for and counts stock, wastage, day-end count'],
   ['Ravi', 'Biller', '1111', 'Bills and cake orders, sends them to the cashier; KOTs'], ['Kavya', 'Cashier', '5555', 'Collects bills and cake advances (home screen), drawer, Start/End of Day'], ['Sam', 'Biller (wholesale)', '3333', 'Billing and wholesale orders'], ['Arjun', 'Time clock only', '4444', 'Clocks in and out; cannot bill'],
-  ['Nisha', 'Cake decorator', '6666', 'Cake kitchen: the cakes ordered on the till, picks and marks them prepared']];
+  ['Nisha', 'Icing team', '6666', 'Cake kitchen: the cakes ordered on the till, picks and marks them prepared']];
 const live = liveItems.map(([code, name, category, price]) => [code, name, category, price]);
 const card = `BakeWise POS demo: Sunrise Bakes (a made-up bakery)
 Rebuilt ${new Date().toLocaleString('en-IN')}. Run "npm run demo:reset" or "Reset demo.cmd" before each demo.
@@ -188,8 +204,8 @@ These logins exist only in the demo copy. Never use them anywhere real.
 COUNTER TILL (PIN pad)         http://localhost:${DEMO.port}
 ${tills.map(([n, r, pin, what]) => `  ${(n + ' (' + r + ')').padEnd(28)} PIN ${pin}   ${what}`).join('\n')}
 
-OWNER DASHBOARD (password)     http://localhost:${DEMO.port}/dashboard
-${dashLogins.map(([n, l]) => `  ${n.padEnd(28)} ${l}`).join('\n')}
+BACK OFFICE DASHBOARD (password)   http://localhost:${DEMO.port}/dashboard
+${dashLogins.map(([n, l, what]) => `  ${n.padEnd(10)} ${l.padEnd(26)} ${what}`).join('\n')}
   Password: ${DEMO.password}
 
 LIVE KITCHEN (separate KOTs)   On the counter till: Ravi sends the bill, Kavya collects it
@@ -199,10 +215,11 @@ ${live.map(([code, name, category, price]) => `  ${String(code).padEnd(5)} ${nam
 
 What is waiting in the demo:
   - 13 days of sales history at MG Road and Jayanagar
-  - Till: today is not started yet, so the demo begins with Start of Day (Kavya or Meera)
+  - Till: today is not started yet, so the demo begins with Start of Day (Kavya)
   - Custom cake (Cake order on the counter till; Kavya collects the advance, then it goes to the Cake kitchen): ${flavours.length} flavours each with an eggless rate, ${addons.length} add-ons, ${album.length} album designs
   - Cake orders due today and tomorrow, with advances taken (find Ananya's by mobile 9845000010)
-  - A purchase order from Coastal Dairy waiting for the owner's approval
+  - A purchase order from Coastal Dairy waiting for the owner's approval (Owner: Production module, Stores & purchasing)
+  - A material indent from Prem for Parvati to send, and MG Road's indent for Prem to dispatch (Production module, Finished goods)
 `;
 const esc = v => String(v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const rows = (list, cols) => list.map(r => `<tr>${cols.map(i => `<td>${esc(r[i])}</td>`).join('')}</tr>`).join('');
@@ -214,14 +231,14 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dde3e0;
 <h1>Sunrise Bakes · BakeWise POS demo logins</h1><p class="note">A made-up bakery. These logins exist only in the demo copy. Rebuilt ${esc(new Date().toLocaleString('en-IN'))}. Reset before each demo with "Reset demo.cmd".</p>
 <h2>Counter till · PIN pad · <code>http://localhost:${DEMO.port}</code></h2>
 <table><tr><th>Who</th><th>Role</th><th>PIN</th><th>Can do</th></tr>${tills.map(([n, r, pin, what]) => `<tr><td>${esc(n)}</td><td>${esc(r)}</td><td><code>${pin}</code></td><td>${esc(what)}</td></tr>`).join('')}</table>
-<h2>Owner dashboard · password · <code>http://localhost:${DEMO.port}/dashboard</code></h2>
+<h2>Back office dashboard · password · <code>http://localhost:${DEMO.port}/dashboard</code></h2>
 <p>Password: <span class="pw">${esc(DEMO.password)}</span></p>
-<table><tr><th>Who</th><th>Sign in with</th></tr>${dashLogins.map(([n, l]) => `<tr><td>${esc(n)}</td><td><code>${esc(l)}</code></td></tr>`).join('')}</table>
+<table><tr><th>Who</th><th>Sign in with</th><th>Can do</th></tr>${dashLogins.map(([n, l, what]) => `<tr><td>${esc(n)}</td><td><code>${esc(l)}</code></td><td>${esc(what)}</td></tr>`).join('')}</table>
 <h2>Live kitchen · separate KOTs</h2>
 <p>On the counter till, Ravi (1111) bills one ice cream, one pizza and a pastry together. The bill prints, then one KOT for the <b>Ice cream counter</b> and one for the <b>Pizza oven</b>, each with only its own items. Type the code to add an item. Ravi's bill goes to Kavya (5555), who collects it from <b>Today → Waiting at the cashier</b>.</p>
 <table><tr><th>Code</th><th>Item</th><th>Section</th><th>Price</th></tr>${rows(live.map(([c, n, cat, p]) => [c, n, cat, '₹' + p]), [0, 1, 2, 3])}</table>
-<h2>Ready to show</h2><ul><li>13 days of sales history at both shops; the till starts with Start of Day (Kavya or Meera).</li><li>Custom cake (Cake order on the counter till; Kavya collects the advance, then it goes to the Cake kitchen): ${flavours.length} flavours each with an eggless rate, ${addons.length} add-ons and ${album.length} designs in the album.</li><li>Cake orders due today and tomorrow with advances taken. Find Ananya's by mobile <code>9845000010</code>.</li>
-<li>A Coastal Dairy purchase order waiting for the owner's approval.</li></ul></body></html>`;
+<h2>Ready to show</h2><ul><li>13 days of sales history at both shops; the till starts with Start of Day (Kavya).</li><li>Custom cake (Cake order on the counter till; Kavya collects the advance, then it goes to the Cake kitchen): ${flavours.length} flavours each with an eggless rate, ${addons.length} add-ons and ${album.length} designs in the album.</li><li>Cake orders due today and tomorrow with advances taken. Find Ananya's by mobile <code>9845000010</code>.</li>
+<li>A Coastal Dairy purchase order waiting for the owner's approval.</li><li>A material indent from Prem for Parvati to send, and MG Road's indent for Prem to dispatch.</li></ul></body></html>`;
 writeFileSync(folder + 'DEMO-LOGINS.html', page);
 writeFileSync(folder + 'DEMO-LOGINS.txt', card);
 // A PDF of the same page, printed by Edge or Chrome in headless mode. An old PDF is removed first so it never shows stale logins.

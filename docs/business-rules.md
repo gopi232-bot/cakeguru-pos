@@ -101,23 +101,21 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
 | T2 | R17a | Eggless is a separate flavour row by name. Each flavour needs its own eggless rate, and the biller picks Egg or Eggless per row. | ✅ Built 1 Nov 2026 |
 | T3 | R2, R3 | The biller takes the money at checkout. The biller's Pay becomes "Send to cashier" (bill issued, due); the cashier's till lists that shop's waiting bills and collects. Bills only reach cashiers of the same shop. | ✅ Built 1 Nov 2026 |
 | T4 | R8 | Any biller can apply a discount code. Only a manager may apply one. | ✅ Built 1 Nov 2026 |
-| T5 | R5, R6 | Deleting a held bill needs no reason, and day close does not check for held bills. | ❌ |
+| T5 | R5, R6 | Deleting a held bill needs no reason, and day close does not check for held bills. | ✅ Built 2 Nov 2026 |
 | T6 | R40, R41 | Check that day close needs a physical count of every stock-tracked item. | ✅ Checked 2 Nov 2026: End of Day refuses without a count of each. Who may do it follows T9 |
-| T7 | — | Demo: a login for every role in part 1, with sample data. | Partly: decorator (Nisha) and a purchase order waiting for approval are in |
+| T7 | — | Demo: a login for every role in part 1, with sample data. | ✅ Built 2 Nov 2026: a login per role, a material indent and a shop indent waiting |
 | T8 | — | Dashboard as a separate app for the owner and back office. | ✅ Done 1 Nov 2026: the till's own `/dashboard`; the workflow app was removed |
-| T9 | Part 1 | Supervisor, finance manager, production manager and purchase manager are not roles yet. | ❌ |
-| T10 | Part 1 | Production, stock and indent screens are in the POS; they move to the dashboard's production module. | ❌ |
-| T11 | R51 | Any manager with the right can approve a purchase order; it must be the owner. | ❌ |
-| T12 | R53, R54 | Raw materials can be transferred, but there is no indent from the production manager to transfer against. | ❌ |
+| T9 | Part 1 | Supervisor, finance manager, production manager and purchase manager are not roles yet. | ✅ Built 2 Nov 2026. The old Manager role stays for a bakery that wants one person doing both; see part 5 |
+| T10 | Part 1 | Production, stock and indent screens are in the POS; they move to the dashboard's production module. | ✅ Built 2 Nov 2026: Production module in the dashboard (Stores & purchasing, Bake list, Finished goods) |
+| T11 | R51 | Any manager with the right can approve a purchase order; it must be the owner. | ✅ Built 2 Nov 2026: approve or reject, the owner only |
+| T12 | R53, R54 | Raw materials can be transferred, but there is no indent from the production manager to transfer against. | ✅ Built 2 Nov 2026: material indents, sent against by the purchase manager; finished goods sent unasked (R58) |
 | T13 | R56 | Labels. | Not planned; decided per client |
-| T14 | R57 | The admin can change everything in the production module. | ❌ |
-| T15 | R24, R34 | The excess-advance refund is on the biller's settle screen; refunds on a cancelled cake order follow R34. | ❌ |
-| T16 | R35 | End of Day does not check for unpaid bills at the cashier. | ❌ |
-| T17 | R60 | Tables, bundles and the time clock have no on/off setting per bakery. | ❌ |
-| T18 | R1 | Actions record the person's name, not the role they used. | ❌ Found by the rule tests |
-| T19 | R10 | A cake order is accepted with the name "Walk-in" and with no mobile number. | ❌ Found by the rule tests |
-
-
+| T14 | R57 | The admin can change everything in the production module. | ✅ Built 2 Nov 2026 |
+| T15 | R24, R34 | The excess-advance refund is on the biller's settle screen; refunds on a cancelled cake order follow R34. | ✅ Built 2 Nov 2026: a Money to give back list on the cashier's home screen |
+| T16 | R35 | End of Day does not check for unpaid bills at the cashier. | ✅ Built 2 Nov 2026 |
+| T17 | R60 | Tables, bundles and the time clock have no on/off setting per bakery. | ✅ Built 2 Nov 2026: Settings, Features for this bakery |
+| T18 | R1 | Actions record the person's name, not the role they used. | ✅ Built 2 Nov 2026: bills and payments record the role used |
+| T19 | R10 | A cake order is accepted with the name "Walk-in" and with no mobile number. | ✅ Built 2 Nov 2026 |
 ---
 
 ## Part 4 — How it is tested
@@ -149,3 +147,11 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
 - 1 Nov 2026: **workflow app removed** (owner: "remove old workflow and keep it relevant"). The PostgreSQL workflow app, its dashboard on ports 3110 / 3310, its logins (biller, cashier, icing…) and its code are gone. The dashboard is the till's own `/dashboard` (port 3000 live, 3300 demo), signed in with email or mobile and password. Data already saved in PostgreSQL was left in that database untouched; nothing reads it any more. The code before the removal is kept under the git tag `before-workflow-removal`.
 - 2 Nov 2026: owner's decisions. Supervisor and Finance are added as roles (R1 still lets a small shop give both to one person). R34 (cake cancelled after the advance), R35 (no close with unpaid bills at the cashier) and R60 (tables, bundles and time clock stay, switchable per bakery; this replaces "dropped" above).
 - 2 Nov 2026: owner's handwritten note: two applications, who uses each, and the production module (R50–R57). Same day, the owner's answers: purchase-order approval is the admin's one exception to view-only (R57); the supervisor gives the shop's approvals, so there is no separate shop manager (R8, R16, R34, R35); finished goods move by shop indent or by the production manager's decision (R58). Labels: left out, decided per client (R56).
+- 2 Nov 2026: **new workflow built** in this app, from parts 1 and 2. Choices made while building, for the owner to overrule:
+  - The old **Manager** role stays, for a bakery that wants one person doing the shop's and the back office's work. It cannot approve purchase orders (R51). The demo no longer uses it.
+  - The admin holds no finance role: paying suppliers is the finance manager's. A small bakery can give the owner both roles (R1).
+  - A purchase bill paid on the spot counts as a supplier payment, so it needs finance. The purchase manager records the bill unpaid.
+  - When stores and production share one outlet, sending materials against an indent records the issue and the stock stays at that outlet. Between outlets it travels and is received, as a transfer does.
+  - Recording baked stock does not wait for the shops' Start of Day, because the kitchen works before the shops open. Dispatch already did not.
+  - A refund waiting for the cashier does not block End of Day (R35 covers unpaid bills only). It stays on the cashier's list into the next day.
+  - Refunds on a paid walk-in bill stay with finance (R33); only cake advances go through the supervisor and cashier (R34).

@@ -91,16 +91,23 @@ const h = fn => (req, res) => {
 // R2: the biller builds bills and takes no money; the cashier collects. One person may hold both roles (R1).
 // Kitchen staff see only the cakes in the kitchen; dispatchers only the deliveries that are ready.
 const ROLE_PERMS = {
-  admin: ['admin', 'manage', 'wholesale', 'sell', 'kitchen', 'dispatch'],
-  manager: ['manage', 'wholesale', 'sell', 'kitchen', 'dispatch'],
+  // The admin sees the production module but changes nothing in it, apart from approving purchase orders (R57).
+  admin: ['admin', 'manage', 'wholesale', 'sell', 'kitchen', 'dispatch', 'approve', 'oversee', 'back_view', 'po_approve'],
+  // One person doing the shop's and the back office's work, for bakeries that don't split it.
+  manager: ['manage', 'wholesale', 'sell', 'kitchen', 'dispatch', 'approve', 'oversee', 'back_view', 'finance', 'purchase', 'production', 'materials'],
+  supervisor: ['sell', 'approve'],
   biller: ['sell'],
   cashier: ['sell'],
   wholesale: ['wholesale'],
   kitchen: ['kitchen'],
   dispatcher: ['dispatch'],
+  finance: ['oversee', 'back_view', 'finance'],
+  production_manager: ['back_view', 'production', 'materials'],
+  purchase_manager: ['back_view', 'purchase', 'materials'],
 };
 const ROLES = Object.keys(ROLE_PERMS);
-const PERM_LABEL = { admin: 'Admins', manage: 'Managers', wholesale: 'Wholesale staff', sell: 'Till staff', kitchen: 'Kitchen staff', dispatch: 'Dispatchers', any: 'Signed-in staff' };
+const PERM_LABEL = { admin: 'Admins', manage: 'Managers', wholesale: 'Wholesale staff', sell: 'Till staff', kitchen: 'Icing team', dispatch: 'Dispatchers', any: 'Signed-in staff',
+  approve: 'Supervisors', oversee: 'Finance and the owner', back_view: 'Back office staff', finance: 'Finance', purchase: 'The purchase manager', production: 'The production manager', materials: 'Production and purchasing', po_approve: 'The owner' };
 const rolesOf = u => [...new Set(String(u?.roles || '').split(',').filter(r => ROLES.includes(r)))];
 const permsOf = u => new Set(rolesOf(u).flatMap(r => ROLE_PERMS[r]));
 const can = (u, perm) => !!u && (perm === 'any' || permsOf(u).has(perm));
@@ -132,11 +139,16 @@ const groupKeys = (...names) => RIGHT_GROUPS.filter(([g]) => names.includes(g)).
 const CASHIER_ONLY = ['bill.collect', 'bill.wallet'];
 const ROLE_RIGHTS = {
   admin: RIGHT_KEYS.filter(k => !BILLING_RIGHTS.includes(k)),
-  manager: RIGHT_KEYS,
-  // R8: only a manager applies a discount code; a biller's bill with a code needs a manager's PIN.
+  manager: RIGHT_KEYS.filter(k => k !== 'inv.po_approve'),   // R51: the owner approves purchase orders
+  // R8, R35: the supervisor applies discount codes and cancels bills, by signing in or with their PIN at someone else's till.
+  supervisor: ['disc.code', 'bill.cancel', 'bill.cancel_kot', 'bill.cancel_table', 'bill.reprint'],
+  // R8: a biller's bill with a code needs a supervisor's PIN.
   biller: groupKeys('Billing', 'Discounts').filter(k => !CASHIER_ONLY.includes(k) && k !== 'disc.code'),
   cashier: [...CASHIER_ONLY, 'bill.reprint', ...groupKeys('Cash & day')],
   wholesale: [], kitchen: [], dispatcher: [],
+  finance: [...groupKeys('Reports'), 'bill.return', 'bill.waive', 'bill.paymod', 'bill.reprint', 'inv.purchase'],
+  production_manager: ['inv.recipes', 'inv.stock', 'rep.stock', 'rep.inventory'],
+  purchase_manager: ['inv.recipes', 'inv.stock', 'inv.purchase', 'rep.stock', 'rep.inventory'],
 };
 const roleRights = roles => new Set(roles.flatMap(r => ROLE_RIGHTS[r] || []));
 // Admins never record sales unless they were also given the Biller role on purpose.
@@ -191,6 +203,8 @@ function requiredRights(req) {
   else if (m !== 'GET' && /^\/inv\/(stock|production|transfers)(\/|$)/.test(p)) r.push('inv.stock');
   else if (is('POST', /^\/inv\/pos\/\d+\/approve$/)) r.push('inv.po_approve');
   else if (m !== 'GET' && /^\/inv\/(suppliers|purchases|supplier-payments|pos)(\/|$)/.test(p)) r.push('inv.purchase');
+  else if (is('POST', /^\/orders\/\d+\/refund-out$/)) r.push('bill.collect');
+  else if (is('POST', /^\/cake-orders\/\d+\/settle$/) && b.refund_method) r.push('bill.collect');   // R24
   if (is('POST', /^\/tabs\/\d+\/items$/) && Array.isArray(b.items) && b.items.some(i => i?.nc)) r.push('bill.nc');
   // R2: taking money with a bill, an order or a handover is the cashier's job.
   const takesMoney = (Array.isArray(b.payments) && b.payments.some(x => Number(x?.amount) > 0)) || Number(b.amount) > 0;
@@ -268,7 +282,7 @@ const SESSION_HOURS = 12;
 // The dashboard has its own session and cookie, so one browser can hold both; it stays signed in for a week.
 const DASH_COOKIE = 'cg_dash';
 const DASH_HOURS = 7 * 24;
-const canDash = u => can(u, 'wholesale');          // admins, managers and wholesale staff; cashiers use the POS only
+const canDash = u => can(u, 'wholesale') || can(u, 'back_view');   // the shop floor (billers, cashiers, supervisors, icing team) uses the POS only
 const readCookie = (req, name) => {
   const hit = String(req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(`${name}=`));
   return hit ? decodeURIComponent(hit.slice(name.length + 1)) : null;
@@ -299,23 +313,31 @@ function requiredPerm(req) {
   const is = (method, re) => (method === '*' || method === m) && re.test(p);
   if (is('GET', /^\/auth\/me$/) || is('POST', /^\/(auth\/my-pin|auth\/outlet|manager-check)$/) || /^\/time\/me$/.test(p) || is('GET', /^\/outlets$/)) return 'any';
   if (/^\/auth\/account\//.test(p)) return 'any';
-  if (is('GET', /^\/dashboard$/)) return 'manage';
+  if (is('GET', /^\/dashboard$/)) return 'oversee';
   if (/^\/dispatch-slots(\/|$)/.test(p)) return m === 'GET' ? 'any' : 'manage';
-  if (/^\/(indents|kitchen)(\/|$)/.test(p)) return 'sell';
+  // Finished goods: the production manager fills indents and sends stock; the shop's supervisor asks and receives (R55, R58).
+  if (is('GET', /^\/kitchen\/indents$/) || is('GET', /^\/(production|layer-report)$/)) return 'back_view';
+  if (is('POST', /^\/indents\/\d+\/dispatch$/) || is('POST', /^\/kitchen\/send$/)) return 'production';
+  if (/^\/(indents|kitchen)(\/|$)/.test(p)) return m === 'GET' ? 'sell' : 'approve';
   if (/^\/outlets(\/|$)/.test(p)) return /\/(menu|prices|copy-menu)$/.test(p) ? 'manage' : (m === 'GET' ? 'manage' : 'admin');
-  if (is('GET', /^\/report(\.xlsx)?$/)) return req.query.kind === 'delivery' ? 'sell' : 'manage';
+  if (is('GET', /^\/report(\.xlsx)?$/)) return req.query.kind === 'delivery' ? 'sell' : 'back_view';
   if (/^\/drawer(\/|$)/.test(p)) return 'sell';
-  if (/^\/(saved-reports|report-runs)(\/|$)/.test(p)) return 'manage';
+  if (/^\/(saved-reports|report-runs)(\/|$)/.test(p)) return 'back_view';
   if (is('GET', /^\/staff-names$/)) return 'sell';
   if (/^\/staff/.test(p)) return m === 'GET' ? 'manage' : 'admin';
   if (/^\/(devices|backups)(\/|$)/.test(p) || /^\/settings\/(razorpay|whatsapp)-test$/.test(p)) return 'admin';
   if (/^\/day(\/|$)/.test(p)) {
     if (is('POST', /^\/day\/reopen$/)) return 'admin';
-    if (is('POST', /^\/day\/eod\/reject$/)) return 'manage';
-    if (is('POST', /^\/day\/eod\/orders\/\d+$/)) return b.action === 'noshow' ? 'manage' : 'sell';
-    return m === 'GET' ? 'any' : 'sell';     // the approving manager is identified by their own PIN
+    if (is('POST', /^\/day\/eod\/reject$/)) return 'oversee';
+    if (is('POST', /^\/day\/eod\/prepare$/)) return 'approve';   // R40: the supervisor's physical count
+    if (is('POST', /^\/day\/eod\/approve$/)) return 'any';       // whoever approves is identified by their own PIN
+    if (is('POST', /^\/day\/eod\/orders\/\d+$/)) return b.action === 'noshow' ? 'approve' : 'sell';
+    return m === 'GET' ? 'any' : 'sell';     // whoever approves the close is identified by their own PIN
   }
-  if (is('POST', /^\/stock\/bulk$/)) return 'sell';
+  // Finished goods made are the production manager's to record (R55); wastage and counts at a shop are the supervisor's.
+  if (is('POST', /^\/stock\/bulk$/) || is('POST', /^\/products\/\d+\/stock$/)) {
+    return b.kind === 'baked' || (Array.isArray(b.items) && b.items.some(i => i?.kind === 'baked')) ? 'production' : 'approve';
+  }
   if (/^\/(timesheets|time-entries)/.test(p)) return 'manage';
   if (is('PUT', /^\/settings$/)) return 'admin';
   if (/^\/discount-codes(\/|$)/.test(p)) return m === 'GET' ? 'sell' : 'admin';
@@ -324,7 +346,7 @@ function requiredPerm(req) {
   if (/^\/dispatch(\/|$)/.test(p)) return 'dispatch';
   if (/^\/cake-orders$/.test(p)) return 'sell';
   if (is('POST', /^\/cake-orders\/\d+\/settle$/)) return 'sell';
-  if (/^\/cake-orders\/\d+$/.test(p)) return 'manage';
+  if (/^\/cake-orders\/\d+$/.test(p)) return 'approve';
   if (/^\/(cake-menu|cake-flavours|cake-addons|cake-album)(\/|$)/.test(p)) return m === 'GET' ? 'sell' : 'manage';
   if (/^\/kitchen-counters(\/|$)/.test(p)) return m === 'GET' ? 'sell' : 'manage';
   if (/^\/tabs(\/|$)/.test(p)) return 'sell';
@@ -332,10 +354,20 @@ function requiredPerm(req) {
   if (is('POST', /^\/orders$/)) return b.type === 'wholesale' ? 'wholesale' : 'sell';
   if (/^\/kots(\/|$)/.test(p)) return m === 'GET' ? 'any' : 'kitchen';
   if (is('POST', /^\/offers\/check$/)) return 'sell';
-  if (is('POST', /^\/orders\/\d+\/(return|waive|feedback)$/) || is('POST', /^\/payments\/\d+\/method$/)) return 'sell';
+  // R33: refunds on issued invoices are finance's.
+  if (is('POST', /^\/orders\/\d+\/(return|waive)$/) || is('POST', /^\/payments\/\d+\/method$/)) return 'oversee';
+  if (is('POST', /^\/orders\/\d+\/(feedback|refund-out)$/)) return 'sell';
   if (/^\/orders\/\d+\/(audit|einvoice\.json)$/.test(p) || /^\/einvoice\.json$/.test(p) || is('PUT', /^\/orders\/\d+\/irn$/)) return 'manage';
   if (/^\/(expenses|gift-cards)(\/|$)/.test(p) || /^\/customers\/\d+\/wallet$/.test(p)) return 'sell';
-  if (/^\/inv(\/|$)/.test(p)) return 'manage';
+  if (/^\/inv(\/|$)/.test(p)) {
+    if (m === 'GET') return 'back_view';
+    if (is('POST', /^\/inv\/pos\/\d+\/(approve|reject)$/)) return 'po_approve';   // R51, R57
+    if (/^\/inv\/(recipes|production|indents)(\/|$)/.test(p)) return 'production';   // R53
+    if (/^\/inv\/supplier-payments(\/|$)/.test(p)) return 'finance';
+    if (/^\/inv\/stock(\/|$)/.test(p) || is('POST', /^\/inv\/transfers\/\d+\/receive$/)) return 'materials';
+    if (is('POST', /^\/inv\/purchases$/) && Number(b.paid?.amount) > 0) return 'finance';   // a purchase bill paid on the spot is a supplier payment
+    return 'purchase';                                                                 // R50, R52, R54
+  }
   if (is('PATCH', /^\/orders\/\d+$/)) return 'sell';                     // cancelling also needs the bill.cancel right
   if (is('POST', /^\/orders\/\d+\/(payments|fulfill|payment-requests|printed|to-cashier)$/)) return 'sell';
   if (is('PUT', /^\/orders\/\d+\/items$/)) return 'wholesale';
@@ -352,10 +384,33 @@ function requiredPerm(req) {
 const PUBLIC = [['POST', '/auth/pin'], ['POST', '/auth/clock'], ['GET', '/auth/info'], ['POST', '/auth/logout'], ['POST', '/auth/enroll'],
   ['POST', '/auth/dash/login'], ['POST', '/auth/dash/logout']];
 
+// R60: tables, bundles and the time clock are switched per bakery in Settings. Open tables can still be finished.
+const FEATURE_ROUTES = [['tables', 'POST', /^\/tabs$/, 'Dine-in tables are switched off'], ['bundles', 'POST', /^\/bundles$/, 'Bundles are switched off'],
+  ['bundles', 'PUT', /^\/bundles\/\d+$/, 'Bundles are switched off'], ['timeclock', 'POST', /^\/(auth\/clock|time\/me|time-entries)$/, 'The time clock is switched off']];
+const featureOn = name => getSettings()[`feature_${name}`] !== '0';
+app.use('/api', (req, res, next) => {
+  const off = FEATURE_ROUTES.find(([f, m, re]) => m === req.method && re.test(req.path) && !featureOn(f));
+  if (off) return res.status(409).json({ error: off[3], code: 'FEATURE_OFF' });
+  next();
+});
+
+// Back office staff read only what their screens need; finance also reads orders, customers and money.
+const BACK_READS = /^\/(products|departments|cake-config|closures|staff-names|dispatch-slots)(\/|$)/;
+// R1: one person may hold several roles; the role used is the first of theirs that allows the request.
+const roleUsed = (u, perm, rights) => {
+  const roles = rolesOf(u), allows = r => perm === 'any' || ROLE_PERMS[r].includes(perm);
+  return roles.find(r => allows(r) && rights.every(k => (ROLE_RIGHTS[r] || []).includes(k))) || roles.find(allows) || null;
+};
+db.function('role_used', { deterministic: false }, () => { try { return requestContext().role ?? null; } catch { return null; } });   // null outside a request
+for (const t of ['payments', 'orders']) {
+  db.exec(`CREATE TEMP TRIGGER ${t}_role AFTER INSERT ON main.${t} WHEN NEW.role IS NULL BEGIN UPDATE main.${t} SET role = role_used() WHERE id = NEW.id; END`);
+}
+
 app.use('/api', (req, res, next) => {
   requestContext().approver = null;
   requestContext().outletId = 1;
   requestContext().counter = null;
+  requestContext().role = null;
   if (PUBLIC.some(([m, p]) => m === req.method && p === req.path) || /^\/(shop|portal)\//.test(req.path)) return next();
   // The dashboard signs in with a password (and optional one-time code) from anywhere; the POS only on trusted devices.
   const appName = req.get('x-cg-app') === 'dash' ? 'dash' : 'pos';
@@ -370,22 +425,25 @@ app.use('/api', (req, res, next) => {
   if (req.body && typeof req.body === 'object' && !Array.isArray(req.body) && req.method !== 'GET') req.body.taken_by = u.name;
   const perm = requiredPerm(req);
   // Kitchen staff and dispatchers get their own boards, not the orders, customers and money everyone else can read.
-  if (perm === 'any' && !can(u, 'sell') && !can(u, 'wholesale') && !/^\/(auth\/|time\/me$|settings$|outlets$|day$)/.test(req.path)) {
+  if (perm === 'any' && !can(u, 'sell') && !can(u, 'wholesale') && !can(u, 'oversee') && !/^\/(auth\/|time\/me$|settings$|outlets$|day$)/.test(req.path)
+    && !(can(u, 'back_view') && BACK_READS.test(req.path))) {
     return res.status(403).json({ error: 'Not part of your work', code: 'FORBIDDEN', need: 'sell' });
   }
-  const missing = requiredRights(req).filter(r => !hasRight(u, r));
+  const wanted = requiredRights(req), missing = wanted.filter(r => !hasRight(u, r));
+  requestContext().role = roleUsed(u, perm, wanted);
   if (can(u, perm) && !missing.length) return next();
   // An admin doesn't record sales, not even with someone's approval.
   if (missing.some(r => BILLING_RIGHTS.includes(r)) && billingBarred(rolesOf(u))) {
     return res.status(403).json({ error: `${u.name} is an admin and doesn't record sales. A biller signs in to bill.`, code: 'NO_BILLING' });
   }
-  // A manager (another person) can approve a single action for someone without the permission or right.
+  // Another person can approve a single action for someone without the permission or right:
+  // a manager or the owner for anything, a supervisor for what they may do themselves (R8, R16, R34, R35).
   const pin = req.get('x-manager-pin');
   if (pin) {
     try { pinGuard(req); } catch (err) { return res.status(err.status).json({ error: err.message }); }
     const m = findUserByPin(pin);
     pinResult(req, !!m);
-    if (m && can(m, perm) && (!missing.length || (m.id !== u.id && can(m, 'manage')))) { requestContext().approver = m.name; return next(); }
+    if (m && can(m, perm) && (!missing.length || (m.id !== u.id && (can(m, 'manage') || (can(m, 'approve') && missing.every(r => hasRight(m, r))))))) { requestContext().approver = m.name; return next(); }
     return res.status(403).json({ error: !m ? 'Wrong PIN' : m.id === u.id ? 'Another person must approve this' : `${m.name} can't approve this either`, code: 'FORBIDDEN', need: perm });
   }
   const error = !can(u, perm) ? `${PERM_LABEL[perm]} only` : `${u.name} doesn't have the right: ${RIGHT_LABEL[missing[0]]}`;
@@ -397,8 +455,8 @@ app.use('/api', (req, res, next) => {
 app.use('/api', (req, res, next) => {
   const m = req.method, p = req.path, b = req.body || {};
   const selling = (m === 'POST' && (p === '/orders' || p === '/cake-orders' || /^\/tabs(\/\d+\/(items|bill))?$/.test(p) || /^\/orders\/\d+\/(payments|fulfill)$/.test(p) || /^\/dispatch\/\d+\/delivered$/.test(p) || /^\/payment-requests\/\d+\/paid$/.test(p)
-      || /^\/wholesale\/\d+\/payments$/.test(p) || p === '/stock/bulk' || /^\/products\/\d+\/stock$/.test(p)
-      || /^\/orders\/\d+\/(return|waive)$/.test(p) || /^\/customers\/\d+\/wallet$/.test(p) || p === '/gift-cards' || p === '/expenses'))
+      || /^\/wholesale\/\d+\/payments$/.test(p) || (p === '/stock/bulk' && b.kind !== 'baked') || /^\/products\/\d+\/stock$/.test(p)
+      || /^\/orders\/\d+\/(return|waive|refund-out)$/.test(p) || /^\/customers\/\d+\/wallet$/.test(p) || p === '/gift-cards' || p === '/expenses'))
     || (m === 'PATCH' && /^\/orders\/\d+$/.test(p) && b.status === 'cancelled');
   const drawer = m === 'POST' && /^\/drawer\/(open|move)$/.test(p);
   if (!selling && !drawer) return next();
@@ -421,7 +479,7 @@ app.get('/api/auth/info', h(req => {
   const s = getSettings();
   const withDefault = findUserByPinNoUpgrade('1234');
   const trusted = deviceTrusted(req);
-  return { bakery_name: s.bakery_name, auto_lock_minutes: Number(s.auto_lock_minutes) || 0, device_trusted: trusted,
+  return { bakery_name: s.bakery_name, auto_lock_minutes: Number(s.auto_lock_minutes) || 0, device_trusted: trusted, time_clock: s.feature_timeclock !== '0',
     default_admin_pin: trusted && rolesOf(withDefault).includes('admin') };
 }));
 // Like findUserByPin but read-only (used only to warn that 1234 still opens an admin account).
@@ -759,7 +817,7 @@ function checkCutoff(req, slot, date) {
   if (nowLocal() <= slotCutoff(slot, date)) return null;
   const pin = req.get('x-manager-pin');
   if (pin && managerOk(pin)) return requestContext().approver;
-  if (can(req.user, 'manage')) return req.user.name;
+  if (can(req.user, 'approve')) return req.user.name;
   throw new HttpError(403, `Orders for the ${slot.name} on ${fmtShort(date)} closed at ${slot.cutoff_time}${slot.cutoff_days ? ` ${slot.cutoff_days === 1 ? 'the day before' : `${slot.cutoff_days} days before`}` : ''}`, { code: 'FORBIDDEN', need: 'manage' });
 }
 app.post('/api/indents', h(req => {
@@ -835,6 +893,27 @@ app.post('/api/indents/:id/dispatch', h(req => {
     db.prepare("UPDATE indents SET status = 'dispatched', dispatched_by = ?, dispatched_at = datetime('now','localtime') WHERE id = ?").run(req.user.name, i.id);
   });
   return indentView(db.prepare('SELECT * FROM indents WHERE id = ?').get(i.id));
+}));
+// R58: the production manager can send finished goods nobody asked for; the shop counts them in the same way.
+app.post('/api/kitchen/send', h(req => {
+  const b = req.body || {}, kitchen = outletById(requestContext().outletId);
+  need(kitchen?.kind === 'kitchen', 'Finished goods are sent from a kitchen: switch to it first');
+  const to = outletById(activeOutlet(b.to_outlet));
+  need(to && to.id !== kitchen.id, 'Choose the shop it goes to');
+  const items = (Array.isArray(b.items) ? b.items : []).map(it => ({ product_id: Number(it.product_id), qty: round2(it.qty) })).filter(it => it.qty > 0);
+  need(items.length, 'Enter what is going');
+  need(items.every(it => db.prepare('SELECT 1 FROM products WHERE id = ?').get(it.product_id)), 'Unknown product');
+  const id = tx(() => {
+    const iid = Number(db.prepare("INSERT INTO indents (outlet_id, kitchen_id, date, status, note, created_by, dispatched_by, dispatched_at) VALUES (?, ?, ?, 'dispatched', ?, ?, ?, datetime('now','localtime'))")
+      .run(to.id, kitchen.id, today(), cleanText(b.note, 200) || 'Sent without an indent', req.user.name, req.user.name).lastInsertRowid);
+    const ins = db.prepare('INSERT INTO indent_items (indent_id, product_id, qty_requested, qty_dispatched) VALUES (?, ?, 0, ?)');
+    for (const it of items) {
+      ins.run(iid, it.product_id, it.qty);
+      moveStock(it.product_id, -it.qty, 'transfer_out', { reason: `Sent to ${to.name}`, by: req.user.name, outlet: kitchen.id });
+    }
+    return iid;
+  });
+  return indentView(db.prepare('SELECT * FROM indents WHERE id = ?').get(id));
 }));
 // The outlet checks what arrived: stock comes in; any shortfall stays on record.
 app.post('/api/indents/:id/receive', h(req => {
@@ -1782,7 +1861,7 @@ function orderRules({ type, pickup_date, items }) {
 
 function managerOk(pin) {
   const u = findUserByPin(pin);
-  if (!u || !can(u, 'manage')) return false;
+  if (!u || !can(u, 'approve')) return false;
   requestContext().approver = u.name;
   return true;
 }
@@ -1987,8 +2066,8 @@ function cakeOrderFields(b) {
     recipient_name: cleanText(b.recipient_name, 80) || null, recipient_phone: b.recipient_phone ? mobileOf(b.recipient_phone) : null,
     remarks: cleanText(b.remarks, 500) || null,
   };
-  need(f.name, "Enter the guest's name");
-  need(!b.guest_phone || f.phone, "Enter the guest's 10-digit mobile number, or leave it empty");
+  need(f.name && !/^walk[\s-]*in$/i.test(f.name), "Enter the guest's name");     // R10
+  need(f.phone, "Enter the guest's 10-digit mobile number");
   need(!b.recipient_phone || f.recipient_phone, "Enter the recipient's 10-digit mobile number, or leave it empty");
   need(isDate(b.date) && isTime(b.time), 'Pick the delivery date and time');
   f.when = `${b.date} ${b.time}`;
@@ -2107,17 +2186,18 @@ app.post('/api/cake-orders/:id/settle', h(req => {
   const taxed = lineTaxes(priced, discount, !!cust?.tax_exempt, o.tax_inclusive === 1);
   const total = round2(subtotal - discount + (o.tax_inclusive === 1 ? 0 : taxed.tax) + (Number(o.delivery_charge) || 0));
   const excess = round2(o.paid - total);
-  if (excess > 0.009) need(['cash', 'card', 'upi', 'bank', 'other'].includes(b.refund_method), `The advance is ₹${excess} more than the new bill. Choose how it goes back to the guest`);
+  // R24: the cashier returns it. A cashier settling says how; otherwise it waits on the cashier's list.
+  if (excess > 0.009 && b.refund_method) need(['cash', 'card', 'upi', 'bank', 'other'].includes(b.refund_method), 'Choose how it goes back to the guest');
   const by = req.user?.name || b.taken_by || null;
   tx(() => {
     db.prepare('DELETE FROM order_items WHERE order_id = ?').run(o.id);
     const ins = db.prepare('INSERT INTO order_items (order_id, product_id, name, qty, unit_price, line_total, details, tax_rate, tax_amount, hsn) VALUES (?,?,?,?,?,?,?,?,?,?)');
     for (const l of taxed.lines) ins.run(o.id, l.product_id, l.name, l.qty, l.unit_price, l.line_total, l.details, l.tax_rate, l.tax_amount, l.hsn);
     db.prepare('UPDATE orders SET subtotal = ?, discount = ?, tax = ?, total = ? WHERE id = ?').run(subtotal, discount, taxed.tax, total, o.id);
-    if (excess > 0.009) {
+    if (excess > 0.009 && b.refund_method) {
       db.prepare("INSERT INTO payments (order_id, amount, method, taken_by, note) VALUES (?, ?, ?, ?, 'Refund: advance above final bill')").run(o.id, -excess, b.refund_method, by);
-      db.prepare('UPDATE orders SET paid = paid - ? WHERE id = ?').run(excess, o.id);
-    }
+      db.prepare('UPDATE orders SET paid = paid - ?, refund_due = 0 WHERE id = ?').run(excess, o.id);
+    } else db.prepare('UPDATE orders SET refund_due = ? WHERE id = ?').run(Math.max(0, excess), o.id);
     audit(o.id, 'settle', { item: changes.join('; ') || `weight ${oldWeight} → ${weight}`, old: o.total, now: total, by });
   });
   return loadOrder(o.id);
@@ -2339,7 +2419,7 @@ function createOrder(body, { internal = false, confirmUnpaid = false, cake = fal
     need(!c.phone || billPhone, 'Enter a 10-digit mobile number, or leave it empty');
     if (!body.override_pin) throw new HttpError(409, "A complimentary bill needs a manager's approval", { code: 'RULES', violations: [`Complimentary bill worth ${subtotal}: ${compReason}`] });
     const u = findUserByPin(body.override_pin);
-    need(u && can(u, 'manage'), 'Wrong manager PIN');
+    need(u && can(u, 'approve'), 'Wrong supervisor PIN');
     const limit = Number(getSettings().comp_daily_limit) || 0;
     if (limit) {
       const used = db.prepare("SELECT COALESCE(SUM(subtotal), 0) AS v FROM orders WHERE bill_kind = 'comp' AND status != 'cancelled' AND outlet_id = ? AND date(created_at) = ?")
@@ -2498,7 +2578,8 @@ app.get('/api/today', h(req => {
   const awaiting = db.prepare(`${orderListSql} WHERE o.outlet_id = ? AND o.status != 'cancelled' AND ((o.status = 'quote' AND o.stage IS NOT NULL)
       OR (o.cashier_pending = 1 AND o.total - o.paid > 0.009))
     ORDER BY o.id DESC LIMIT 50`).all(requestContext().outletId);
-  return { date, orders, sales, taken, awaiting };
+  const refunds_due = has_refunds(req) ? db.prepare(`${orderListSql} WHERE o.outlet_id = ? AND o.refund_due > 0.009 ORDER BY o.id DESC LIMIT 50`).all(requestContext().outletId) : [];
+  return { date, orders, sales, taken, awaiting, refunds_due };
 }));
 
 app.get('/api/orders/:id', h(req => ({ ...loadOrder(req.params.id),
@@ -2532,9 +2613,22 @@ app.patch('/api/orders/:id', h(req => {
         overrideNotes.push(`Confirmed with deposit below ${pct}%`);
       }
     }
-    if (status === 'cancelled' && o.status !== 'cancelled') {
+    if (status === 'cancelled' && o.status !== 'cancelled' && o.stage && o.paid > 0.009) {
+      // R34: before the kitchen starts the whole advance goes back; after, the supervisor decides how much. The cashier pays it out.
+      const reason = cleanText(req.body.cancel_reason, 200);
+      need(reason, 'Say why it is cancelled');
+      const started = o.stage === 'inprocess' || o.status === 'ready';
+      const amt = started ? round2(req.body.refund_amount) : round2(o.paid);
+      if (started) need(req.body.refund_amount !== '' && req.body.refund_amount != null && amt >= 0 && amt <= round2(o.paid) + 0.001, `The kitchen has started: enter how much of the ₹${o.paid} goes back`);
+      db.prepare('UPDATE orders SET refund_due = ? WHERE id = ?').run(amt, o.id);
+      audit(o.id, 'refund_decided', { old: o.paid, now: amt, reason, by: requestContext().approver || req.user?.name });
+      cancelOrder(o, requestContext().approver || req.user?.name, reason);
+      if (requestContext().approver) overrideNotes.push('Cancellation approved');
+    } else if (status === 'cancelled' && o.status !== 'cancelled') {
+      if (o.cashier_pending) need(cleanText(req.body.cancel_reason, 200), 'Say why it is cancelled');   // R35
       const refund = req.body.refund;
       if (refund && Number(refund.amount) > 0) {
+        need(can(req.user, 'oversee'), 'Refunds on a paid bill are done by finance');   // R33
         const amt = round2(refund.amount);
         need(amt <= round2(o.paid) + 0.001, `Only ₹${o.paid} was paid`);
         need(['cash', 'card', 'upi', 'bank', 'other', 'wallet', 'gift'].includes(refund.method), 'Choose how the money goes back');
@@ -2588,6 +2682,20 @@ function cancelOrder(o, by = null, reason = null) {
   });
 }
 
+const has_refunds = req => hasRight(req.user, 'bill.collect');
+// R24, R34: the cashier pays out what is owed back to the guest.
+app.post('/api/orders/:id/refund-out', h(req => {
+  const o = loadOrder(req.params.id);
+  need(o.refund_due > 0.009, 'No refund is waiting on this order');
+  const method = req.body?.method;
+  need(['cash', 'card', 'upi', 'bank', 'other'].includes(method), 'Choose how it goes back to the guest');
+  tx(() => {
+    db.prepare('INSERT INTO payments (order_id, amount, method, taken_by, note) VALUES (?, ?, ?, ?, ?)').run(o.id, -o.refund_due, method, req.user.name,
+      o.status === 'cancelled' ? 'Refund: cake order cancelled' : 'Refund: advance above final bill');
+    db.prepare('UPDATE orders SET paid = paid - ?, refund_due = 0 WHERE id = ?').run(o.refund_due, o.id);
+  });
+  return loadOrder(o.id);
+}));
 app.post('/api/orders/:id/payments', h(req => {
   const o = loadOrder(req.params.id);
   need(o.status !== 'cancelled', 'Order is cancelled');
@@ -2817,7 +2925,7 @@ app.post('/api/gift-cards', h(req => {
   return db.prepare('SELECT * FROM gift_cards WHERE id = ?').get(id);
 }));
 app.put('/api/gift-cards/:id', h(req => {
-  need(can(req.user, 'manage'), 'Managers only');
+  need(can(req.user, 'approve'), 'Supervisors only');
   db.prepare('UPDATE gift_cards SET active = ? WHERE id = ?').run(req.body.active ? 1 : 0, req.params.id);
   return db.prepare('SELECT * FROM gift_cards WHERE id = ?').get(req.params.id);
 }));
@@ -2953,7 +3061,7 @@ app.post('/api/expenses', h(req => {
 app.delete('/api/expenses/:id', h(req => {
   const e = db.prepare('SELECT * FROM expenses WHERE id = ?').get(req.params.id);
   need(e && !e.void, 'Expense not found');
-  need(can(req.user, 'manage'), 'Only a manager can remove an expense');
+  need(can(req.user, 'approve'), 'Only a supervisor can remove an expense');
   tx(() => {
     db.prepare('UPDATE expenses SET void = 1 WHERE id = ?').run(e.id);
     if (e.drawer_movement_id) drawerMove(e.outlet_id, 'paid_in', e.amount, `Expense removed: ${e.category}`, req.user.name);
@@ -3377,8 +3485,15 @@ app.post('/api/inv/pos', h(req => {
 app.post('/api/inv/pos/:id/approve', h(req => {
   const po = poView(req.params.id);
   need(po.status === 'raised', `This purchase order is ${po.status}`);
-  need(po.raised_by !== req.user.name || can(req.user, 'admin'), 'Another person approves a purchase order you raised');
-  db.prepare("UPDATE purchase_orders SET status = 'approved', approved_by = ?, approved_at = datetime('now','localtime') WHERE id = ?").run(req.user.name, po.id);
+  db.prepare("UPDATE purchase_orders SET status = 'approved', approved_by = ?, approved_at = datetime('now','localtime') WHERE id = ?").run(requestContext().approver || req.user.name, po.id);
+  return poView(po.id);
+}));
+app.post('/api/inv/pos/:id/reject', h(req => {
+  const po = poView(req.params.id);
+  need(po.status === 'raised', `This purchase order is ${po.status}`);
+  const reason = cleanText(req.body?.reason, 200);
+  need(reason, 'Say why it is rejected');
+  db.prepare("UPDATE purchase_orders SET status = 'cancelled', notes = TRIM(COALESCE(notes || ' · ', '') || ?) WHERE id = ?").run(`Rejected by ${requestContext().approver || req.user.name}: ${reason}`, po.id);
   return poView(po.id);
 }));
 app.post('/api/inv/pos/:id/cancel', h(req => {
@@ -3396,14 +3511,71 @@ const transferView = id => {
   return t;
 };
 app.get('/api/inv/transfers', h(() => db.prepare('SELECT id FROM material_transfers ORDER BY id DESC LIMIT 200').all().map(r => transferView(r.id))));
+const materialIndentView = id => {
+  const i = db.prepare('SELECT mi.*, o.name AS outlet FROM material_indents mi LEFT JOIN outlets o ON o.id = mi.outlet_id WHERE mi.id = ?').get(id);
+  need(i, 'Indent not found');
+  i.items = db.prepare('SELECT ii.*, m.name, m.unit FROM material_indent_items ii JOIN materials m ON m.id = ii.material_id WHERE ii.indent_id = ? ORDER BY m.name').all(id);
+  return i;
+};
+app.get('/api/inv/indents', h(() => db.prepare('SELECT id FROM material_indents ORDER BY id DESC LIMIT 200').all().map(r => materialIndentView(r.id))));
+// R53: the production manager asks for what production needs, at the outlet they are working at.
+app.post('/api/inv/indents', h(req => {
+  const b = req.body || {};
+  const items = (Array.isArray(b.items) ? b.items : []).map(i => ({ m: matRow(i.material_id), qty: r3(i.qty) })).filter(i => i.qty > 0);
+  need(items.length && items.every(i => i.m), 'Add the materials production needs');
+  const id = tx(() => {
+    const iid = Number(db.prepare('INSERT INTO material_indents (outlet_id, needed_on, notes, raised_by) VALUES (?,?,?,?)')
+      .run(requestContext().outletId, isDate(b.needed_on) ? b.needed_on : null, cleanText(b.notes, 300) || null, req.user.name).lastInsertRowid);
+    const ins = db.prepare('INSERT INTO material_indent_items (indent_id, material_id, qty) VALUES (?,?,?)');
+    for (const i of items) ins.run(iid, i.m.id, i.qty);
+    return iid;
+  });
+  return materialIndentView(id);
+}));
+app.post('/api/inv/indents/:id/cancel', h(req => {
+  const i = materialIndentView(req.params.id);
+  need(i.status === 'open', i.status === 'partial' ? 'Part of this indent has been sent; it can no longer be cancelled' : `This indent is ${i.status}`);
+  db.prepare("UPDATE material_indents SET status = 'cancelled' WHERE id = ?").run(i.id);
+  return materialIndentView(i.id);
+}));
+// R54: the purchase manager sends against the indent. When stores and production share one outlet the stock stays
+// where it is and the issue is recorded; between outlets it travels like any transfer.
+function issueAgainstIndent(indentId, items, by) {
+  const ind = materialIndentView(indentId);
+  need(['open', 'partial'].includes(ind.status), `This indent is ${ind.status}`);
+  const here = requestContext().outletId;
+  for (const i of items) {
+    const line = ind.items.find(x => x.material_id === i.m.id);
+    need(line, `${i.m.name} isn't on this indent`);
+    need(i.qty <= round2(line.qty - line.qty_sent) + 0.001, `${i.m.name}: only ${round2(line.qty - line.qty_sent)} ${i.m.unit} is left to send`);
+    const have = db.prepare('SELECT COALESCE(SUM(qty), 0) AS q FROM material_stock WHERE material_id = ? AND outlet_id = ?').get(i.m.id, here).q;
+    need(i.qty <= have + 0.001, `${i.m.name}: only ${have} ${i.m.unit} in stock`);
+  }
+  const up = db.prepare('UPDATE material_indent_items SET qty_sent = qty_sent + ? WHERE indent_id = ? AND material_id = ?');
+  for (const i of items) up.run(i.qty, ind.id, i.m.id);
+  const left = db.prepare('SELECT COUNT(*) AS n FROM material_indent_items WHERE indent_id = ? AND qty_sent < qty - 0.0005').get(ind.id).n;
+  db.prepare('UPDATE material_indents SET status = ? WHERE id = ?').run(left ? 'partial' : 'filled', ind.id);
+  if (ind.outlet_id !== here) return { to: ind.outlet_id, ind };
+  const tid = Number(db.prepare("INSERT INTO material_transfers (from_outlet, to_outlet, notes, sent_by, status, received_by, received_at, indent_id) VALUES (?,?,?,?, 'received', ?, datetime('now','localtime'), ?)")
+    .run(here, here, `Issued to production against indent #${ind.id}`, by, by, ind.id).lastInsertRowid);
+  let value = 0;
+  for (const i of items) {
+    db.prepare('INSERT INTO transfer_items (transfer_id, material_id, qty_sent, qty_received, rate) VALUES (?,?,?,?,?)').run(tid, i.m.id, i.qty, i.qty, i.m.cost);
+    value += i.qty * i.m.cost;
+  }
+  db.prepare('UPDATE material_transfers SET value = ? WHERE id = ?').run(round2(value), tid);
+  return { issued: tid, ind };
+}
 app.post('/api/inv/transfers', h(req => {
   const b = req.body || {};
-  const to = activeOutlet(b.to_outlet);
-  need(to && to !== requestContext().outletId, 'Choose the outlet it goes to');
   const items = (Array.isArray(b.items) ? b.items : []).map(i => ({ m: matRow(i.material_id), qty: r3(i.qty) })).filter(i => i.qty > 0);
   need(items.length && items.every(i => i.m), 'Add what goes');
+  const against = b.indent_id ? tx(() => issueAgainstIndent(b.indent_id, items, req.user.name)) : null;
+  if (against?.issued) return transferView(against.issued);
+  const to = against ? against.to : activeOutlet(b.to_outlet);
+  need(to && to !== requestContext().outletId, 'Choose the outlet it goes to');
   const id = tx(() => {
-    const tid = Number(db.prepare('INSERT INTO material_transfers (from_outlet, to_outlet, notes, sent_by) VALUES (?,?,?,?)').run(requestContext().outletId, to, cleanText(b.notes, 300) || null, req.user.name).lastInsertRowid);
+    const tid = Number(db.prepare('INSERT INTO material_transfers (from_outlet, to_outlet, notes, sent_by, indent_id) VALUES (?,?,?,?,?)').run(requestContext().outletId, to, cleanText(b.notes, 300) || (against ? `Against indent #${against.ind.id}` : null), req.user.name, against?.ind.id ?? null).lastInsertRowid);
     let value = 0;
     for (const i of items) {
       db.prepare('INSERT INTO transfer_items (transfer_id, material_id, qty_sent, rate) VALUES (?,?,?,?)').run(tid, i.m.id, i.qty, i.m.cost);
@@ -3506,7 +3678,7 @@ function counterBody(b, id = null) {
   }
   return { name, categories: JSON.stringify(categories), active };
 }
-app.get('/api/held-carts', h(() => db.prepare('SELECT id, label, items, total, held_by, held_at FROM held_carts WHERE outlet_id = ? ORDER BY id').all(requestContext().outletId)));
+app.get('/api/held-carts', h(() => db.prepare('SELECT id, label, items, total, held_by, held_at FROM held_carts WHERE outlet_id = ? AND deleted_at IS NULL ORDER BY id').all(requestContext().outletId)));
 app.post('/api/held-carts', h(req => {
   const { label, cart, total } = req.body || {}, raw = JSON.stringify(cart ?? null);
   need(cart && Array.isArray(cart.lines) && cart.lines.length, 'Nothing to hold');
@@ -3517,12 +3689,19 @@ app.post('/api/held-carts', h(req => {
   return { id, label: name };
 }));
 app.post('/api/held-carts/:id/resume', h(req => {
-  const row = db.prepare('SELECT * FROM held_carts WHERE id = ? AND outlet_id = ?').get(req.params.id, requestContext().outletId);
+  const row = db.prepare('SELECT * FROM held_carts WHERE id = ? AND outlet_id = ? AND deleted_at IS NULL').get(req.params.id, requestContext().outletId);
   if (!row) throw new HttpError(404, 'This bill was already resumed or deleted');
   db.prepare('DELETE FROM held_carts WHERE id = ?').run(row.id);
   return { id: row.id, label: row.label, cart: JSON.parse(row.cart) };
 }));
-app.delete('/api/held-carts/:id', h(req => { db.prepare('DELETE FROM held_carts WHERE id = ? AND outlet_id = ?').run(req.params.id, requestContext().outletId); return { ok: true }; }));
+// R5: a deleted held bill stays on record with who deleted it and why.
+app.delete('/api/held-carts/:id', h(req => {
+  const reason = cleanText(req.body?.reason, 200);
+  need(reason, 'Say why this held bill is deleted');
+  db.prepare("UPDATE held_carts SET deleted_at = datetime('now','localtime'), deleted_by = ?, delete_reason = ? WHERE id = ? AND outlet_id = ? AND deleted_at IS NULL")
+    .run(req.user.name, reason, req.params.id, requestContext().outletId);
+  return { ok: true };
+}));
 app.get('/api/kitchen-counters', h(() => db.prepare('SELECT * FROM kitchen_counters ORDER BY sort, id').all().map(counterRow)));
 app.post('/api/kitchen-counters', h(req => {
   const c = counterBody(req.body || {});
@@ -7022,6 +7201,10 @@ app.post('/api/day/eod/prepare', h(req => {
   const d = sheet.day;
   need(d.status === 'open', 'This day has already been prepared — a manager must approve or send it back');
   need(!sheet.due.length, `${sheet.due.length} order${sheet.due.length > 1 ? 's are' : ' is'} still due — hand over, move or mark no-show first`);
+  const held = db.prepare('SELECT COUNT(*) AS n FROM held_carts WHERE deleted_at IS NULL').get().n;
+  need(!held, `${held} held bill${held > 1 ? 's are' : ' is'} still open: resume or delete ${held > 1 ? 'them' : 'it'} first`);   // R6
+  const unpaid = db.prepare("SELECT COUNT(*) AS n FROM orders WHERE cashier_pending = 1 AND status != 'cancelled' AND total - paid > 0.009").get().n;
+  need(!unpaid, `${unpaid} bill${unpaid > 1 ? 's are' : ' is'} unpaid at the cashier: collect or cancel ${unpaid > 1 ? 'them' : 'it'} first`);   // R35
   need(!sheet.drawer_open, 'Count and close the cash drawer first');
   const b = req.body || {};
   // UPI and card: what the bank / machine says against what the till recorded.
@@ -7078,7 +7261,7 @@ app.post('/api/day/eod/approve', h(req => {
   const u = findUserByPin(req.body.pin);
   pinResult(req, !!u);
   need(u, 'Wrong PIN');
-  need(can(u, 'manage'), `${u.name} isn't a manager`);
+  need(can(u, 'oversee'), `${u.name} doesn't approve the day close`);
   if (getSettings().eod_maker_checker === '1') need(u.name !== d.prepared_by, `${d.prepared_by} prepared this close — a different manager must approve it`);
   const eod = JSON.parse(d.eod);
   tx(() => {

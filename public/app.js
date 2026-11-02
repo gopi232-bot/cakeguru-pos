@@ -22,7 +22,7 @@ async function api(path, { method = 'GET', body, approve = true, managerPin } = 
     if (res.status === 401 && data.code === 'DEVICE' && S.user) showLock();
     if (res.status === 409 && data.code === 'DAY') refreshDay();
     if (res.status === 403 && data.code === 'FORBIDDEN' && approve && !managerPin) {
-      const pin = await askManager([`${data.error} — a manager can approve this once.`], { title: 'Needs approval', action: 'Approve' });
+      const pin = await askManager([`${data.error} — a supervisor can approve this once.`], { title: 'Needs approval', action: 'Approve' });
       if (pin) return api(path, { method, body, approve: false, managerPin: pin });
     }
     const err = new Error(data.error || `Request failed (${res.status})`);
@@ -75,6 +75,22 @@ function modal({ title, body = '', foot = '', wide = false, xl = false, onClose 
   return { el: bg, close, body: $('.modal-body', bg), foot: $('.modal-foot', bg) };
 }
 
+// Asks for a required reason; resolves to the text, or null if cancelled.
+function askReason(title, label, okLabel = 'OK') {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = v => { if (!done) { done = true; resolve(v); } };
+    const m = modal({ title, body: `<label class="field full">${esc(label)} *<input id="rs-text" maxlength="200"></label>`,
+      foot: `<button class="btn" data-close>Cancel</button><button class="btn danger" id="rs-go">${esc(okLabel)}</button>`, onClose: () => finish(null) });
+    const box = $('#rs-text', m.el);
+    box.focus();
+    $('#rs-go', m.el).onclick = () => {
+      const v = box.value.trim();
+      if (!v) { toast('Enter the reason', true); return box.focus(); }
+      finish(v); m.close();
+    };
+  });
+}
 function confirmBox(message, okLabel = 'OK', danger = false) {
   return new Promise(resolve => {
     let done = false;
@@ -104,7 +120,7 @@ function askManager(reasons, { title = 'Manager override', action = 'Override' }
       const pin = $('#mg-pin', m.el).value.trim();
       if (!pin) return;
       const r = await api('/manager-check', { method: 'POST', body: { pin } }).catch(() => ({ ok: false }));
-      if (!r.ok) { $('#mg-err', m.el).textContent = r.error || 'Not a manager’s PIN'; $('#mg-pin', m.el).select(); return; }
+      if (!r.ok) { $('#mg-err', m.el).textContent = r.error || 'Not a supervisor’s PIN'; $('#mg-pin', m.el).select(); return; }
       done = true; m.close(); resolve(pin);
     };
     $('#mg-ok', m.el).onclick = go;
@@ -173,8 +189,11 @@ function showRequest(o, pr) {
 }
 
 // ---------- Staff sign-in, lock screen & time clock ----------
-const ROLE_LABEL = { admin: 'Admin', manager: 'Manager', biller: 'Biller', cashier: 'Cashier', wholesale: 'Wholesale', kitchen: 'Kitchen', dispatcher: 'Dispatcher' };
-const can = perm => !!S.user && (perm === 'any' || S.user.perms.includes(perm));
+const ROLE_LABEL = { biller: 'Biller', cashier: 'Cashier', supervisor: 'Supervisor', kitchen: 'Icing team', dispatcher: 'Dispatcher', wholesale: 'Wholesale', admin: 'Admin', finance: 'Finance manager',
+  production_manager: 'Production manager', purchase_manager: 'Purchase manager', manager: 'Manager (shop and back office)' };
+const can = perm => !!S.user && (Array.isArray(perm) ? perm.some(can) : perm === 'any' || S.user.perms.includes(perm));
+// R60: tables, bundles and the time clock can be switched off per bakery.
+const featureOn = name => S.settings[`feature_${name}`] !== '0';
 // A right from Staff → Rights (e.g. 'bill.reprint').
 const has = right => !!S.user?.rights?.includes(right);
 // A discount code's value: a % off or a flat amount off.
@@ -242,7 +261,7 @@ async function showLock(message = '') {
     <div class="pin-dots" id="lk-dots"></div>
     <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-k="${n}">${n}</button>`).join('')}
       <button data-k="back" aria-label="Delete">⌫</button><button data-k="0">0</button><button data-k="clear" aria-label="Clear">C</button></div>
-    <div class="lock-actions"><button class="btn primary big" id="lk-signin">Sign in</button><button class="btn big" id="lk-clock">⏱ Clock in / out</button></div>
+    <div class="lock-actions"><button class="btn primary big" id="lk-signin">Sign in</button>${lockInfo.time_clock !== false ? '<button class="btn big" id="lk-clock">⏱ Clock in / out</button>' : ''}</div>
     <div id="lk-clockpanel"></div>
     ${lockInfo.default_admin_pin ? '<p class="lock-warn">⚠ The default PIN 1234 still opens an admin account. Sign in and change it under 🔑.</p>' : ''}
   </div>`;
@@ -392,7 +411,7 @@ function paintUserBox() {
   $('#user-box').innerHTML = `<div class="user-chip">
     <div class="user-name"><strong>${esc(u.name)}</strong><span class="small muted">${esc(u.roles.map(r => ROLE_LABEL[r]).join(' · '))}</span></div>
     <div class="user-actions">
-      <button class="btn sm" id="ub-clock" title="Time clock">⏱ <span>${CLOCK_LABEL[u.clock.state]}</span></button>
+      ${featureOn('timeclock') ? `<button class="btn sm" id="ub-clock" title="Time clock">⏱ <span>${CLOCK_LABEL[u.clock.state]}</span></button>` : ''}
       <button class="btn sm" id="ub-pin" title="Change my PIN">🔑</button>
       <button class="btn sm" id="ub-lock" title="Lock the till">🔒 <span>Lock</span></button>
     </div></div>`;
@@ -491,7 +510,7 @@ function changeMyPin() {
 async function loadBase() {
   let o;
   // Kitchen staff and dispatchers don't get the menu, prices or departments.
-  const sells = !S.user || can('sell') || can('wholesale');
+  const sells = !S.user || can(['sell', 'wholesale', 'back_view']);
   [S.settings, S.products, S.cake, S.departments, o] = await Promise.all([api('/settings'), sells ? api('/products') : [],
     sells ? api('/cake-config') : { templates: [], selections: [] }, sells ? api('/departments') : [], api('/outlets')]);
   S.outlets = o.outlets; S.outletId = o.current; S.canSwitchOutlet = o.can_switch;
@@ -517,27 +536,28 @@ const loyalty = () => ({
 // ---------- Navigation: what each app shows ----------
 // app: which app the screen belongs to ('both' = either). at: POS screens for a shop or a kitchen only.
 const NAV = [
-  { view: 'home', icon: '📊', label: 'Home', perm: 'manage', app: 'dash' },
+  { view: 'home', icon: '📊', label: 'Home', perm: 'oversee', app: 'dash' },
   { view: 'today', icon: '🏠', label: 'Today', perm: 'sell', app: 'pos', at: 'shop' },
-  { view: 'pos', icon: '🛒', label: 'New Sale / Order', perm: 'sell', app: 'pos', at: 'shop' },
-  { view: 'cakeorder', icon: '🎂', label: 'Cake order', perm: 'sell', app: 'pos', at: 'shop' },
-  { view: 'production', icon: '👩‍🍳', label: 'Production', perm: 'sell', app: 'pos' },
+  { view: 'pos', icon: '🛒', label: 'New Sale / Order', perm: 'sell', app: 'pos', at: 'shop', billing: true },
+  { view: 'cakeorder', icon: '🎂', label: 'Cake order', perm: 'sell', app: 'pos', at: 'shop', billing: true },
   { view: 'cakekitchen', icon: '🧁', label: 'Cake kitchen', perm: 'kitchen', app: 'pos' },
   { view: 'kots', icon: '🍳', label: 'KOTs', perm: 'sell', app: 'pos' },
   { view: 'dispatch', icon: '🛵', label: 'Dispatch', perm: 'dispatch', app: 'pos' },
-  { view: 'orders', icon: '📋', label: 'Orders', perm: 'sell', app: 'both' },
-  { view: 'stock', icon: '📦', label: 'Stock', perm: 'sell', app: 'pos' },
-  { view: 'indents', icon: '🚛', label: 'Indents', perm: 'sell', app: 'pos', multi: true },
-  { view: 'customers', icon: '👥', label: 'Customers', perm: 'sell', app: 'both', at: 'shop' },
+  { view: 'orders', icon: '📋', label: 'Orders', perm: ['sell', 'oversee'], app: 'both' },
+  { view: 'stock', icon: '📦', label: 'Stock', perm: 'approve', app: 'pos' },
+  { view: 'indents', icon: '🚛', label: 'Indents', perm: 'approve', app: 'pos', multi: true },
+  { view: 'customers', icon: '👥', label: 'Customers', perm: ['sell', 'oversee'], app: 'both', at: 'shop' },
   { view: 'giftcards', icon: '🎁', label: 'Gift cards', perm: 'sell', app: 'both', at: 'shop' },
   { view: 'expenses', icon: '🧾', label: 'Expenses', perm: 'sell', app: 'both' },
   { view: 'wholesale', icon: '🚚', label: 'Wholesale', perm: 'wholesale', app: 'dash' },
   { view: 'products', icon: '🥐', label: 'Products', perm: 'manage', app: 'dash' },
   { view: 'cakemenu', icon: '🎂', label: 'Cake menu', perm: 'manage', app: 'dash' },
-  { view: 'inventory', icon: '🧺', label: 'Inventory', perm: 'manage', app: 'dash' },
+  { view: 'inventory', icon: '🧺', label: 'Stores & purchasing', perm: 'back_view', app: 'dash' },
+  { view: 'production', icon: '👩‍🍳', label: 'Bake list', perm: 'back_view', app: 'dash' },
+  { view: 'finished', icon: '🏭', label: 'Finished goods', perm: 'back_view', app: 'dash' },
   { view: 'outlets', icon: '🏬', label: 'Outlets', perm: 'manage', app: 'dash', multiOrAdmin: true },
-  { view: 'reports', icon: '📈', label: 'Reports', perm: 'manage', app: 'dash' },
-  { view: 'eod', icon: '🌙', label: 'Days', perm: 'manage', app: 'both', menu: 'dash', href: '#/eod/history' },
+  { view: 'reports', icon: '📈', label: 'Reports', perm: 'back_view', app: 'dash' },
+  { view: 'eod', icon: '🌙', label: 'Days', perm: ['approve', 'oversee'], app: 'both', menu: 'dash', href: '#/eod/history' },
   { view: 'staff', icon: '🧑‍🍳', label: 'Staff', perm: 'manage', app: 'dash' },
   { view: 'settings', icon: '⚙️', label: 'Business settings', perm: 'admin', app: 'dash' },
   { view: 'sod', perm: 'sell', app: 'pos', menu: 'none' },
@@ -547,17 +567,19 @@ const viewAllowed = name => { const n = NAV.find(x => x.view === name); return !
 function navItems() {
   return NAV.filter(n => (n.menu || n.app) === APP || (n.menu || n.app) === 'both')
     .filter(n => can(n.perm) && (DASH || !n.at || (n.at === 'kitchen') === atKitchen())
-      && (!n.multi || S.multi) && (!n.multiOrAdmin || S.multi || can('admin')));
+      && (!n.multi || S.multi) && (!n.multiOrAdmin || S.multi || can('admin'))
+      && (!n.billing || has('bill.sale') || has('bill.tables') || has('bill.orders')));
 }
 // Menu headings for each app; a screen not listed here stays at the top level (Home, Today, New Sale).
 const POS_NAV_GROUPS = [
   { id: 'orders', icon: '📋', label: 'Orders', views: ['cakeorder', 'orders', 'customers', 'giftcards'] },
-  { id: 'kitchen', icon: '👩‍🍳', label: 'Kitchen', views: ['production', 'cakekitchen', 'kots', 'dispatch'] },
+  { id: 'kitchen', icon: '👩‍🍳', label: 'Kitchen', views: ['cakekitchen', 'kots', 'dispatch'] },
   { id: 'stock', icon: '📦', label: 'Stock & expenses', views: ['stock', 'indents', 'expenses'] },
 ];
 const DASH_NAV_GROUPS = [
   { id: 'sales', icon: '🧾', label: 'Sales', views: ['orders', 'customers', 'giftcards', 'expenses', 'wholesale'] },
-  { id: 'menu', icon: '🥐', label: 'Menu & stock', views: ['products', 'cakemenu', 'inventory'] },
+  { id: 'module', icon: '🏭', label: 'Production module', views: ['inventory', 'production', 'finished'] },
+  { id: 'menu', icon: '🥐', label: 'Menu', views: ['products', 'cakemenu'] },
   { id: 'people', icon: '🏬', label: 'Outlets & staff', views: ['outlets', 'staff'] },
   { id: 'reports', icon: '📈', label: 'Reports', views: ['reports', 'eod'] },
   { id: 'settings', icon: '⚙️', label: 'Settings', views: ['settings'] },
@@ -964,7 +986,7 @@ function shortAdvance(need, pct) {
     const m = modal({
       title: 'Advance is short',
       body: `<p>Orders are confirmed with at least ${pct}% advance: <strong>${money(need)}</strong>.</p>
-        <p class="small muted">Saved as a quote, the order stays off the kitchen list until the advance is paid. A manager can confirm it now instead.</p>`,
+        <p class="small muted">Saved as a quote, the order stays off the kitchen list until the advance is paid. A supervisor can confirm it now instead.</p>`,
       foot: `<button class="btn" data-close>Go back</button><button class="btn" id="sa-quote">Save as quote</button><button class="btn primary" id="sa-pin">Manager confirms</button>`,
       onClose: () => { if (!done) resolve(null); },
     });
@@ -1319,7 +1341,8 @@ async function settleCake(o) {
         <h3>Add-ons</h3>${kept.length ? `<ul class="small">${kept.map(i => `<li>${esc(i.name)} × ${i.qty}${i.details.charge === 'per_unit' ? ' (follows the weight)' : ''} · ${money(i.line_total)}</li>`).join('')}</ul>` : '<p class="small muted">None booked.</p>'}
         <div id="st-added"></div>
         <div class="row"><select id="st-addon" class="grow"><option value="">Add an add-on used in the kitchen…</option>${menu.addons.map(a => `<option value="${a.id}">${esc(a.name)} · ${a.charge === 'dynamic' ? 'price at order' : `${money(a.price)}${a.charge === 'per_unit' ? ` / ${esc(a.unit || 'unit')}` : ''}`}</option>`).join('')}</select></div>
-        ${o.paid > 0 ? `<label class="field">If the advance is more than the final bill, return the difference by<select id="st-refund">${[['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card'], ['bank', 'Bank']].map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>` : ''}
+        ${o.paid > 0 && !has('bill.collect') ? '<p class="small muted">If the advance is more than the final bill, the cashier returns the difference.</p>' : ''}
+        ${o.paid > 0 && has('bill.collect') ? `<label class="field">If the advance is more than the final bill, return the difference by<select id="st-refund">${[['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card'], ['bank', 'Bank']].map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>` : ''}
         <p id="st-sum"></p>`,
       foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="st-save">Update bill</button>' });
     const weights = () => $$('[data-w]', m.el).map(x => Number(x.value));
@@ -1349,7 +1372,7 @@ async function settleCake(o) {
           weights: weights(), refund_method: $('#st-refund', m.el)?.value, taken_by: staff(),
           addons: added.map(a => ({ addon_id: a.addon_id, qty: a.charge === 'per_unit' ? undefined : a.qty, price: a.charge === 'dynamic' ? a.price : undefined })) } });
         const bal = balanceOf(after);
-        toast(bal > 0.009 ? `Bill updated: ${money(after.total)}. Balance to collect ${money(bal)}` : `Bill updated: ${money(after.total)}. Nothing more to collect`);
+        toast(after.refund_due > 0.009 ? `Bill updated: ${money(after.total)}. The cashier returns ${money(after.refund_due)}` : bal > 0.009 ? `Bill updated: ${money(after.total)}. Balance to collect ${money(bal)}` : `Bill updated: ${money(after.total)}. Nothing more to collect`);
         done = true; m.close(); resolve(true);
       } catch (e) { fail(e); }
     };
@@ -1429,9 +1452,9 @@ async function openOrder(id, after) {
       ${(editable || (o.bill_kind === 'due' && o.status !== 'cancelled')) && bal > 0.009 ? '<button class="btn" id="od-request">📲 Request payment</button><button class="btn" id="od-pay">Take payment</button>' : ''}
       ${o.status === 'quote' ? '<button class="btn primary" id="od-confirm">Confirm order</button>' : ''}
       ${o.type === 'wholesale' && live ? '<button class="btn" id="od-items">Edit items</button>' : ''}
-      ${o.stage && ['quote', 'open'].includes(o.status) && can('manage') && !DASH ? '<button class="btn" id="od-modify">✏️ Modify</button>' : ''}
+      ${o.stage && ['quote', 'open'].includes(o.status) && can('approve') && !DASH ? '<button class="btn" id="od-modify">✏️ Modify</button>' : ''}
       ${o.type === 'wholesale' ? '<button class="btn" id="od-invoice">🧾 Invoice</button>' : ''}
-      ${o.status === 'open' && (!o.stage || can('manage')) ? '<button class="btn" id="od-ready">Mark ready</button>' : ''}
+      ${o.status === 'open' && (!o.stage || can('approve')) ? '<button class="btn" id="od-ready">Mark ready</button>' : ''}
       ${o.status === 'ready' ? '<button class="btn" id="od-reopen">Back to open</button>' : ''}
       ${live && o.stage && o.items.some(i => i.details?.kind === 'cake' && i.details.flavours) ? '<button class="btn" id="od-settle">⚖️ Final weight &amp; add-ons</button>' : ''}
       ${live ? '<button class="btn primary" id="od-fulfil">Hand over</button>' : ''}`,
@@ -1472,7 +1495,7 @@ async function openOrder(id, after) {
       if (!/deposit/i.test(e.message)) return fail(e);
       const pin = await askManager([e.message], { action: 'Confirm order' });
       if (!pin) return;
-      try { await patch({ status: 'open', override_pin: pin }); toast('Confirmed by manager'); refresh(); } catch (er) { fail(er); }
+      try { await patch({ status: 'open', override_pin: pin }); toast('Confirmed by the supervisor'); refresh(); } catch (er) { fail(er); }
     }
   });
   $('#od-ready', m.el)?.addEventListener('click', async () => { if (await markReady(o)) refresh(); });
@@ -1498,24 +1521,29 @@ async function openOrder(id, after) {
     const what = `${o.status === 'quote' ? 'quote' : TYPE_LABEL[o.type].toLowerCase()} #${o.id}`;
     const paid = o.paid > 0.009;
     const firstMethod = o.payments.find(p => p.amount > 0 && p.method !== 'credit')?.method || 'cash';
+    // R34: a cake order's advance. Before the kitchen starts it all goes back; after, the supervisor decides. The cashier pays it out.
+    const cakePaid = paid && !!o.stage, started = o.stage === 'inprocess' || o.status === 'ready';
     const c = modal({
       title: `Cancel ${what}`,
       body: `<div class="form"><label class="field full">Why is it cancelled? *<input id="cx-reason" maxlength="200" placeholder="e.g. Customer changed mind, wrong item billed"></label></div>
-        ${paid ? `<p>${money(o.paid)} was paid. How does it go back?</p>
+        ${cakePaid ? (started
+          ? `<p>The kitchen has started and ${money(o.paid)} was paid. How much goes back?</p><div class="form"><label class="field">Goes back<input id="cx-due" type="number" min="0" max="${o.paid}" step="0.01"></label></div><p class="small muted">The cashier pays it out.</p>`
+          : `<p>The kitchen has not started, so the whole advance of <strong>${money(o.paid)}</strong> goes back. The cashier pays it out.</p>`)
+        : paid ? `<p>${money(o.paid)} was paid. How does it go back?</p>
         <div class="form"><label class="field">Refund<select id="cx-method">${['cash', 'card', 'upi', 'bank', 'other'].map(x => `<option value="${x}" ${x === firstMethod ? 'selected' : ''}>${x.toUpperCase()}</option>`).join('')}<option value="">No refund</option></select></label>
         <label class="field">Amount<input id="cx-amt" type="number" min="0" step="0.01" value="${o.paid}"></label></div>
         <p class="small muted">A cash refund comes out of the open drawer and shows on the Z report.</p>` : ''}`,
-      foot: `<button class="btn" data-close>Keep the order</button><button class="btn danger" id="cx-go">${paid ? 'Cancel & refund' : 'Cancel it'}</button>`,
+      foot: `<button class="btn" data-close>Keep the order</button><button class="btn danger" id="cx-go">${paid && !cakePaid ? 'Cancel & refund' : 'Cancel it'}</button>`,
     });
     $('#cx-reason', c.el).focus();
     $('#cx-method', c.el)?.addEventListener('change', e => { $('#cx-amt', c.el).disabled = !e.target.value; });
     $('#cx-go', c.el).onclick = async () => {
-      const method = paid ? $('#cx-method', c.el).value : '';
+      const method = paid && !cakePaid ? $('#cx-method', c.el).value : '';
       const cancel_reason = $('#cx-reason', c.el).value.trim();
       if (!cancel_reason) { toast('Say why it is cancelled', true); return $('#cx-reason', c.el).focus(); }
       try {
-        await patch({ status: 'cancelled', cancel_reason, refund: method ? { method, amount: Number($('#cx-amt', c.el).value) } : null });
-        c.close(); toast(method ? `Cancelled · refund ${money(Number($('#cx-amt', c.el).value))} ${method.toUpperCase()}` : 'Cancelled'); refresh();
+        await patch({ status: 'cancelled', cancel_reason, refund: method ? { method, amount: Number($('#cx-amt', c.el).value) } : null, refund_amount: $('#cx-due', c.el)?.value });
+        c.close(); toast(cakePaid ? 'Cancelled · the refund is on the cashier’s list' : method ? `Cancelled · refund ${money(Number($('#cx-amt', c.el).value))} ${method.toUpperCase()}` : 'Cancelled'); refresh();
       } catch (e) { fail(e); }
     };
   });
@@ -1581,6 +1609,15 @@ async function handOver(o) {
 
 // ---------- View: Today (home) ----------
 let todayState = { date: todayStr(), filter: 'all', q: '', method: '' };
+// The cashier pays back what is owed to the guest (R24, R34).
+function refundOut(o, after) {
+  const m = modal({ title: `Give back ${money(o.refund_due)} · #${o.id}`, body: `<div class="form"><label class="field">How<select id="ro-m">${['cash', 'upi', 'card', 'bank', 'other'].map(x => `<option value="${x}">${x.toUpperCase()}</option>`).join('')}</select></label></div>
+      <p class="small muted">Cash comes out of the drawer and shows on the Z report.</p>`,
+    foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="ro-go">Paid out</button>' });
+  $('#ro-go', m.el).onclick = async () => {
+    try { await api(`/orders/${o.id}/refund-out`, { method: 'POST', body: { method: $('#ro-m', m.el).value } }); m.close(); toast('Refund recorded'); after(); } catch (e) { fail(e); }
+  };
+}
 views.today = async main => {
   const d = await api(`/today?date=${todayState.date}`);
   const counts = { all: d.orders.length, open: 0, ready: 0, fulfilled: 0 };
@@ -1600,7 +1637,7 @@ views.today = async main => {
       <button class="btn" data-day="1">›</button>
       ${isToday ? '' : '<button class="btn" data-day="0">Today</button>'}
       <button class="btn" id="td-driver">🚚 Driver sheet</button>
-      ${S.day?.mode === 'open' ? '<a class="btn" href="#/eod">🌙 End of Day</a>' : S.day?.can_start && has('day.start') ? '<a class="btn" href="#/sod">☀️ Start of Day</a>' : ''}
+      ${S.day?.mode === 'open' ? (can('approve') ? '<a class="btn" href="#/eod">🌙 End of Day</a>' : '') : S.day?.can_start && has('day.start') ? '<a class="btn" href="#/sod">☀️ Start of Day</a>' : ''}
       <a class="btn primary" href="#/pos">+ New sale / order</a>
     </div>
     ${isToday ? '<div class="drawer-bar card" id="drawer-bar"></div><div class="spacer"></div><div id="online-bar"></div>' : ''}
@@ -1610,6 +1647,10 @@ views.today = async main => {
       <div class="card kpi"><div class="v">${counts.fulfilled}</div><div class="l">Handed over</div></div>
       <div class="card kpi"><div class="v">${money(dueTotal)}</div><div class="l">Balance to collect</div></div>
     </div>
+    ${d.refunds_due?.length ? `<div class="spacer"></div><div class="card"><h2>↩️ Money to give back (${d.refunds_due.length})</h2>
+      <div class="table-wrap"><table class="table">${d.refunds_due.map(o => `<tr data-refund="${o.id}"><td><strong>#${o.id}</strong></td><td>${esc(o.customer_name || '')}</td>
+        <td class="small">${o.status === 'cancelled' ? 'Cake order cancelled' : 'Advance above the final bill'}</td><td class="num"><strong>${money(o.refund_due)}</strong></td>
+        <td class="right"><button class="btn sm primary" data-refund-pay>Pay out</button></td></tr>`).join('')}</table></div></div>` : ''}
     ${d.awaiting?.length ? `<div class="spacer"></div><div class="card"><h2>💳 Waiting at the cashier (${d.awaiting.length})</h2>
       <p class="small muted">Bills and orders sent by the billers of this shop. Cake orders go to the kitchen once the advance is collected.</p>
       <div class="table-wrap"><table class="table">${d.awaiting.map(o => `<tr data-await="${o.id}"><td><strong>${o.type === 'sale' ? esc(billNo(o)) : `#${o.id}`}</strong>${o.taken_by ? `<div class="small muted">${esc(o.taken_by)}</div>` : ''}</td><td>${esc(o.customer_name || o.bill_name || (o.type === 'sale' ? 'Walk-in' : ''))} <span class="muted small">${esc(o.customer_phone || '')}</span><div class="small muted">${esc(o.summary || '')}</div></td>
@@ -1644,6 +1685,8 @@ views.today = async main => {
 
   const go = () => views.today(main);
   main.onclick = async e => {
+    const rf = e.target.closest('[data-refund-pay]');
+    if (rf) return refundOut(d.refunds_due.find(x => x.id === Number(rf.closest('[data-refund]').dataset.refund)), go);
     const b = e.target.closest('button, .pickup');
     if (!b) return;
     if (b.dataset.day !== undefined) { todayState.date = b.dataset.day === '0' ? todayStr() : addDays(todayState.date, Number(b.dataset.day)); return go(); }
@@ -1741,6 +1784,7 @@ function addLine(line) {
 
 views.pos = async main => {
   [S.products, S.discountCodes, S.counters, S.held] = await Promise.all([api('/products'), api('/discount-codes').catch(() => []), api('/kitchen-counters').catch(() => []), api('/held-carts').catch(() => [])]);
+  if (!featureOn('bundles')) S.products = S.products.filter(p => p.kind !== 'bundle');
   // Another till may have added to, billed or cancelled the table since.
   if (cart.tab) cart.tab = await api(`/tabs/${cart.tab.id}`).then(t => (t.status === 'open' ? t : null)).catch(() => null);
   const cats = ['All', ...new Set(S.products.map(p => p.category))];
@@ -1989,8 +2033,9 @@ async function heldCartsModal() {
         for (const l of cart.lines) l.key = ++lineKey;
         m.close(); toast(`Resumed: ${held.label}`);
       } else if (b.dataset.drop) {
-        if (!(await confirmBox('Delete this held bill?', 'Delete', true))) return;
-        await api(`/held-carts/${b.dataset.drop}`, { method: 'DELETE' });
+        const reason = await askReason('Delete this held bill?', 'Why is it deleted?', 'Delete');
+        if (!reason) return;
+        await api(`/held-carts/${b.dataset.drop}`, { method: 'DELETE', body: { reason } });
         m.close();
       } else return;
       S.held = await api('/held-carts'); paintCart();
@@ -2012,7 +2057,7 @@ function paintCart() {
 
   el.innerHTML = `
     <div class="cart-head">
-      <div class="seg"><button class="${cart.mode === 'sale' ? 'on' : ''}" data-mode="sale">Walk-in sale</button><button class="${isTable ? 'on' : ''}" data-mode="table">🍽 Table</button><button class="${isOrder ? 'on' : ''}" data-mode="order">Future order</button></div>
+      <div class="seg"><button class="${cart.mode === 'sale' ? 'on' : ''}" data-mode="sale">Walk-in sale</button>${featureOn('tables') || isTable ? `<button class="${isTable ? 'on' : ''}" data-mode="table">🍽 Table</button>` : ''}<button class="${isOrder ? 'on' : ''}" data-mode="order">Future order</button></div>
       ${isTable ? tableChip() : ''}
       ${c ? `<div class="cust-chip">
           <div><strong>${esc(c.name)}</strong> <span class="muted small">${esc(c.phone || '')}</span>
@@ -2153,7 +2198,7 @@ function discountModal() {
       title: 'Discount',
       body: codes.length ? `<div class="pay-methods">${codes.map(c => `<button class="opt" data-code="${esc(c.code)}">${esc(c.name)}<br><strong>${esc(codeOff(c))}</strong> <span class="small muted">${esc(c.code)}</span></button>`).join('')}</div>
         <div id="dm-mob"><div class="spacer"></div><label class="field">Staff mobile number<input id="dm-ref" inputmode="numeric" maxlength="14" value="${esc(cart.discount.ref || '')}" placeholder="10-digit mobile"></label></div>
-        <p class="small muted">Only the discounts the owner has set up can be given.${has('disc.code') ? '' : ' <strong>A manager approves the code with their PIN when the bill is sent.</strong>'}</p>`
+        <p class="small muted">Only the discounts the owner has set up can be given.${has('disc.code') ? '' : ' <strong>A supervisor approves the code with their PIN when the bill is sent.</strong>'}</p>`
         : '<p>No discounts are set up yet. The owner adds them in Settings on the dashboard.</p>',
       foot: `<button class="btn" id="dm-clear">Remove discount</button>${codes.length ? '<button class="btn primary" id="dm-ok">Apply</button>' : ''}`,
       onClose: resolve,
@@ -2206,7 +2251,7 @@ function dueBillModal(total) {
   });
 }
 
-// Complimentary bill: the goods are given free. A reason is required, and a manager approves it.
+// Complimentary bill: the goods are given free. A reason is required, and a supervisor approves it.
 const COMP_REASONS = ['Staff meal', 'Customer complaint / goodwill', 'Tasting sample', 'Owner / family', 'Event or sponsorship', 'Other'];
 function compModal(value) {
   return new Promise(resolve => {
@@ -2218,7 +2263,7 @@ function compModal(value) {
           <label class="field full">Note<input id="cp-note" maxlength="120" placeholder="Details (needed for Other)"></label>
           <label class="field">Given to (optional)<input id="cp-name" maxlength="80" value="${esc(cart.customer?.name || '')}"></label>
           <label class="field">Mobile (optional)<input id="cp-phone" inputmode="numeric" maxlength="14" value="${esc(cart.customer?.phone || '')}"></label></div>
-        <p class="small muted">The items leave stock, but the bill is ₹0 with no GST. A manager's PIN approves it, and it shows in the Discounts &amp; dues report.</p>`,
+        <p class="small muted">The items leave stock, but the bill is ₹0 with no GST. A supervisor's PIN approves it, and it shows in the Discounts &amp; dues report.</p>`,
       foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" id="cp-ok">Continue</button>`,
       onClose: () => resolve(out),
     });
@@ -2310,7 +2355,7 @@ async function checkCartRules() {
   el.innerHTML = r.violations.length ? `<div class="rules-warn"><strong>⚠ Can't take this as it is</strong>
     <ul>${r.violations.map(v => `<li>${esc(v)}</li>`).join('')}</ul>
     <div class="row small">${r.earliest && r.earliest > cart.pickup_date ? `<button class="btn sm" data-act="earliest" data-d="${r.earliest}">Use ${esc(fmtDate(r.earliest))}</button>` : ''}
-      <span class="muted">or a manager can override</span></div></div>` : '';
+      <span class="muted">or a supervisor can override</span></div></div>` : '';
 }
 
 function depositChoice(required, paid) {
@@ -2320,7 +2365,7 @@ function depositChoice(required, paid) {
       title: 'Deposit below the minimum',
       body: `<p>${money(paid)} paid. A deposit of <strong>${money(required)}</strong> (${esc(S.settings.deposit_required_pct)}%) confirms the order.</p>
         <p class="small muted">Saved as a quote, it stays off production until the deposit is paid. You can send the customer a payment link.</p>`,
-      foot: `<button class="btn" data-close>Back</button><button class="btn" data-v="confirm">Confirm anyway (manager)</button><button class="btn primary" data-v="quote">Save as quote</button>`,
+      foot: `<button class="btn" data-close>Back</button><button class="btn" data-v="confirm">Confirm anyway (supervisor)</button><button class="btn primary" data-v="quote">Save as quote</button>`,
       onClose: () => resolve(v),
     });
     m.el.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { v = b.dataset.v; m.close(); } });
@@ -2540,7 +2585,7 @@ views.production = async main => {
       <button class="btn" data-day="-1">‹</button><input type="date" id="pr-date" value="${prodDate}"><button class="btn" data-day="1">›</button>
       <button class="btn" id="pr-print">🖨 Print ${prodDept === 'all' ? 'bake list' : 'this list'}</button>
       <button class="btn" id="pr-bydept">🗂 Print by department</button>
-      <button class="btn" id="pr-bake">➕ Add baked stock</button>
+      ${can('production') ? '<button class="btn" id="pr-bake">➕ Add baked stock</button>' : ''}
       ${cakes.length ? '<button class="btn" id="pr-deco">🎂 Deco tickets</button>' : ''}
       ${showLayers ? '<button class="btn" id="pr-layers">🧁 Layer report</button>' : ''}</div>
     ${d.standing_pending ? `<div class="card notice">🚚 ${d.standing_pending} standing wholesale lines for this day aren't orders yet — they're included below as “standing”.
@@ -2567,7 +2612,7 @@ views.production = async main => {
     const t = e.target.closest('[data-dept]');
     if (t) { prodDept = ['all', 'none'].includes(t.dataset.dept) ? t.dataset.dept : Number(t.dataset.dept); return go(); }
     const ct = !e.target.closest('.voice-note') && e.target.closest('[data-oid]');   // playing a voice note doesn't open the order
-    if (ct) openOrder(Number(ct.dataset.oid), go);
+    if (ct && can(['sell', 'oversee'])) openOrder(Number(ct.dataset.oid), go);   // production and purchasing don't read the shop's bills
   };
   $('#pr-date').onchange = e => { prodDate = e.target.value || todayStr(); go(); };
   $('#pr-gen')?.addEventListener('click', async () => {
@@ -2581,7 +2626,7 @@ views.production = async main => {
     printHtml(sheet(prodDept === 'all' ? 'BAKE LIST' : name.toUpperCase(), { items, cakes }));
   };
   // One page per department that has work today; the decorators' page also gets the layer report.
-  $('#pr-bake').onclick = () => bakeDialog(() => views.production(main));
+  $('#pr-bake')?.addEventListener('click', () => bakeDialog(() => views.production(main)));
   $('#pr-bydept').onclick = () => {
     const pages = tabs.filter(x => x.key !== 'all').map(x => {
       const s = sliceFor(x.key);
@@ -3971,7 +4016,7 @@ let tsRange = null;
 
 views.staff = async (main, [sub = can('admin') ? 'team' : 'time'] = []) => {
   const head = `<div class="toolbar"><h1>Staff</h1><div class="tabs">
-    <a class="tab ${sub === 'team' ? 'active' : ''}" href="#/staff/team">Team</a><a class="tab ${sub === 'time' ? 'active' : ''}" href="#/staff/time">Time sheets</a>
+    <a class="tab ${sub === 'team' ? 'active' : ''}" href="#/staff/team">Team</a>${featureOn('timeclock') ? `<a class="tab ${sub === 'time' ? 'active' : ''}" href="#/staff/time">Time sheets</a>` : ''}
     ${can('admin') ? `<a class="tab ${sub === 'devices' ? 'active' : ''}" href="#/staff/devices">Devices</a>` : ''}</div></div>`;
   return sub === 'time' ? timesheets(main, head) : sub === 'devices' && can('admin') ? devices(main, head) : team(main, head);
 };
@@ -4019,7 +4064,7 @@ async function devices(main, head) {
 async function team(main, head) {
   const staffList = await api('/staff');
   main.innerHTML = `${head}
-    <div class="toolbar"><span class="grow muted small">Everyone signs in on the POS with their own PIN; a manager's PIN approves what someone isn't allowed to do. Admins, managers and wholesale staff can also have a dashboard sign-in. No roles = time clock only.</span>
+    <div class="toolbar"><span class="grow muted small">Everyone signs in on the POS with their own PIN; a supervisor's PIN approves what someone isn't allowed to do. Admins, managers and wholesale staff can also have a dashboard sign-in. No roles = time clock only.</span>
       ${can('admin') ? '<button class="btn primary" id="sf-new">+ Add staff</button>' : ''}</div>
     <div class="card table-wrap" style="padding:0"><table><thead><tr><th>Name</th><th>Roles</th><th>Clock</th><th>Last sign-in</th><th></th></tr></thead><tbody>
       ${staffList.map(u => `<tr class="${u.active ? '' : 'inactive'}" data-uid="${u.id}">
@@ -4053,7 +4098,7 @@ async function editStaff(u, after) {
       <label class="field">${u.id ? 'New PIN (leave empty to keep)' : 'PIN (4–8 digits)'}<input id="se-pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></label>
       ${u.id ? `<label class="check"><input type="checkbox" id="se-active" ${u.active ? 'checked' : ''}> Active</label>` : ''}
       ${S.multi ? `<label class="field">Works at${outletSelect('se-outlet', u.home_outlet, { blank: 'Any outlet' })}<span class="small muted">Managers can still switch.</span></label>` : ''}
-      <div class="field full"><strong>Dashboard sign-in</strong><div class="small muted">For admins, managers and wholesale staff. Billers use the POS only.</div></div>
+      <div class="field full"><strong>Dashboard sign-in</strong><div class="small muted">For the admin, finance, production, purchase and wholesale staff. The shop floor uses the POS only.</div></div>
       <label class="field">Email or mobile number<input id="se-login" value="${esc(u.login || '')}" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
       <label class="field">${u.has_password ? 'New password (leave empty to keep)' : 'Password (8+ characters)'}<input id="se-pass" type="password" autocomplete="new-password"></label>
       ${u.totp_on ? '<label class="check full"><input type="checkbox" id="se-2fa"> Turn off their one-time codes (e.g. a lost phone)</label>' : ''}
@@ -4190,7 +4235,7 @@ views.settings = async main => {
         ${f('default_hsn', 'Default HSN code', 'text', 'maxlength="8"')}${f('deposit_pct', 'Suggested deposit %', 'number', 'min="0" max="100"')}
         ${f('deposit_required_pct', 'Deposit needed to confirm %', 'number', 'min="0" max="100"')}
         <label class="field">GST split<select name="gst_split"><option value="cgst_sgst" ${s.gst_split !== 'igst' ? 'selected' : ''}>CGST + SGST (same state)</option><option value="igst" ${s.gst_split === 'igst' ? 'selected' : ''}>IGST (other state)</option></select></label></div>
-        <p class="small muted">Orders paid below the “needed” deposit are kept as quotes — off production — until paid or confirmed by a manager. Set 0 to confirm every order.</p>
+        <p class="small muted">Orders paid below the “needed” deposit are kept as quotes — off production — until paid or confirmed by a supervisor. Set 0 to confirm every order.</p>
         <h2 style="margin-top:16px">Loyalty</h2><div class="form">
         <label class="check full"><input type="checkbox" name="loyalty_enabled" ${s.loyalty_enabled === '1' ? 'checked' : ''}> Loyalty program on</label>
         ${f('loyalty_spend_per_point', `Spend ${esc(s.currency)} per 1 point`, 'number', 'min="1"')}
@@ -4206,13 +4251,17 @@ views.settings = async main => {
         <p class="small muted">The till can give only these discounts. Turn a code off to stop it; past bills keep it.</p>
         <h2 style="margin-top:16px">Complimentary bills</h2><div class="form">
         ${f('comp_daily_limit', `Daily limit per outlet (${esc(s.currency)}, 0 = no limit)`, 'number', 'min="0" step="1"')}</div>
-        <p class="small muted">Each complimentary bill needs a reason and a manager's PIN. Over the limit, only the owner's PIN approves it.</p></div>
+        <p class="small muted">Each complimentary bill needs a reason and a supervisor's PIN. Over the limit, only the owner's PIN approves it.</p></div>
       <div class="card"><h2>Live kitchen (KOT)</h2>
         ${counters.length ? `<table class="small"><thead><tr><th>Counter</th><th>Makes</th><th>Status</th><th></th></tr></thead><tbody>
           ${counters.map(c => `<tr data-kcid="${c.id}"><td><strong>${esc(c.name)}</strong></td><td>${esc(c.categories.join(', ') || '—')}</td>
             <td>${c.active ? '<span class="badge paid">On</span>' : '<span class="badge cancelled">Off</span>'}</td><td class="right"><button class="btn sm" data-kcedit>Edit</button></td></tr>`).join('')}</tbody></table>`
           : '<div class="muted">No counters yet, so no KOTs print.</div>'}
         <div class="spacer"></div><button class="btn sm" id="kc-add">+ New counter</button>
+        <div class="form" style="margin-top:12px"><strong class="full">Features for this bakery</strong>
+          <label class="check full"><input type="checkbox" name="feature_tables" ${s.feature_tables !== '0' ? 'checked' : ''}> Dine-in tables</label>
+          <label class="check full"><input type="checkbox" name="feature_bundles" ${s.feature_bundles !== '0' ? 'checked' : ''}> Bundles</label>
+          <label class="check full"><input type="checkbox" name="feature_timeclock" ${s.feature_timeclock !== '0' ? 'checked' : ''}> Time clock</label></div>
         <div class="form" style="margin-top:12px"><label class="check full"><input type="checkbox" name="kot_auto_print" ${s.kot_auto_print !== '0' ? 'checked' : ''}> Print the bill and its KOTs as soon as a sale is charged</label></div>
         <p class="small muted">Each bill prints one KOT per counter, with only that counter's items and no prices. KOT numbers start at 1 every business day. Tables print a new KOT for each round of new items.</p>
         <p class="small muted">Bill numbers look like 26-27/GN/10/0001: financial year, the outlet's short code (set under Outlets), month, and a number that starts at 0001 each month.</p></div>
@@ -4273,7 +4322,7 @@ views.settings = async main => {
           <div class="field"><span>&nbsp;</span><button class="btn" id="rz-test" type="button">Test connection</button></div></div>
         <p class="small muted">With keys saved, payment links, online-shop orders and portal invoices get a <strong>Pay online</strong> button (UPI, cards, netbanking) and mark themselves paid.
           Create the keys in the Razorpay dashboard → Account &amp; Settings → API keys. Webhook URL: <code>${esc((s.public_url || location.origin).replace(/\/+$/, ''))}/razorpay/webhook</code>, event <code>payment_link.paid</code>.</p>
-        <p class="small muted" style="margin-top:12px">Overrides (order rules, low deposits, unpaid hand-overs) are approved with any manager's own PIN.</p></div>
+        <p class="small muted" style="margin-top:12px">Overrides (order rules, low deposits, unpaid hand-overs) are approved with a supervisor's own PIN.</p></div>
       <div class="card"><h2>Wholesale</h2><div class="form">
         ${f('wholesale_lead_days', 'Create standing orders this many days ahead', 'number', 'min="0" max="14"')}
         ${f('wholesale_lock_time', 'Lock orders at (day before delivery)', 'time')}
@@ -4369,6 +4418,7 @@ views.settings = async main => {
     body.trust_local_network = body.trust_local_network ? '1' : '0';
     body.eod_maker_checker = body.eod_maker_checker ? '1' : '0';
     body.kot_auto_print = body.kot_auto_print ? '1' : '0';
+    for (const f of ['feature_tables', 'feature_bundles', 'feature_timeclock']) body[f] = body[f] ? '1' : '0';
     body.round_off = body.round_off ? '1' : '0';
     body.wa_events = $$('[data-wa]:checked', main).map(i => i.dataset.wa).join(',');
     if (bk?.extra_dir_from_env) delete body.backup_dir;
@@ -4536,12 +4586,12 @@ const INDENT_STATUS = { draft: 'Draft', submitted: 'Sent to kitchen', dispatched
 let kitchenDate = null;
 views.indents = async main => {
   const here = S.outlets.find(o => o.id === S.outletId);
-  if (here?.kind === 'kitchen') return kitchenView(main);
+  if (here?.kind === 'kitchen') { main.innerHTML = '<div class="card empty">The kitchen’s indents are in the dashboard, under Production module → Finished goods.</div>'; return; }
   const list = await api('/indents');
   main.innerHTML = `<div class="toolbar"><h1>Indents · ${esc(here?.name || '')}</h1><span class="grow muted small">${here?.supplied_by ? `Supplied by ${esc(outletName(here.supplied_by))}` : 'Not supplied by a kitchen — set that under Outlets'}</span>
       ${here?.supplied_by ? '<button class="btn primary" id="in-new">+ New indent</button>' : ''}</div>
     <div class="card table-wrap" style="padding:0"><table><thead><tr><th>#</th><th>For</th><th>Slot</th><th>Status</th><th>Items</th><th></th></tr></thead><tbody>
-      ${list.map(i => `<tr data-iid="${i.id}"><td>${i.id}</td><td>${esc(fmtDate(i.date))}</td><td>${esc(i.slot || '')}<div class="small muted">closes ${esc(fmtDateTime(i.cutoff))}</div></td>
+      ${list.map(i => `<tr data-iid="${i.id}"><td>${i.id}</td><td>${esc(fmtDate(i.date))}</td><td>${esc(i.slot || '')}${i.cutoff ? `<div class="small muted">closes ${esc(fmtDateTime(i.cutoff))}</div>` : ''}</td>
         <td><span class="badge ${i.status === 'received' ? 'paid' : i.status === 'cancelled' ? 'cancelled' : 'open'}">${INDENT_STATUS[i.status]}</span>${i.late_ok_by ? ` <span class="small muted">late, OK'd by ${esc(i.late_ok_by)}</span>` : ''}</td>
         <td class="small">${i.items.map(x => `${x.qty_received ?? x.qty_dispatched ?? x.qty_requested}× ${esc(x.name)}`).join(', ')}</td>
         <td class="right nowrap">${['draft', 'submitted'].includes(i.status) ? '<button class="btn sm" data-ed>Edit</button> <button class="btn sm danger" data-cx>Cancel</button>' : ''}${i.status === 'dispatched' ? '<button class="btn sm primary" data-rx>Receive</button>' : ''}</td></tr>`).join('')
@@ -4603,12 +4653,39 @@ function indentQty(i, action, after) {
   };
 }
 
+// R58: finished goods sent without a shop asking; the shop's supervisor counts them in like any indent.
+async function sendFinished(after) {
+  const prods = (await api('/products')).filter(p => p.track_stock && p.kind !== 'bundle');
+  const shops = S.outlets.filter(o => o.active && o.id !== S.outletId && o.kind !== 'kitchen');
+  if (!shops.length) return toast('There is no shop to send to', true);
+  const m = modal({ title: 'Send finished goods', wide: true, body: `<div class="form"><label class="field">To<select id="sf-to">${shops.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join('')}</select></label>
+      <label class="field full">Note<input id="sf-note" maxlength="200"></label></div>
+      <div class="table-wrap" style="max-height:55vh;margin-top:10px"><table><thead><tr><th>Product</th><th class="num">In stock</th><th class="num">Sending</th></tr></thead><tbody>
+      ${prods.map(p => `<tr><td>${esc(p.name)}</td><td class="num">${p.stock}</td><td class="num"><input type="number" min="0" step="1" data-send="${p.id}" style="width:80px"></td></tr>`).join('')}</tbody></table></div>`,
+    foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="sf-go">Send</button>' });
+  $('#sf-go', m.el).onclick = async () => {
+    const items = $$('[data-send]', m.el).map(i => ({ product_id: Number(i.dataset.send), qty: Number(i.value) || 0 })).filter(i => i.qty > 0);
+    try { await api('/kitchen/send', { method: 'POST', body: { to_outlet: Number($('#sf-to', m.el).value), note: $('#sf-note', m.el).value, items } }); m.close(); toast('Sent. The shop counts it on receipt'); after(); } catch (e) { fail(e); }
+  };
+}
+// Production module: indents from the shops and what the kitchen sends. It works from the kitchen, so anyone elsewhere is offered it.
+views.finished = async main => {
+  const kitchens = S.outlets.filter(o => o.active && o.kind === 'kitchen');
+  if (atKitchen() || !kitchens.length) return kitchenView(main);
+  main.innerHTML = `<div class="toolbar"><h1>🏭 Finished goods</h1></div><div class="card notice">This screen works from the kitchen. ${kitchens.map(o => `<button class="btn sm primary" data-kit="${o.id}">Switch to ${esc(o.name)}</button>`).join(' ')}</div>`;
+  main.onclick = async e => {
+    const b = e.target.closest('[data-kit]');
+    if (!b) return;
+    try { await api('/auth/outlet', { method: 'POST', body: { outlet_id: Number(b.dataset.kit) } }); location.reload(); } catch (er) { fail(er); }
+  };
+};
 async function kitchenView(main) {
   kitchenDate = kitchenDate || addDays(todayStr(), 1);
   const d = await api(`/kitchen/indents?date=${kitchenDate}`);
   const bySlot = new Map();
   for (const i of d.indents) (bySlot.get(i.slot || 'No slot') || bySlot.set(i.slot || 'No slot', []).get(i.slot || 'No slot')).push(i);
-  main.innerHTML = `<div class="toolbar"><h1>🏭 Kitchen indents</h1><input type="date" id="kv-date" value="${kitchenDate}"><span class="grow"></span><a class="btn" href="#/production">Production list</a></div>
+  main.innerHTML = `<div class="toolbar"><h1>🏭 Kitchen indents</h1><input type="date" id="kv-date" value="${kitchenDate}"><span class="grow"></span><a class="btn" href="#/production">Bake list</a>
+      ${can('production') ? '<button class="btn" id="kv-bake">➕ Add baked stock</button><button class="btn primary" id="kv-send">🚛 Send without an indent</button>' : ''}</div>
     <div class="grid g2">
       <div class="card"><h2>To make for ${esc(fmtDate(kitchenDate))}</h2>${d.totals.length ? `<table class="small"><thead><tr><th>Product</th><th class="num">Asked</th><th class="num">Sent</th></tr></thead><tbody>
         ${d.totals.map(t => `<tr><td>${esc(t.name)}</td><td class="num"><strong>${t.requested}</strong></td><td class="num">${t.dispatched || ''}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No indents for this day yet.</p>'}</div>
@@ -4616,10 +4693,12 @@ async function kitchenView(main) {
         ${list.map(i => `<div class="row" data-iid="${i.id}" style="justify-content:space-between;border-top:1px solid var(--line);padding:8px 0">
           <div><strong>${esc(i.outlet)}</strong> <span class="badge ${i.status === 'received' ? 'paid' : 'open'}">${INDENT_STATUS[i.status]}</span>
             <div class="small muted">${i.items.map(x => `${x.qty_dispatched ?? x.qty_requested}× ${esc(x.name)}${x.qty_received != null && x.qty_received !== x.qty_dispatched ? ` (got ${x.qty_received})` : ''}`).join(', ')}</div></div>
-          ${i.status === 'submitted' ? '<button class="btn sm primary" data-dx>Dispatch</button>' : ''}</div>`).join('')}</div>`).join('') || '<div class="card empty">Nothing to dispatch.</div>'}</div>
+          ${i.status === 'submitted' && can('production') ? '<button class="btn sm primary" data-dx>Dispatch</button>' : ''}</div>`).join('')}</div>`).join('') || '<div class="card empty">Nothing to dispatch.</div>'}</div>
     </div>`;
   const go = () => kitchenView(main);
   $('#kv-date').onchange = e => { kitchenDate = e.target.value; go(); };
+  $('#kv-bake')?.addEventListener('click', () => bakeDialog(go));
+  $('#kv-send')?.addEventListener('click', () => sendFinished(go));
   main.onclick = e => { const b = e.target.closest('[data-dx]'); if (b) indentQty(d.indents.find(x => x.id === Number(b.closest('[data-iid]').dataset.iid)), 'dispatch', go); };
 }
 
@@ -4635,13 +4714,13 @@ async function refreshDay() {
       ${has('day.start') ? '<a class="btn sm primary" href="#/sod">Start of Day</a>' : ''}`);
   } else if (d.mode === 'unclosed') {
     el.innerHTML = bar('blocked', `🌙 <strong>${esc(fmtDate(day.date))} hasn't been closed.</strong> <span class="grow">${day.status === 'closing'
-      ? `${esc(day.prepared_by)} prepared it — a manager must approve it before anything can be sold.` : 'Nothing can be sold until its End of Day is done.'}</span>
+      ? `${esc(day.prepared_by)} prepared it — finance must approve it before anything can be sold.` : 'Nothing can be sold until its End of Day is done.'}</span>
       ${can('sell') ? '<a class="btn sm primary" href="#/eod">End of Day</a>' : ''}`);
   } else if (d.mode === 'late') {
     const lateTxt = d.late?.count ? ` ${d.late.count} late payment${d.late.count > 1 ? 's' : ''} so far (${money(d.late.total)}).` : '';
     el.innerHTML = bar('late', day.status === 'closing'
-      ? `⏳ <strong>End of Day prepared by ${esc(day.prepared_by)}</strong> <span class="grow">— waiting for a manager. Sales now are late sales.${lateTxt}</span>
-         ${can('manage') ? '<a class="btn sm primary" href="#/eod">Review &amp; approve</a>' : ''}`
+      ? `⏳ <strong>End of Day prepared by ${esc(day.prepared_by)}</strong> <span class="grow">— waiting for finance. Sales now are late sales.${lateTxt}</span>
+         ${can('oversee') ? '<a class="btn sm primary" href="#/eod">Review &amp; approve</a>' : ''}`
       : `🌙 <strong>Day closed</strong> by ${esc(day.closed_by)} at ${esc(timeOf(day.closed_at))}. <span class="grow">Sales now are recorded as late sales of ${esc(fmtDate(day.date))}.${lateTxt}</span>`);
   } else el.innerHTML = '';
 }
@@ -4715,10 +4794,10 @@ async function eodWizard(main) {
   main.innerHTML = `
     <div class="toolbar"><h1>🌙 End of Day · ${esc(fmtDate(d.date))}${S.multi ? ` · ${esc(outletName(S.outletId))}` : ''}</h1><span class="grow muted small">Opened by ${esc(d.opened_by || '—')} at ${esc(timeOf(d.opened_at))}</span>
       <a class="btn" href="#/eod/history">Past days</a></div>
-    ${d.status === 'open' && sh.maker_checker ? '<p class="small muted">You prepare the close; a different manager then approves it with their PIN.</p>' : ''}
+    ${d.status === 'open' && sh.maker_checker ? '<p class="small muted">You count and prepare the close; finance then approves it with their PIN.</p>' : ''}
 
     <div class="card eod-step"><h2>1. Orders still due ${state(!sh.due.length)}</h2>
-      ${sh.due.length ? `<p class="small muted">Hand each one over, move it to another day, or mark a no-show (keeps the deposit; needs a manager).</p>
+      ${sh.due.length ? `<p class="small muted">Hand each one over, move it to another day, or mark a no-show (keeps the deposit; needs a supervisor).</p>
         <table><thead><tr><th>Order</th><th>Customer</th><th>Due</th><th>Items</th><th class="num">Balance</th><th></th></tr></thead><tbody>
         ${sh.due.map(o => `<tr data-oid="${o.id}"><td>#${o.id} ${badge(o.status)}</td><td>${esc(o.customer_name || '')}<div class="small muted">${esc(o.customer_phone || '')}</div></td>
           <td>${esc(fmtDate(o.pickup_date))} ${esc(o.pickup_window || '')}</td><td class="small">${esc(o.summary || '')}</td><td class="num">${money(balanceOf(o))}</td>
@@ -4772,7 +4851,7 @@ async function eodWizard(main) {
       </div>
     </div>
 
-    <div class="card eod-step"><label class="field full">Notes for the manager<textarea data-k="note" rows="2" placeholder="Anything unusual today">${esc(dr.note)}</textarea></label></div>
+    <div class="card eod-step"><label class="field full">Notes for finance<textarea data-k="note" rows="2" placeholder="Anything unusual today">${esc(dr.note)}</textarea></label></div>
     <div class="toolbar"><span class="grow muted small" id="eo-msg"></span><button class="btn primary big" id="eo-submit">Submit for approval</button></div>`;
 
   const go = () => eodWizard(main);
@@ -4797,7 +4876,7 @@ async function eodWizard(main) {
     }
     if ($('#lf-state', main)) $('#lf-state', main).innerHTML = state(lfOk);
     const todo = [sh.due.length && 'orders still due', sh.drawer_open && 'the cash drawer', !rcOk && 'the UPI / card check', !lfOk && 'the leftovers count'].filter(Boolean);
-    $('#eo-msg', main).textContent = todo.length ? `Still to do: ${todo.join(', ')}.` : 'Everything is done — submit it for a manager to approve.';
+    $('#eo-msg', main).textContent = todo.length ? `Still to do: ${todo.join(', ')}.` : 'Everything is done — submit it for finance to approve.';
   };
   main.oninput = main.onchange = e => {
     const t = e.target;
@@ -4833,7 +4912,7 @@ async function eodWizard(main) {
           leftovers: sh.products.map(p => { const l = leftOf(p); return { product_id: p.id, counted: l.counted, waste: n(l.waste) || 0, waste_reason: l.reason, staff: n(l.staff) || 0 }; }) };
         await api('/day/eod/prepare', { method: 'POST', body });
         eodDraft = { left: {} };
-        toast('Submitted — a manager can now approve the End of Day');
+        toast('Submitted — finance can now approve the End of Day');
         await refreshDay();
         return views.eod(main);
       }
@@ -4849,7 +4928,7 @@ async function eodReview(main, day) {
     <div class="toolbar"><h1>🌙 End of Day · ${esc(fmtDate(day.date))}</h1><span class="badge">Waiting for approval</span><span class="grow"></span>
       <a class="btn" href="#/eod/history">Past days</a></div>
     <div class="card notice"><div class="grow">Prepared by <strong>${esc(day.prepared_by)}</strong> at ${esc(timeOf(day.prepared_at))}.
-      ${mc ? `A manager other than ${esc(day.prepared_by)} must approve it.` : 'A manager approves it with their PIN.'} Sales made now are recorded as late sales.</div>
+      ${mc ? `Someone from finance other than ${esc(day.prepared_by)} must approve it.` : 'Finance approves it with their PIN.'} Sales made now are recorded as late sales.</div>
       <button class="btn danger" id="rv-back">Send back</button><button class="btn primary" id="rv-ok">Approve &amp; close the day</button></div>
     <div class="spacer"></div>
     ${reportBodyHtml(rep)}`;
@@ -4863,7 +4942,7 @@ async function eodReview(main, day) {
   $('#rv-ok').onclick = () => {
     const m = modal({ title: 'Approve the End of Day',
       body: `<p>Approving closes ${esc(fmtDate(day.date))}: stock counts and waste are applied, everyone still clocked in is clocked out, and a backup is taken.</p>
-        <label class="field">Approving manager's PIN<input id="ap-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8"></label><div id="ap-err" class="small err-text"></div>`,
+        <label class="field">Approver's PIN<input id="ap-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8"></label><div id="ap-err" class="small err-text"></div>`,
       foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="ap-go">Approve</button>' });
     const goApprove = async () => {
       try {
@@ -4978,7 +5057,7 @@ views.home = async main => {
   const alerts = [];
   for (const o of d.outlets) {
     if (o.mode === 'unclosed') alerts.push(['due', `🌙 ${esc(o.name)}: ${esc(fmtDate(o.day.date))} hasn't been closed — nothing can be sold there until it is.`]);
-    else if (o.day?.status === 'closing') alerts.push(['open', `⏳ ${esc(o.name)}: End of Day prepared by ${esc(o.day.prepared_by)}, waiting for a manager's approval.`]);
+    else if (o.day?.status === 'closing') alerts.push(['open', `⏳ ${esc(o.name)}: End of Day prepared by ${esc(o.day.prepared_by)}, waiting for finance's approval.`]);
     if (o.expiring > 0) alerts.push(['due', `⚠ ${esc(o.name)}: ${o.expiring} item${o.expiring === 1 ? '' : 's'} at or past best-before.`]);
     if (o.low_stock > 0) alerts.push(['low', `📦 ${esc(o.name)}: ${o.low_stock} product${o.low_stock === 1 ? '' : 's'} low on stock.`]);
     if (o.indents > 0) alerts.push(['open', o.kind === 'kitchen' ? `🚛 ${esc(o.name)}: ${o.indents} indent${o.indents === 1 ? '' : 's'} to dispatch.` : `🚛 ${esc(o.name)}: ${o.indents} indent${o.indents === 1 ? '' : 's'} on the way, not yet received.`]);
@@ -5024,7 +5103,7 @@ views.stock = async main => {
   const prods = (await api('/products')).filter(p => p.track_stock && p.kind !== 'bundle');
   main.innerHTML = `
     <div class="toolbar"><h1>Stock${S.multi ? ` · ${esc(outletName(S.outletId))}` : ''}</h1><span class="grow"></span>
-      <input id="st-q" placeholder="Search" style="max-width:220px"><button class="btn primary" id="st-bake">+ Add baked stock</button></div>
+      <input id="st-q" placeholder="Search" style="max-width:220px"></div>
     <div class="card table-wrap" style="padding:0"><table><thead><tr><th>Product</th><th>Category</th><th class="num">In stock</th><th></th></tr></thead><tbody>
       ${prods.map(p => `<tr data-pid="${p.id}" data-name="${esc(p.name.toLowerCase())}"><td><strong>${esc(p.name)}</strong></td><td class="muted">${esc(p.category)}</td>
         <td class="num"><span class="${p.stock <= p.low_stock ? 'badge low' : ''}">${p.stock}</span> ${expiryBadge(p)}</td>
@@ -5032,7 +5111,6 @@ views.stock = async main => {
     </tbody></table></div>
     <p class="small muted">Waste needs a reason. A physical count sets the total; the difference is recorded. Everything appears in the Wastage and Stock movements reports.</p>`;
   const go = () => views.stock(main);
-  $('#st-bake').onclick = () => bakeDialog(go);
   $('#st-q').oninput = e => { const q = e.target.value.trim().toLowerCase(); $$('tr[data-pid]', main).forEach(r => { r.hidden = q && !r.dataset.name.includes(q); }); };
   main.onclick = e => {
     const b = e.target.closest('[data-stock]');
@@ -5720,7 +5798,7 @@ views.expenses = async main => {
     <div class="spacer"></div>
     <div class="card table-wrap">${rows.length ? `<table><thead><tr><th>When</th><th>Category</th><th>Paid to</th><th>By</th><th class="num">Amount</th><th>Note</th><th>Recorded by</th><th></th></tr></thead><tbody>
       ${rows.map(r => `<tr><td>${esc(fmtDateTime(r.created_at))}</td><td>${esc(r.category)}</td><td>${esc(r.paid_to || '')}</td><td>${esc(PAY_NAME[r.method] || r.method)}</td><td class="num">${money(r.amount)}</td>
-        <td>${esc(r.note || '')}</td><td>${esc(r.created_by || '')}</td><td class="right">${can('manage') ? `<button class="btn sm danger" data-exdel="${r.id}">✕</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No expenses in this period.</div>'}</div>
+        <td>${esc(r.note || '')}</td><td>${esc(r.created_by || '')}</td><td class="right">${can('approve') ? `<button class="btn sm danger" data-exdel="${r.id}">✕</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No expenses in this period.</div>'}</div>
     <p class="small muted">A cash expense comes out of the open drawer (paid out) and shows on the Z report.</p>`;
   const go = () => views.expenses(main);
   $('#ex-from').onchange = e => { expState.from = e.target.value; go(); };
@@ -5759,7 +5837,7 @@ views.giftcards = async main => {
       ${cards.map(g => `<tr><td><strong>${esc(g.code)}</strong></td><td>${esc(g.name || '')} <span class="muted small">${esc(g.phone || '')}</span></td><td>${esc(fmtDate(g.created_at.slice(0, 10)))}</td>
         <td class="num">${money(g.initial)}</td><td class="num">${money(g.balance)}</td><td>${esc(g.expires_on ? fmtDate(g.expires_on) : '')}</td>
         <td>${!g.active ? '<span class="badge cancelled">Blocked</span>' : g.expires_on && g.expires_on < todayStr() ? '<span class="badge due">Expired</span>' : g.balance > 0 ? '<span class="badge paid">Live</span>' : '<span class="badge">Used up</span>'}</td>
-        <td class="right">${can('manage') ? `<button class="btn sm" data-gcact="${g.id}" data-on="${g.active ? 0 : 1}">${g.active ? 'Block' : 'Unblock'}</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No gift cards sold yet.</div>'}</div>`;
+        <td class="right">${can('approve') ? `<button class="btn sm" data-gcact="${g.id}" data-on="${g.active ? 0 : 1}">${g.active ? 'Block' : 'Unblock'}</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No gift cards sold yet.</div>'}</div>`;
   const go = () => views.giftcards(main);
   main.onclick = async e => {
     const b = e.target.closest('[data-gcact]');
@@ -5818,9 +5896,10 @@ function matLines(el, mats, cols, init = []) {
 }
 views.inventory = async (main, [tab] = []) => {
   if (tab) invTab = tab;
+  const canBuy = can('purchase'), canMake = can('production'), canPay = can('finance'), canCount = can('materials');
   const [mats, sups] = await Promise.all([api('/inv/materials'), api('/inv/suppliers')]);
-  const tabs = [['stock', '🧺 Stock'], ['recipes', '🥣 Recipes'], ['purchases', '🛒 Purchases'], ['pos', '📝 Purchase orders'], ['suppliers', '🏭 Suppliers'], ...(S.multi ? [['transfers', '🚛 Transfers']] : [])];
-  main.innerHTML = `<div class="toolbar"><h1>Inventory</h1><div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${invTab === k ? 'active' : ''}" data-itab="${k}">${l}</button>`).join('')}</div></div><div id="inv-body"></div>`;
+  const tabs = [['stock', '🧺 Stock'], ['indents', '📋 Material indents'], ['pos', '📝 Purchase orders'], ['purchases', '🛒 Purchases'], ['suppliers', '🏭 Suppliers'], ['recipes', '🥣 Recipes'], ...(S.multi ? [['transfers', '🚛 Transfers']] : [])];
+  main.innerHTML = `<div class="toolbar"><h1>Stores &amp; purchasing</h1>${!canBuy && !canMake && !canPay ? '<span class="small muted">View only. Purchase orders are yours to approve.</span>' : ''}<div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${invTab === k ? 'active' : ''}" data-itab="${k}">${l}</button>`).join('')}</div></div><div id="inv-body"></div>`;
   $$('[data-itab]', main).forEach(b => b.onclick = () => { invTab = b.dataset.itab; views.inventory(main); });
   const go = () => views.inventory(main);
   const body = $('#inv-body', main);
@@ -5840,10 +5919,10 @@ views.inventory = async (main, [tab] = []) => {
         ${mt ? `<label class="check"><input type="checkbox" id="mt-on" ${mt.active ? 'checked' : ''}> In use</label>` : `<label class="field">Opening stock<input id="mt-open" type="number" min="0" step="any"></label>
         <label class="field">Price per unit<input id="mt-cost" type="number" min="0" step="any"></label>`}</div>
         ${mt ? `<h3 style="margin-top:12px">Recent movements</h3><div id="mt-moves" class="small muted">Loading…</div>` : ''}`,
-      foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="mt-save">Save</button>', wide: !!mt,
+      foot: `<button class="btn" data-close>${canBuy ? 'Cancel' : 'Close'}</button>${canBuy ? '<button class="btn primary" id="mt-save">Save</button>' : ''}`, wide: !!mt,
     });
     if (mt) api(`/inv/materials/${mt.id}/moves`).then(ms => { $('#mt-moves', m.el).innerHTML = ms.length ? `<table><tbody>${ms.slice(0, 40).map(x => `<tr><td>${esc(fmtDateTime(x.created_at))}</td><td>${esc(x.kind.replace('_', ' '))}</td><td class="num">${x.qty > 0 ? '+' : ''}${fmtQty(x.qty)}</td><td>${esc(x.note || '')}</td><td>${esc(x.created_by || '')}</td></tr>`).join('')}</tbody></table>` : 'None yet'; }).catch(() => {});
-    $('#mt-save', m.el).onclick = async () => {
+    if (canBuy) $('#mt-save', m.el).onclick = async () => {
       const b = { name: $('#mt-name', m.el).value, unit: $('#mt-unit', m.el).value, category: $('#mt-cat', m.el).value, kind: $('#mt-kind', m.el).value, min_level: Number($('#mt-min', m.el).value) || 0,
         gst_rate: $('#mt-gst', m.el).value === '' ? null : Number($('#mt-gst', m.el).value), hsn: $('#mt-hsn', m.el).value,
         ...(mt ? { active: $('#mt-on', m.el).checked } : { opening: Number($('#mt-open', m.el).value) || 0, cost: Number($('#mt-cost', m.el).value) || 0 }) };
@@ -5899,8 +5978,8 @@ views.inventory = async (main, [tab] = []) => {
         <label class="field">Bill no.<input id="pu-no" maxlength="40"></label><label class="field">Bill date<input id="pu-date" type="date" value="${todayStr()}" max="${todayStr()}"></label>
         <label class="field">Pay by<input id="pu-due" type="date"></label></div>
         <div id="pu-lines"></div>
-        <div class="form" style="margin-top:10px"><label class="field">Paid now<input id="pu-paid" type="number" min="0" step="0.01" value="0"></label>
-          <label class="field">Paid by<select id="pu-pm">${['cash', 'upi', 'bank', 'cheque', 'card', 'other'].map(x => `<option value="${x}">${PAY_NAME[x]}</option>`).join('')}</select></label>
+        <div class="form" style="margin-top:10px"><label class="field" ${canPay ? '' : 'style="display:none"'}>Paid now<input id="pu-paid" type="number" min="0" step="0.01" value="0"></label>
+          <label class="field" ${canPay ? '' : 'style="display:none"'}>Paid by<select id="pu-pm">${['cash', 'upi', 'bank', 'cheque', 'card', 'other'].map(x => `<option value="${x}">${PAY_NAME[x]}</option>`).join('')}</select></label>
           <label class="field full">Notes<input id="pu-notes" maxlength="300"></label></div>
         <p class="small muted">The stock goes up and each material's average price is updated. A cash payment comes out of the drawer.</p>`,
       foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="pu-go">Save bill</button>',
@@ -5933,16 +6012,18 @@ views.inventory = async (main, [tab] = []) => {
   if (invTab === 'stock') {
     const value = mats.reduce((s, x) => s + (x.active ? x.value : 0), 0), low = mats.filter(x => x.active && x.qty < x.min_level);
     body.innerHTML = `<div class="toolbar"><span class="grow"><strong>${money(value)}</strong> in stock${low.length ? ` · <span class="bad">${low.length} below minimum</span>` : ''}</span>
-        <button class="btn" id="iv-count">📋 Stock count</button><button class="btn" id="iv-waste">🗑 Wastage</button><button class="btn" id="iv-adj">± Adjust</button>
-        ${mats.some(x => x.kind === 'semi') ? '<button class="btn" id="iv-make">🥣 Make</button>' : ''}<button class="btn primary" id="iv-new">+ Material</button></div>
+        ${canCount ? '<button class="btn" id="iv-count">📋 Stock count</button><button class="btn" id="iv-waste">🗑 Wastage</button><button class="btn" id="iv-adj">± Adjust</button>' : ''}
+        ${canMake && mats.some(x => x.kind === 'semi') ? '<button class="btn" id="iv-make">🥣 Make</button>' : ''}${canBuy ? '<button class="btn primary" id="iv-new">+ Material</button>' : ''}</div>
       <div class="card table-wrap">${mats.length ? `<table><thead><tr><th>Material</th><th>Category</th><th>Type</th><th class="num">In stock</th><th class="num">Minimum</th><th class="num">Average price</th><th class="num">Value</th><th></th></tr></thead><tbody>
         ${mats.map(x => `<tr class="click ${x.active ? '' : 'muted'}" data-mat="${x.id}"><td><strong>${esc(x.name)}</strong></td><td>${esc(x.category || '')}</td><td>${x.kind === 'semi' ? 'Semi-finished' : 'Raw'}</td>
           <td class="num">${fmtQty(x.qty)} ${esc(x.unit)}</td><td class="num">${fmtQty(x.min_level)}</td><td class="num">${money(x.cost)}</td><td class="num">${money(x.value)}</td>
           <td>${x.qty <= 0 ? '<span class="badge due">Out</span>' : x.qty < x.min_level ? '<span class="badge open">Low</span>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Add your raw materials (flour, butter, sugar…) to start.</div>'}</div>`;
-    $('#iv-new').onclick = () => editMaterial(null);
-    $('#iv-count').onclick = () => stockEntryModal('count');
-    $('#iv-waste').onclick = () => stockEntryModal('waste');
-    $('#iv-adj').onclick = () => stockEntryModal('adjust');
+    if (canBuy) $('#iv-new').onclick = () => editMaterial(null);
+    if (canCount) {
+      $('#iv-count').onclick = () => stockEntryModal('count');
+      $('#iv-waste').onclick = () => stockEntryModal('waste');
+      $('#iv-adj').onclick = () => stockEntryModal('adjust');
+    }
     $('#iv-make')?.addEventListener('click', () => {
       const semis = mats.filter(x => x.kind === 'semi' && x.has_recipe);
       if (!semis.length) return toast('Give a semi-finished material a recipe first (Recipes tab)', true);
@@ -5955,22 +6036,22 @@ views.inventory = async (main, [tab] = []) => {
   } else if (invTab === 'recipes') {
     const rs = await api('/inv/recipes');
     const items = rs.filter(r => r.product_id), semi = rs.filter(r => r.material_id);
-    body.innerHTML = `<div class="toolbar"><span class="grow small muted">Recipe cost uses each material's current average price.</span><button class="btn" id="rc-semi">+ Semi-finished recipe</button><button class="btn primary" id="rc-new">+ Item recipe</button></div>
+    body.innerHTML = `<div class="toolbar"><span class="grow small muted">Recipe cost uses each material's current average price.</span>${canMake ? `<button class="btn" id="rc-semi">+ Semi-finished recipe</button><button class="btn primary" id="rc-new">+ Item recipe</button>` : ''}</div>
       <div class="card table-wrap">${items.length ? `<table><thead><tr><th>Item</th><th class="num">Materials</th><th class="num">Cost</th><th class="num">Price</th><th class="num">Food cost %</th></tr></thead><tbody>
         ${items.map(r => `<tr class="click" data-rc="${r.id}"><td><strong>${esc(r.product)}</strong></td><td class="num">${r.items.length}</td><td class="num">${money(r.cost)}</td><td class="num">${money(r.price)}</td>
           <td class="num">${r.price ? `${(r.cost / r.price * 100).toFixed(1)}%` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No item recipes yet.</div>'}</div>
       ${semi.length ? `<div class="spacer"></div><div class="card table-wrap"><h3>Semi-finished</h3><table><thead><tr><th>Makes</th><th class="num">Batch</th><th class="num">Cost per unit</th></tr></thead><tbody>
         ${semi.map(r => `<tr class="click" data-rc="${r.id}"><td><strong>${esc(r.material)}</strong></td><td class="num">${fmtQty(r.yield_qty)}</td><td class="num">${money(r.cost)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
-    $('#rc-new').onclick = () => recipeModal(null, false);
-    $('#rc-semi').onclick = () => (mats.some(x => x.kind === 'semi') ? recipeModal(null, true) : toast('Add a semi-finished material on the Stock tab first', true));
-    body.onclick = e => { const r = e.target.closest('[data-rc]'); if (r) recipeModal(rs.find(x => x.id === Number(r.dataset.rc))); };
+    if (canMake) $('#rc-new').onclick = () => recipeModal(null, false);
+    if (canMake) $('#rc-semi').onclick = () => (mats.some(x => x.kind === 'semi') ? recipeModal(null, true) : toast('Add a semi-finished material on the Stock tab first', true));
+    body.onclick = e => { const r = e.target.closest('[data-rc]'); if (r && canMake) recipeModal(rs.find(x => x.id === Number(r.dataset.rc))); };
   } else if (invTab === 'purchases') {
     const list = await api(`/inv/purchases?from=${addDays(todayStr(), -60)}&to=${todayStr()}`);
-    body.innerHTML = `<div class="toolbar"><span class="grow small muted">Last 60 days. Reports → Inventory has every period.</span><button class="btn primary" id="pu-new">+ Purchase bill</button></div>
+    body.innerHTML = `<div class="toolbar"><span class="grow small muted">Last 60 days. Reports → Inventory has every period.</span>${canBuy ? '<button class="btn primary" id="pu-new">+ Purchase bill</button>' : ''}</div>
       <div class="card table-wrap">${list.length ? `<table><thead><tr><th>Date</th><th>Bill</th><th>Supplier</th><th></th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th></tr></thead><tbody>
         ${list.map(p => `<tr class="click" data-pu="${p.id}"><td>${esc(fmtDate(p.bill_date))}</td><td>${esc(p.bill_no || `#${p.id}`)}</td><td>${esc(p.supplier)}</td><td>${p.kind === 'return' ? '<span class="badge cancelled">Return</span>' : ''}</td>
           <td class="num">${money(p.total)}</td><td class="num">${p.kind === 'return' ? '' : money(p.paid)}</td><td class="num">${p.kind === 'return' ? '' : money(round2(p.total - p.paid))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No purchases yet.</div>'}</div>`;
-    $('#pu-new').onclick = () => (sups.length ? purchaseModal(null) : toast('Add a supplier first', true));
+    if (canBuy) $('#pu-new').onclick = () => (sups.length ? purchaseModal(null) : toast('Add a supplier first', true));
     body.onclick = async e => {
       const r = e.target.closest('[data-pu]');
       if (!r) return;
@@ -5982,7 +6063,7 @@ views.inventory = async (main, [tab] = []) => {
           ${p.items.map(i => `<tr><td>${esc(i.name)}</td><td class="num">${fmtQty(i.qty)} ${esc(i.unit)}</td><td class="num">${money(i.rate)}</td><td class="num">${money(i.tax)}</td><td class="num">${money(i.amount + i.tax)}</td></tr>`).join('')}</tbody></table>
           <p>Total ${money(p.total)}${p.kind === 'purchase' ? ` · paid ${money(p.paid)} · returned ${money(p.returned)}` : ''}${p.notes ? `<br><span class="muted">${esc(p.notes)}</span>` : ''}</p>
           ${p.kind === 'purchase' ? '<h3>Return items</h3><div id="pr-lines"></div><label class="field full">Reason<input id="pr-notes" maxlength="200"></label>' : ''}`,
-        foot: `<button class="btn" data-close>Close</button>${p.kind === 'purchase' ? `<button class="btn danger" id="pr-go">Return these</button>${p.total - p.paid > 0.009 ? '<button class="btn primary" id="pr-pay">Pay</button>' : ''}` : ''}`,
+        foot: `<button class="btn" data-close>Close</button>${p.kind === 'purchase' ? `${canBuy ? '<button class="btn danger" id="pr-go">Return these</button>' : ''}${canPay && p.total - p.paid > 0.009 ? '<button class="btn primary" id="pr-pay">Pay</button>' : ''}` : ''}`,
       });
       const pmats = mats.filter(x => p.items.some(i => i.material_id === x.id));
       const read = p.kind === 'purchase' ? matLines($('#pr-lines', m.el), pmats, [['qty', 'Qty back']]) : null;
@@ -5993,13 +6074,13 @@ views.inventory = async (main, [tab] = []) => {
     };
   } else if (invTab === 'pos') {
     const pos = await api('/inv/pos');
-    body.innerHTML = `<div class="toolbar"><span class="grow small muted">A PO is raised, approved by a manager (another person), then received as a purchase bill.</span><button class="btn primary" id="po-new">+ Purchase order</button></div>
+    body.innerHTML = `<div class="toolbar"><span class="grow small muted">The purchase manager raises a PO, the owner approves it, and it is received as a purchase bill.</span>${canBuy ? '<button class="btn primary" id="po-new">+ Purchase order</button>' : ''}</div>
       <div class="card table-wrap">${pos.length ? `<table><thead><tr><th>PO</th><th>Date</th><th>Supplier</th><th>Status</th><th>Raised by</th><th>Approved by</th><th class="num">Value</th><th></th></tr></thead><tbody>
         ${pos.map(p => `<tr data-po="${p.id}"><td>PO-${p.id}</td><td>${esc(fmtDate(p.created_at.slice(0, 10)))}</td><td>${esc(p.supplier)}</td><td><span class="badge ${PO_S[p.status][1]}">${PO_S[p.status][0]}</span></td>
           <td>${esc(p.raised_by || '')}</td><td>${esc(p.approved_by || '')}</td><td class="num">${money(p.value)}</td>
-          <td class="right nowrap">${p.status === 'raised' ? '<button class="btn sm primary" data-poa="approve">Approve</button> ' : ''}${['approved', 'partial'].includes(p.status) ? '<button class="btn sm primary" data-poa="receive">Receive</button> ' : ''}
-            ${['raised', 'approved'].includes(p.status) ? '<button class="btn sm danger" data-poa="cancel">✕</button>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No purchase orders yet.</div>'}</div>`;
-    $('#po-new').onclick = () => {
+          <td class="right nowrap">${p.status === 'raised' && can('po_approve') ? '<button class="btn sm primary" data-poa="approve">Approve</button> <button class="btn sm danger" data-poa="reject">Reject</button> ' : ''}${canBuy && ['approved', 'partial'].includes(p.status) ? '<button class="btn sm primary" data-poa="receive">Receive</button> ' : ''}
+            ${canBuy && ['raised', 'approved'].includes(p.status) ? '<button class="btn sm danger" data-poa="cancel">✕</button>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No purchase orders yet.</div>'}</div>`;
+    if (canBuy) $('#po-new').onclick = () => {
       if (!sups.length) return toast('Add a supplier first', true);
       const m = modal({ title: 'Purchase order', wide: true, body: `<div class="form"><label class="field">Supplier<select id="po-sup">${supOpts()}</select></label>
           <label class="field">Expected on<input id="po-exp" type="date" min="${todayStr()}"></label><label class="field full">Notes<input id="po-notes" maxlength="300"></label></div><div id="po-lines"></div>`,
@@ -6014,14 +6095,20 @@ views.inventory = async (main, [tab] = []) => {
       if (!b) return;
       const po = pos.find(p => p.id === Number(b.closest('[data-po]').dataset.po));
       if (b.dataset.poa === 'receive') return purchaseModal(po);
+      if (b.dataset.poa === 'reject') {
+        const reason = await askReason(`Reject PO-${po.id}?`, 'Why is it rejected?', 'Reject');
+        if (!reason) return;
+        try { await api(`/inv/pos/${po.id}/reject`, { method: 'POST', body: { reason } }); go(); } catch (er) { fail(er); }
+        return;
+      }
       if (b.dataset.poa === 'cancel' && !(await confirmBox(`Cancel PO-${po.id}?`, 'Cancel PO', true))) return;
       try { await api(`/inv/pos/${po.id}/${b.dataset.poa}`, { method: 'POST' }); go(); } catch (er) { fail(er); }
     };
   } else if (invTab === 'suppliers') {
-    body.innerHTML = `<div class="toolbar"><span class="grow"></span><button class="btn primary" id="su-new">+ Supplier</button></div>
+    body.innerHTML = `<div class="toolbar"><span class="grow"></span>${canBuy ? '<button class="btn primary" id="su-new">+ Supplier</button>' : ''}</div>
       <div class="card table-wrap">${sups.length ? `<table><thead><tr><th>Supplier</th><th>Phone</th><th>GSTIN</th><th class="num">To pay</th><th></th></tr></thead><tbody>
         ${sups.map(s => `<tr data-su="${s.id}" class="${s.active ? '' : 'muted'}"><td><strong>${esc(s.name)}</strong></td><td>${esc(s.phone || '')}</td><td>${esc(s.gstin || '')}</td><td class="num">${money(s.balance)}</td>
-          <td class="right nowrap"><button class="btn sm" data-sua="edit">Edit</button> ${s.balance > 0.009 ? '<button class="btn sm primary" data-sua="pay">Pay</button>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No suppliers yet.</div>'}</div>`;
+          <td class="right nowrap">${canBuy ? '<button class="btn sm" data-sua="edit">Edit</button> ' : ''}${canPay && s.balance > 0.009 ? '<button class="btn sm primary" data-sua="pay">Pay</button>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No suppliers yet.</div>'}</div>`;
     const editSup = s => {
       const m = modal({ title: s ? s.name : 'New supplier', body: `<div class="form"><label class="field">Name *<input id="su-name" maxlength="80" value="${esc(s?.name || '')}"></label>
           <label class="field">Phone<input id="su-phone" maxlength="20" value="${esc(s?.phone || '')}"></label><label class="field">Email<input id="su-email" maxlength="80" value="${esc(s?.email || '')}"></label>
@@ -6036,22 +6123,58 @@ views.inventory = async (main, [tab] = []) => {
         try { await api(s ? `/inv/suppliers/${s.id}` : '/inv/suppliers', { method: s ? 'PUT' : 'POST', body: b }); m.close(); toast('Saved'); go(); } catch (e) { fail(e); }
       };
     };
-    $('#su-new').onclick = () => editSup(null);
+    if (canBuy) $('#su-new').onclick = () => editSup(null);
     body.onclick = e => {
       const b = e.target.closest('[data-sua]');
       if (!b) return;
       const s = sups.find(x => x.id === Number(b.closest('[data-su]').dataset.su));
       if (b.dataset.sua === 'edit') editSup(s); else payModalSup(s, null);
     };
+  } else if (invTab === 'indents') {
+    // R53, R54: the production manager asks; the purchase manager sends against it.
+    const list = await api('/inv/indents');
+    const ST = { open: ['Waiting', 'open'], partial: ['Part sent', 'open'], filled: ['Sent', 'paid'], cancelled: ['Cancelled', 'cancelled'] };
+    body.innerHTML = `<div class="toolbar"><span class="grow small muted">The production manager asks for what production needs; the purchase manager sends it.</span>${canMake ? '<button class="btn primary" id="mi-new">+ Material indent</button>' : ''}</div>
+      <div class="card table-wrap">${list.length ? `<table><thead><tr><th>#</th><th>Date</th><th>For</th><th>Needed on</th><th>Asked by</th><th>Items</th><th>Status</th><th></th></tr></thead><tbody>
+        ${list.map(i => `<tr data-mi="${i.id}"><td>${i.id}</td><td>${esc(fmtDate(i.created_at.slice(0, 10)))}</td><td>${esc(i.outlet || '')}</td><td>${esc(fmtDate(i.needed_on))}</td><td>${esc(i.raised_by || '')}</td>
+          <td class="small">${i.items.map(x => `${fmtQty(x.qty)} ${esc(x.unit)} ${esc(x.name)}${x.qty_sent ? ` (${fmtQty(x.qty_sent)} sent)` : ''}`).join(', ')}${i.notes ? `<div class="muted">${esc(i.notes)}</div>` : ''}</td>
+          <td><span class="badge ${ST[i.status][1]}">${ST[i.status][0]}</span></td>
+          <td class="right nowrap">${canBuy && ['open', 'partial'].includes(i.status) ? '<button class="btn sm primary" data-mia="send">Send</button> ' : ''}${canMake && i.status === 'open' ? '<button class="btn sm danger" data-mia="cancel">✕</button>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No material indents yet.</div>'}</div>`;
+    if (canMake) $('#mi-new').onclick = () => {
+      const m = modal({ title: 'Material indent', wide: true, body: `<div class="form"><label class="field">Needed on<input id="mi-on" type="date" min="${todayStr()}"></label><label class="field full">Notes<input id="mi-notes" maxlength="300"></label></div><div id="mi-lines"></div>`,
+        foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="mi-go">Send to purchasing</button>' });
+      const read = matLines($('#mi-lines', m.el), mats, [['qty', 'Qty']]);
+      $('#mi-go', m.el).onclick = async () => {
+        try { await api('/inv/indents', { method: 'POST', body: { needed_on: $('#mi-on', m.el).value || null, notes: $('#mi-notes', m.el).value, items: read() } }); m.close(); toast('Sent to purchasing'); go(); } catch (e) { fail(e); }
+      };
+    };
+    body.onclick = async e => {
+      const b = e.target.closest('[data-mia]');
+      if (!b) return;
+      const i = list.find(x => x.id === Number(b.closest('[data-mi]').dataset.mi));
+      if (b.dataset.mia === 'cancel') {
+        if (!(await confirmBox(`Cancel indent #${i.id}?`, 'Cancel indent', true))) return;
+        try { await api(`/inv/indents/${i.id}/cancel`, { method: 'POST' }); go(); } catch (er) { fail(er); }
+        return;
+      }
+      const stockOf = id => mats.find(x => x.id === id)?.qty ?? 0;
+      const m = modal({ title: `Send against indent #${i.id}`, wide: true, body: `<table class="small"><thead><tr><th>Material</th><th class="num">Asked</th><th class="num">Sent</th><th class="num">In stock</th><th class="num">Sending</th></tr></thead><tbody>
+          ${i.items.map(x => { const left = r3c(x.qty - x.qty_sent); return `<tr><td>${esc(x.name)}</td><td class="num">${fmtQty(x.qty)} ${esc(x.unit)}</td><td class="num">${fmtQty(x.qty_sent)}</td><td class="num">${fmtQty(stockOf(x.material_id))}</td>
+            <td class="num"><input type="number" min="0" max="${left}" step="any" data-misend="${x.material_id}" value="${left}" style="width:90px"></td></tr>`; }).join('')}</tbody></table>`,
+        foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="ms-go">Send to production</button>' });
+      $('#ms-go', m.el).onclick = async () => {
+        try { await api('/inv/transfers', { method: 'POST', body: { indent_id: i.id, items: $$('[data-misend]', m.el).map(x => ({ material_id: Number(x.dataset.misend), qty: Number(x.value) || 0 })) } }); m.close(); toast('Sent to production'); go(); } catch (er) { fail(er); }
+      };
+    };
   } else if (invTab === 'transfers') {
     const ts = await api('/inv/transfers');
     const ST = { sent: ['On the way', 'open'], received: ['Received', 'paid'], cancelled: ['Cancelled', 'cancelled'] };
-    body.innerHTML = `<div class="toolbar"><span class="grow small muted">Sent at average price; the receiving outlet enters what actually arrived.</span><button class="btn primary" id="tr-new">+ Send materials</button></div>
+    body.innerHTML = `<div class="toolbar"><span class="grow small muted">Sent at average price; the receiving outlet enters what actually arrived.</span>${canBuy ? '<button class="btn primary" id="tr-new">+ Send materials</button>' : ''}</div>
       <div class="card table-wrap">${ts.length ? `<table><thead><tr><th>#</th><th>Sent</th><th>From → to</th><th>Items</th><th class="num">Value</th><th>Status</th><th></th></tr></thead><tbody>
         ${ts.map(x => `<tr data-tr="${x.id}"><td>${x.id}</td><td>${esc(fmtDateTime(x.sent_at))}</td><td>${esc(x.from_name)} → ${esc(x.to_name)}</td><td class="small">${x.items.map(i => `${fmtQty(i.qty_sent)} ${esc(i.unit)} ${esc(i.name)}`).join(', ')}</td>
           <td class="num">${money(x.value)}</td><td><span class="badge ${ST[x.status][1]}">${ST[x.status][0]}</span></td>
-          <td class="right nowrap">${x.status === 'sent' && x.to_outlet === S.outletId ? '<button class="btn sm primary" data-tra="receive">Receive</button> ' : ''}${x.status === 'sent' ? '<button class="btn sm danger" data-tra="cancel">✕</button>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No transfers yet.</div>'}</div>`;
-    $('#tr-new').onclick = () => {
+          <td class="right nowrap">${canCount && x.status === 'sent' && x.to_outlet === S.outletId ? '<button class="btn sm primary" data-tra="receive">Receive</button> ' : ''}${canBuy && x.status === 'sent' ? '<button class="btn sm danger" data-tra="cancel">✕</button>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No transfers yet.</div>'}</div>`;
+    if (canBuy) $('#tr-new').onclick = () => {
       const outs = S.outlets.filter(o => o.active && o.id !== S.outletId);
       const m = modal({ title: 'Send materials', wide: true, body: `<div class="form"><label class="field">To<select id="tr-to">${outs.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join('')}</select></label>
           <label class="field full">Notes<input id="tr-notes" maxlength="300"></label></div><div id="tr-lines"></div>`,

@@ -101,11 +101,13 @@ test('Z report shows advances apart from sales and still counts their cash in th
     assert.equal(settled.items.find(i => i.name === 'Synthetic topper').qty, 1);
     assert.equal(settled.paid, 1000);
     assert.equal(settled.pickup_window, '17:00');
-    // A lighter cake than the advance covers: the difference goes back to the guest.
-    const tooLight = await fetch(`${base}/api/cake-orders/${booked.id}/settle`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ weights: [0.5] }) });
-    assert.equal(tooLight.status, 400);
-    const light = await call('POST', `/api/cake-orders/${booked.id}/settle`, { weights: [0.5], refund_method: 'cash' });
-    assert.ok(light.paid <= light.total + 0.001 && light.paid < 1000);
+    // A lighter cake than the advance covers: the difference waits for the cashier to pay it back (R24).
+    const tooLight = await call('POST', `/api/cake-orders/${booked.id}/settle`, { weights: [0.5] });
+    assert.ok(tooLight.refund_due > 0 && tooLight.paid === 1000);
+    await call('POST', '/api/auth/pin', { pin: '5555' });
+    const light = await call('POST', `/api/orders/${booked.id}/refund-out`, { method: 'cash' });
+    assert.ok(light.paid <= light.total + 0.001 && light.paid < 1000 && !light.refund_due);
+    await call('POST', '/api/auth/pin', { pin: '1111' });
 
     // R2, R3: a walk-in bill. The biller can't charge it; "Send to cashier" issues it unpaid, and only this shop's cashier collects it.
     const prod = db.prepare("SELECT id, name, price FROM products WHERE active = 1 AND price > 0 AND kind = 'standard' LIMIT 1").get();
