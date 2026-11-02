@@ -4150,6 +4150,7 @@ function drawerCloseModal(d, after) {
 }
 
 // Z report (closed drawer) or X report (open drawer, mid-shift read).
+const signedMoney = n => `${n > 0 ? '+' : ''}${money(n)}`;
 async function showZ(id, z, autoPrint = false) {
   if (!z) { try { z = await api(`/drawer/sessions/${id}`); } catch (e) { return fail(e); } }
   const closed = !!z.closed_at;
@@ -4157,17 +4158,24 @@ async function showZ(id, z, autoPrint = false) {
     <h3>${esc(S.settings.bakery_name)}</h3><div class="c"><strong>${closed ? 'Z REPORT' : 'X REPORT (drawer still open)'}</strong> · drawer #${z.id}</div><hr>
     <div>Opened ${esc(fmtDateTime(z.opened_at))} · ${esc(z.opened_by || '')}</div>
     ${closed ? `<div>Closed ${esc(fmtDateTime(z.closed_at))} · ${esc(z.closed_by || '')}</div>` : `<div>Read at ${esc(new Date().toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</div>`}<hr>
+    <table><tr><td>Walk-in bills (${z.sales.walkin.n})</td><td class="right">${money(z.sales.walkin.total)}</td></tr>
+      ${z.sales.orders.n ? `<tr><td>Orders handed over (${z.sales.orders.n})</td><td class="right">${money(z.sales.orders.total)}</td></tr>` : ''}
+      ${z.sales.returns.n ? `<tr><td>Returns (${z.sales.returns.n})</td><td class="right">${money(z.sales.returns.total)}</td></tr>` : ''}
+      <tr><td><strong>TOTAL SALES</strong></td><td class="right"><strong>${money(z.sales.total)}</strong></td></tr>
+      <tr><td>&nbsp;GST included</td><td class="right">${money(z.sales.tax)}</td></tr>
+      ${z.sales.day_total != null ? `<tr><td>Whole day, all drawers</td><td class="right">${money(z.sales.day_total)}</td></tr>` : ''}</table><hr>
     <table>${z.by_method.map(b => `<tr><td>${esc(b.method)} (${b.count})</td><td class="right">${money(b.net)}</td></tr>${b.refunded ? `<tr><td>&nbsp;incl. refunds</td><td class="right">−${money(b.refunded)}</td></tr>` : ''}`).join('') || '<tr><td>No payments</td><td></td></tr>'}
       <tr><td><strong>Total taken</strong></td><td class="right"><strong>${money(z.by_method.reduce((s, b) => s + b.net, 0))}</strong></td></tr>
       ${z.advances ? `<tr><td>&nbsp;of which cake-order advances</td><td class="right">${money(z.advances.received)}</td></tr><tr><td>&nbsp;Advances used in orders handed over</td><td class="right">${money(z.advances.adjusted)}</td></tr>` : ''}</table>
     ${z.advances ? '<div class="muted">Advances are not sales: an order counts as a sale when it is handed over and billed.</div>' : ''}<hr>
+    <table><tr><td><strong>${z.sales.difference ? 'DIFFERENCE, taken less sales' : 'No difference, taken equals sales'}</strong></td><td class="right"><strong>${z.sales.difference ? signedMoney(z.sales.difference) : ''}</strong></td></tr>
+      ${z.sales.why.map(x => `<tr><td>&nbsp;${esc(x.label)}</td><td class="right">${signedMoney(x.amount)}</td></tr>`).join('')}</table><hr>
     <table><tr><td>Opening float</td><td class="right">${money(z.cash.float)}</td></tr><tr><td>+ Cash sales</td><td class="right">${money(z.cash.sales)}</td></tr>${z.cash.advances ? `<tr><td>+ Cash advances</td><td class="right">${money(z.cash.advances)}</td></tr>` : ''}
       <tr><td>− Cash refunds</td><td class="right">${money(z.cash.refunds)}</td></tr><tr><td>+ Paid in</td><td class="right">${money(z.cash.paid_in)}</td></tr>
       <tr><td>− Paid out</td><td class="right">${money(z.cash.paid_out)}</td></tr><tr><td><strong>Expected cash</strong></td><td class="right"><strong>${money(z.cash.expected)}</strong></td></tr>
       ${closed ? `<tr><td><strong>Counted</strong></td><td class="right"><strong>${money(z.counted)}</strong></td></tr>
         <tr><td><strong>${z.difference < 0 ? 'SHORT' : z.difference > 0 ? 'OVER' : 'Balanced'}</strong></td><td class="right"><strong>${z.difference ? money(Math.abs(z.difference)) : ''}</strong></td></tr>` : ''}</table>
     ${z.movements.length ? `<hr>${z.movements.map(mv => `<div>${mv.kind === 'paid_in' ? 'IN ' : 'OUT'} ${money(mv.amount)} · ${esc(mv.reason)} (${esc(mv.created_by || '')})</div>`).join('')}` : ''}
-    <hr><div>Transactions: ${z.transactions} · Walk-in tax: ${money(z.tax)}</div>
     ${z.counts ? `<hr>${DENOMS.filter(n => z.counts[n]).map(n => `<div>₹${n} × ${z.counts[n]} = ${money(n * z.counts[n])}</div>`).join('')}${z.counts.coins ? `<div>Coins ${money(z.counts.coins)}</div>` : ''}` : ''}
     ${z.notes ? `<hr><div>Note: ${esc(z.notes)}</div>` : ''}
     <hr><div class="c">Signed: ____________________</div></div>`;

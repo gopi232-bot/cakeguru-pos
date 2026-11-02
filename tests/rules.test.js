@@ -647,6 +647,24 @@ test('R39 the cashier reads their own shop\'s reports; a biller does not', async
   assert.equal((await kavya.call('GET', '/api/report?kind=summary&range=today')).status, 403, 'not the back-office reports');
   assert.equal((await kavya.call('GET', '/api/report.xlsx?kind=cash_day&range=today')).status === 200, false, 'no downloads');
 });
+test('R31 the Z report shows total sales, and the difference from the money taken adds up', async () => {
+  const start = await zReport();
+  const bill = await paidBill();
+  const due = await dueBill('Z Due');
+  const advance = await book();
+  await collect(advance.id, advance.advance_due);
+  const z = await zReport();
+  assert.equal(round(z.sales.total - start.sales.total), round(bill.total + due.total), 'a due bill is a sale; an advance is not');
+  assert.equal(z.sales.walkin.n - start.sales.walkin.n, 2);
+  assert.equal(z.sales.taken, round(z.by_method.reduce((a, m) => a + m.net, 0)));
+  assert.equal(z.sales.difference, round(z.sales.taken - z.sales.total));
+  assert.equal(round(z.sales.why.reduce((a, x) => a + x.amount, 0)), z.sales.difference, 'every rupee of the difference is explained');
+  assert.ok(z.sales.why.some(x => x.label.startsWith('Due bills') && x.amount <= -due.total));
+  assert.ok(z.sales.why.some(x => x.label === 'Advances received' && x.amount >= advance.advance_due));
+  const finance = await financeOnDash();
+  await finance('POST', `/api/due-bills/${due.id}/settle`, { payments: [{ method: 'cash', amount: due.total }] });
+  assert.deepEqual((await zReport()).sales, z.sales, "finance settling later doesn't change the drawer's report");
+});
 test('R36 the cashier changes the payment mode and sees the day\'s payments; the biller does neither', async () => {
   const kavya = await as(KAVYA), ravi = await as(RAVI);
   const bill = await paidBill();

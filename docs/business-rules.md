@@ -60,7 +60,7 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 
 ### Money and reports
 - R30 **(you said)** A sale counts as a sale only on the day its invoice is generated.
-- R31 **(you said)** X and Z reports show advances collected separately from sales; advances are not sales.
+- R31 **(you said)** X and Z reports show advances collected separately from sales; advances are not sales. They also show total sales for the drawer's time (and the whole day if the day had more than one drawer), the money taken, the difference between the two and what makes it up. The cash short or over from the count stays a separate line.
 - R32 **(confirmed)** Expected cash in the drawer includes cash advances and excludes advance refunds paid out.
 - R33 **(confirmed)** Refunds on issued invoices are done by finance, with a reason.
 - R34 **(you said, 2 Nov 2026)** A customer cancels a cake order after paying the advance: before the kitchen starts, the whole advance is refunded; after it starts, a supervisor decides how much, with a reason. The cashier pays it out either way.

@@ -6449,15 +6449,15 @@ const builders = {
   drawers(p, range) {
     const rows = db.prepare(`SELECT id FROM drawer_sessions WHERE date(opened_at) BETWEEN ? AND ? ${outletSql(p, 'outlet_id')} ORDER BY id`).all(range.from, range.to).map(r => {
       const z = zReport(r.id);
-      return { id: z.id, opened: z.opened_at, closed: z.closed_at || 'open', by: [z.opened_by, z.closed_by].filter(Boolean).join(' → '), float: z.cash.float,
+      return { id: z.id, opened: z.opened_at, closed: z.closed_at || 'open', by: [z.opened_by, z.closed_by].filter(Boolean).join(' → '), sales: z.sales.total, float: z.cash.float,
         cash_sales: z.cash.sales, refunds: z.cash.refunds, paid_in: z.cash.paid_in, paid_out: z.cash.paid_out, expected: z.cash.expected, counted: z.counted, over_short: z.difference };
     });
     return {
       kpis: [{ label: 'Drawers', value: rows.length, fmt: 'int' }, { label: 'Over / short', value: sum(rows, 'over_short'), fmt: 'money' }],
-      tables: [{ title: 'Drawer sessions', columns: [col('id', '#', 'int'), col('opened', 'Opened', 'datetime'), col('closed', 'Closed', 'datetime'), col('by', 'By'),
+      tables: [{ title: 'Drawer sessions', columns: [col('id', '#', 'int'), col('opened', 'Opened', 'datetime'), col('closed', 'Closed', 'datetime'), col('by', 'By'), col('sales', 'Total sales', 'money'),
         col('float', 'Float', 'money'), col('cash_sales', 'Cash taken', 'money'), col('refunds', 'Cash refunds', 'money'), col('paid_in', 'Paid in', 'money'), col('paid_out', 'Paid out', 'money'),
         col('expected', 'Expected', 'money'), col('counted', 'Counted', 'money'), col('over_short', 'Over / short', 'money')], rows,
-        totals: { id: null, by: 'Total', cash_sales: sum(rows, 'cash_sales'), refunds: sum(rows, 'refunds'), paid_in: sum(rows, 'paid_in'), paid_out: sum(rows, 'paid_out'), over_short: sum(rows, 'over_short') } }],
+        totals: { id: null, by: 'Total', sales: sum(rows, 'sales'), cash_sales: sum(rows, 'cash_sales'), refunds: sum(rows, 'refunds'), paid_in: sum(rows, 'paid_in'), paid_out: sum(rows, 'paid_out'), over_short: sum(rows, 'over_short') } }],
     };
   },
   // ----- Step 3: reports on what the till now records -----
@@ -7165,6 +7165,40 @@ app.get('/api/report-runs/:id/xlsx', (req, res) => {
 });
 
 // ---------- Cash drawer ----------
+// The bills that count as sales in a drawer's time (R30): walk-in bills when made, orders when handed over and billed.
+const drawerBills = s => db.prepare(`SELECT id, type, bill_kind, total, tax, fulfilled_at FROM orders WHERE outlet_id = ? AND status NOT IN ('cancelled', 'quote')
+  AND CASE WHEN type = 'sale' THEN created_at ELSE fulfilled_at END BETWEEN ? AND COALESCE(?, datetime('now','localtime'))`).all(s.outlet_id, s.opened_at, s.closed_at);
+const billsTotal = bills => round2(bills.reduce((a, b) => a + b.total, 0));
+// R31: the sales in this drawer's time, the money taken, and what makes up any difference between them.
+function drawerSales(s, pays, isAdvance) {
+  const bills = drawerBills(s), counted = new Set(bills.map(b => b.id));
+  const sold = bills.filter(b => b.type === 'sale' && b.bill_kind !== 'return'), handed = bills.filter(b => b.type !== 'sale'), returned = bills.filter(b => b.bill_kind === 'return');
+  const total = billsTotal(bills), taken = round2(pays.reduce((a, p) => a + p.amount, 0));
+  const here = new Map();   // what this drawer took on each bill, advances apart
+  let advances = 0, earlier = 0;
+  for (const p of pays) {
+    if (isAdvance(p)) advances += p.amount;
+    else if (counted.has(p.order_id)) here.set(p.order_id, (here.get(p.order_id) || 0) + p.amount);
+    else earlier += p.amount;
+  }
+  const used = new Map(db.prepare(`SELECT p.order_id, SUM(p.amount) AS n FROM payments p JOIN orders o ON o.id = p.order_id
+    WHERE o.type = 'order' AND p.amount > 0 AND p.created_at < o.fulfilled_at AND o.id IN (${handed.map(b => b.id).join(',') || 0}) GROUP BY p.order_id`).all().map(r => [r.order_id, r.n]));
+  const open = b => round2(b.total - (used.get(b.id) || 0) - (here.get(b.id) || 0));
+  const dues = bills.filter(b => b.bill_kind === 'due' && Math.abs(open(b)) > 0.009), others = bills.filter(b => b.bill_kind !== 'due' && Math.abs(open(b)) > 0.009);
+  const sumOpen = list => round2(list.reduce((a, b) => a + open(b), 0));
+  const why = [
+    { label: 'Advances received', amount: round2(advances) },
+    { label: 'Advances used in orders handed over', amount: -round2([...used.values()].reduce((a, n) => a + n, 0)) },
+    { label: `Due bills, finance collects (${dues.length})`, amount: -sumOpen(dues) },
+    { label: `Other bills not paid here (${others.length})`, amount: -sumOpen(others) },
+    { label: 'Taken on earlier bills', amount: round2(earlier) },
+  ].filter(x => Math.abs(x.amount) > 0.009);
+  // A second drawer the same day: this drawer's sales are only part of the day's.
+  const sameDay = db.prepare('SELECT * FROM drawer_sessions WHERE business_date = ? AND outlet_id = ? AND id != ?').all(s.business_date, s.outlet_id, s.id);
+  return { walkin: { n: sold.length, total: billsTotal(sold) }, orders: { n: handed.length, total: billsTotal(handed) }, returns: { n: returned.length, total: billsTotal(returned) },
+    total, tax: round2(bills.reduce((a, b) => a + b.tax, 0)), bills: bills.length, taken, difference: round2(taken - total), why,
+    day_total: sameDay.length ? round2(total + sameDay.reduce((a, d) => a + billsTotal(drawerBills(d)), 0)) : null };
+}
 function zReport(id) {
   const s = db.prepare('SELECT * FROM drawer_sessions WHERE id = ?').get(id);
   if (!s) throw new HttpError(404, 'Drawer session not found');
@@ -7193,7 +7227,7 @@ function zReport(id) {
   const orderIds = [...new Set(pays.map(p => p.order_id))];
   const tax = orderIds.length ? db.prepare(`SELECT COALESCE(SUM(tax),0) AS tax, COALESCE(SUM(discount),0) AS discounts FROM orders WHERE id IN (${orderIds.map(() => '?').join(',')}) AND type = 'sale' AND status != 'cancelled'`).get(...orderIds) : { tax: 0, discounts: 0 };
   return {
-    ...s, counts: s.counts ? JSON.parse(s.counts) : null, by_method: byMethod, cash, movements: moves, advances,
+    ...s, counts: s.counts ? JSON.parse(s.counts) : null, by_method: byMethod, cash, movements: moves, advances, sales: drawerSales(s, pays, isAdvance),
     transactions: orderIds.length, tax: tax.tax, discounts: tax.discounts,
     difference: s.counted_cash != null ? round2(s.counted_cash - (s.expected_cash ?? cash.expected)) : null,
     counted: s.counted_cash,
