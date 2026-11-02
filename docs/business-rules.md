@@ -7,21 +7,22 @@ How to use this document:
 - Rules marked **(you said)** come from your own instructions. Rules marked **(confirmed)** were proposed and confirmed by you on 1 Nov 2026.
 - A rule is "done" only when the till follows it on every screen it applies to and a test checks it, including what must **not** happen.
 
-Decision (1 Nov 2026): the **counter till is the POS** (PIN pad, `/`) and the **dashboard is a separate app** for the owner and back office (password, `/dashboard`). Both run on the same server and the same database. The rules in parts 1–2 are frozen.
+Decision (2 Nov 2026, owner's note): there are **two applications**. The **POS** (PIN pad, `/`) is for billers, cashiers, supervisors and the icing team. The **dashboard** (password, `/dashboard`) is for the admin, finance manager, production manager and purchase manager. Today both run on the same server and database; that may change once the rules are final.
 
 ---
 
 ## Part 1 — Who does what
 
-| Role | Does | Never does |
-|---|---|---|
-| Biller | Builds bills and cake orders, holds and resumes bills, sets final cake weight at pickup | Takes money (R2), gives discounts (R8) |
-| Cashier | Collects payments and advances, returns excess advance, X report | Changes items or prices on a bill |
-| Supervisor (shop) | Receives kitchen stock, records wastage, day-end stock count | Collects money |
-| Kitchen / icing | Makes cakes and live-kitchen items, marks them prepared | Sees prices or the guest's phone |
-| Finance | Refunds, approves day close, supplier payments | Bills |
-| Manager | Applies pre-created discount codes (R8), confirms a cake without advance (R16) | Types in an arbitrary discount |
-| Owner | Menu, prices, discount codes, staff, approvals, all reports | — |
+| Role | App | Does | Never does |
+|---|---|---|---|
+| Biller | POS | Builds bills and cake orders, holds and resumes bills, sets final cake weight at pickup | Takes money (R2), gives discounts (R8) |
+| Cashier | POS | Collects payments and advances, returns excess advance, X report | Changes items or prices on a bill |
+| Supervisor (shop) | POS | Receives and counts kitchen stock, asks for stock (R58), records wastage, day-end stock count. Approves at the counter with their PIN: discount codes (R8), a cake without advance (R16), cancellation refunds (R34), cancelling an unpaid bill (R35) | Collects money, types in an arbitrary discount |
+| Icing team | POS | Makes cakes, marks them prepared | Sees prices or the guest's phone |
+| Finance manager | Dashboard | Refunds, approves day close, supplier payments | Bills |
+| Production manager | Dashboard | Raises indents for raw materials, records finished goods, transfers them to outlets | Raises purchase orders |
+| Purchase manager | Dashboard | Maintains raw-material stock, raises purchase orders, receives goods, transfers materials to production | Records finished goods |
+| Admin (owner) | Dashboard | Menu, prices, discount codes, staff, approvals, all reports; can view the production module but not change it, apart from approving purchase orders (R57) | — |
 
 R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + cashier), but each action is still recorded under the role used.
 
@@ -34,7 +35,7 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 - R5 **(confirmed)** Deleting a held bill needs a reason and is recorded.
 - R6 **(you said)** Day close is blocked while held bills are still open.
 - R7 **(you said)** Live-kitchen items (e.g. ice cream, pizza) print one KOT per kitchen section along with the bill, each KOT with only its own items.
-- R8 **(you said)** Nobody can type in a discount. Discounts exist only as **discount codes created in advance** by the owner, and only a **manager** can apply a code to a bill. Billers cannot give any discount.
+- R8 **(you said)** Nobody can type in a discount. Discounts exist only as **discount codes created in advance** by the owner, and only a **supervisor** can apply a code to a bill. Billers cannot give any discount.
 
 ### Cake orders
 - R10 **(you said)** A cake order needs the customer's name (not "walk-in") and a 10-digit mobile number.
@@ -43,7 +44,7 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 - R13 **(you said)** The customer pays the advance at the cashier. Only then is the order confirmed and sent to the kitchen.
 - R14 **(you said)** The kitchen never sees an unpaid cake order.
 - R15 **(confirmed)** The minimum advance is 25 % of the estimate; the biller may ask for more.
-- R16 **(confirmed)** A manager's PIN can confirm an order without the advance; this is recorded.
+- R16 **(confirmed)** A supervisor's PIN can confirm an order without the advance; this is recorded.
 - R17 **(confirmed)** The cake is priced from a flavour price list per kg, plus add-ons (fixed, per kg, or priced at order), plus a design chosen from the album or a photo.
   - R17a **(you said)** Each flavour has its own eggless rate per kg; the biller picks Egg or Eggless for each flavour.
   - R17b **(you said)** One cake can have several flavours (e.g. two tiers), each with its own weight.
@@ -62,17 +63,33 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 - R31 **(you said)** X and Z reports show advances collected separately from sales; advances are not sales.
 - R32 **(confirmed)** Expected cash in the drawer includes cash advances and excludes advance refunds paid out.
 - R33 **(confirmed)** Refunds on issued invoices are done by finance, with a reason.
+- R34 **(you said, 2 Nov 2026)** A customer cancels a cake order after paying the advance: before the kitchen starts, the whole advance is refunded; after it starts, a supervisor decides how much, with a reason. The cashier pays it out either way.
+- R35 **(you said, 2 Nov 2026)** End of Day is blocked while a bill sent to the cashier is unpaid. The cashier collects it, or a supervisor cancels it with a reason.
 
 ### Stock and day-end
 - R40 **(you said)** At day-end the supervisor enters a physical count for every stock-tracked item; the day cannot close without it.
 - R41 **(confirmed)** The count adjusts stock to the counted quantity and records the difference as a stock movement.
 - R42 **(confirmed)** Live-kitchen and made-to-order items (ice cream, pizza, beverages, custom cakes) are not stock-tracked.
 
+### Production module (dashboard, from the owner's note of 2 Nov 2026)
+- R50 **(you said)** The purchase manager maintains raw-material stock and raises purchase orders (indents) for raw materials.
+- R51 **(you said)** A purchase order goes to the owner, who approves or rejects it.
+- R52 **(you said)** When the goods are received, raw-material stock is updated.
+- R53 **(you said)** The production manager gives an indent for the raw materials production needs.
+- R54 **(you said)** The purchase manager transfers raw materials to the production team as per that indent.
+- R55 **(you said)** The production manager updates finished goods and transfers them to the outlets.
+- R56 **(you said)** Labels are left out for now. Whether and how they are made is decided per client, from that client's requirement.
+- R57 **(you said)** The admin can view the production module but cannot update or modify anything in it. The one exception is approving or rejecting purchase orders (R51).
+- R58 **(you said)** The supervisor can ask for finished goods with an indent, and the production manager fills it; the production manager can also send stock unasked. Either way the supervisor counts it on receipt.
+
+### Features per bakery
+- R60 **(you said, 2 Nov 2026)** Dine-in tables, bundles and the time clock stay. Each bakery switches them on or off in Settings.
+
 ---
 
 ## Part 3 — The rules in the till
 
-Owner's answers (1 Nov 2026, evening): **the biller sends the bill and the cashier collects** (R2 stays), and **kitchen, decorator, production, dispatch and purchasing staff work in the till** (its Kitchen board, indents and dispatch), so cake orders reach them on the same data.
+Owner's answers: **the biller sends the bill and the cashier collects** (R2 stays). The icing team works in the POS; **production and purchasing work in the dashboard** (2 Nov 2026 note, replacing the 1 Nov answer that put them in the till).
 
 The till already does: holds (R4), KOT per section (R7), typed discounts refused (part of R8), cake advance at the cashier before the kitchen (R10–R16), several flavour rows, add-ons, album and photo, voice notes, delivery and recipient (R17, R17b, R19), pickup settlement (R20–R24), advances apart from sales (R30–R31).
 
@@ -85,9 +102,19 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
 | T3 | R2, R3 | The biller takes the money at checkout. The biller's Pay becomes "Send to cashier" (bill issued, due); the cashier's till lists that shop's waiting bills and collects. Bills only reach cashiers of the same shop. | ✅ Built 1 Nov 2026 |
 | T4 | R8 | Any biller can apply a discount code. Only a manager may apply one. | ✅ Built 1 Nov 2026 |
 | T5 | R5, R6 | Deleting a held bill needs no reason, and day close does not check for held bills. | ❌ |
-| T6 | R40, R41 | Check that day close needs a physical count of every stock-tracked item. | to check |
-| T7 | — | Demo: kitchen, decorator, production and purchasing staff and sample data in the till. | Partly: decorator (Nisha) and a purchase order waiting for approval are in; production and dispatch logins to add |
+| T6 | R40, R41 | Check that day close needs a physical count of every stock-tracked item. | ✅ Checked 2 Nov 2026: End of Day refuses without a count of each. Who may do it follows T9 |
+| T7 | — | Demo: a login for every role in part 1, with sample data. | Partly: decorator (Nisha) and a purchase order waiting for approval are in |
 | T8 | — | Dashboard as a separate app for the owner and back office. | ✅ Done 1 Nov 2026: the till's own `/dashboard`; the workflow app was removed |
+| T9 | Part 1 | Supervisor, finance manager, production manager and purchase manager are not roles yet. | ❌ |
+| T10 | Part 1 | Production, stock and indent screens are in the POS; they move to the dashboard's production module. | ❌ |
+| T11 | R51 | Any manager with the right can approve a purchase order; it must be the owner. | ❌ |
+| T12 | R53, R54 | Raw materials can be transferred, but there is no indent from the production manager to transfer against. | ❌ |
+| T13 | R56 | Labels. | Not planned; decided per client |
+| T14 | R57 | The admin can change everything in the production module. | ❌ |
+| T15 | R24, R34 | The excess-advance refund is on the biller's settle screen; refunds on a cancelled cake order follow R34. | ❌ |
+| T16 | R35 | End of Day does not check for unpaid bills at the cashier. | ❌ |
+| T17 | R60 | Tables, bundles and the time clock have no on/off setting per bakery. | ❌ |
+
 
 ---
 
@@ -118,3 +145,5 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
 - 1 Nov 2026: T4 built (R8). Billers and cashiers no longer have the right to apply discount codes. A biller can still pick one of the owner's codes on the bill or the cake form; when the bill is sent, a manager's PIN (another person) approves it once, and the bill records "Discount code … approved" with the manager's name. A typed-in discount is refused by the server. Tests cover it.
   - Owner's decision (1 Nov 2026): **automatic offers** (set up by the owner to apply by themselves) and **loyalty points redeemed** stay as they are; they are not discount codes and need no manager.
 - 1 Nov 2026: **workflow app removed** (owner: "remove old workflow and keep it relevant"). The PostgreSQL workflow app, its dashboard on ports 3110 / 3310, its logins (biller, cashier, icing…) and its code are gone. The dashboard is the till's own `/dashboard` (port 3000 live, 3300 demo), signed in with email or mobile and password. Data already saved in PostgreSQL was left in that database untouched; nothing reads it any more. The code before the removal is kept under the git tag `before-workflow-removal`.
+- 2 Nov 2026: owner's decisions. Supervisor and Finance are added as roles (R1 still lets a small shop give both to one person). R34 (cake cancelled after the advance), R35 (no close with unpaid bills at the cashier) and R60 (tables, bundles and time clock stay, switchable per bakery; this replaces "dropped" above).
+- 2 Nov 2026: owner's handwritten note: two applications, who uses each, and the production module (R50–R57). Same day, the owner's answers: purchase-order approval is the admin's one exception to view-only (R57); the supervisor gives the shop's approvals, so there is no separate shop manager (R8, R16, R34, R35); finished goods move by shop indent or by the production manager's decision (R58). Labels: left out, decided per client (R56).
