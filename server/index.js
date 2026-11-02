@@ -127,7 +127,7 @@ const RIGHT_GROUPS = [
     ['cash.expense', 'Record expenses']]],
   ['Reports', [['rep.sales', 'Sales reports'], ['rep.items', 'Item reports'], ['rep.tax', 'Tax reports'], ['rep.customers', 'Customers & dues reports'],
     ['rep.control', 'Control reports'], ['rep.staff', 'Staff & kitchen reports'], ['rep.stock', 'Stock reports'], ['rep.inventory', 'Inventory and purchase reports'],
-    ['rep.online', 'Online orders, wallet and gift card reports'], ['rep.cash', 'Cashier reports (this shop, view only)'], ['rep.export', 'Download reports (Excel, CSV)']]],
+    ['rep.online', 'Online orders, wallet and gift card reports'], ['rep.cash', 'Cashier reports (this shop, view only)'], ['rep.kitchen', 'Cake kitchen reports (no prices)'], ['rep.export', 'Download reports (Excel, CSV)']]],
   ['Products', [['prod.edit', 'Add and change products and prices']]],
   ['Inventory', [['inv.recipes', 'Raw materials and recipes'], ['inv.stock', 'Count stock, wastage, production and transfers'],
     ['inv.purchase', 'Purchases, suppliers and supplier payments'], ['inv.po_approve', 'Approve purchase orders']]],
@@ -142,11 +142,11 @@ const ROLE_RIGHTS = {
   admin: RIGHT_KEYS.filter(k => !BILLING_RIGHTS.includes(k)),
   manager: RIGHT_KEYS.filter(k => k !== 'inv.po_approve'),   // R51: the owner approves purchase orders
   // R8, R35: the supervisor applies discount codes and cancels bills, by signing in or with their PIN at someone else's till.
-  supervisor: ['disc.code', 'bill.cancel', 'bill.reject', 'bill.cancel_kot', 'bill.cancel_table', 'bill.reprint'],
+  supervisor: ['disc.code', 'bill.cancel', 'bill.reject', 'bill.cancel_kot', 'bill.cancel_table', 'bill.reprint', 'rep.kitchen'],
   // R8: a biller's bill with a code needs a supervisor's PIN.
   biller: groupKeys('Billing', 'Discounts').filter(k => !CASHIER_ONLY.includes(k) && k !== 'disc.code'),
   cashier: [...CASHIER_ONLY, 'bill.reprint', 'bill.reject', 'bill.paymod', 'rep.cash', ...groupKeys('Cash & day')],
-  wholesale: [], kitchen: [], dispatcher: [],
+  wholesale: [], kitchen: ['rep.kitchen'], dispatcher: [],
   finance: [...groupKeys('Reports'), 'bill.return', 'bill.waive', 'bill.paymod', 'bill.reprint', 'inv.purchase'],
   production_manager: ['inv.recipes', 'inv.stock', 'rep.stock', 'rep.inventory'],
   purchase_manager: ['inv.recipes', 'inv.stock', 'inv.purchase', 'rep.stock', 'rep.inventory'],
@@ -172,6 +172,7 @@ const REPORT_GROUP = Object.fromEntries(Object.entries({
   inventory: ['inv_stock', 'inv_flow', 'inv_consumption', 'inv_order_use', 'inv_costing', 'inv_purchases', 'inv_returns', 'inv_supplier_pay', 'inv_dues',
     'inv_transfers', 'inv_variance', 'inv_po', 'inv_manual', 'inv_wastage', 'inv_asof', 'ledger'],
   online: ['online_orders', 'platforms', 'wallet', 'gift_cards'], cash: ['cash_dues', 'cash_payments', 'cash_day', 'cash_drawers'],
+  kitchen: ['ck_orders', 'ck_flavours', 'ck_chefs', 'ck_delayed'],
 }).flatMap(([g, ks]) => ks.map(k => [k, g])));
 // The rights a request needs, besides its role permission.
 function requiredRights(req) {
@@ -332,6 +333,7 @@ function requiredPerm(req) {
   if (is('POST', /^\/indents\/\d+\/dispatch$/) || is('POST', /^\/kitchen\/send$/)) return 'production';
   if (/^\/(indents|kitchen)(\/|$)/.test(p)) return m === 'GET' ? 'sell' : 'approve';
   if (/^\/outlets(\/|$)/.test(p)) return /\/(menu|prices|copy-menu)$/.test(p) ? 'manage' : (m === 'GET' ? 'manage' : 'admin');
+  if (is('GET', /^\/report(\.xlsx)?$/) && REPORT_GROUP[req.query.kind] === 'kitchen') return can(req.user, 'kitchen') ? 'kitchen' : 'approve';   // R26
   if (is('GET', /^\/report(\.xlsx)?$/)) return req.query.kind === 'delivery' || REPORT_GROUP[req.query.kind] === 'cash' ? 'sell' : 'back_view';
   if (/^\/drawer(\/|$)/.test(p)) return 'sell';
   if (/^\/(saved-reports|report-runs)(\/|$)/.test(p)) return 'back_view';
@@ -353,7 +355,6 @@ function requiredPerm(req) {
   if (/^\/(timesheets|time-entries)/.test(p)) return 'manage';
   if (is('PUT', /^\/settings$/)) return 'admin';
   if (/^\/discount-codes(\/|$)/.test(p)) return m === 'GET' ? 'sell' : 'admin';
-  if (is('POST', /^\/cake-kitchen\/\d+\/assign$/)) return 'manage';
   if (/^\/cake-kitchen(\/|$)/.test(p)) return 'kitchen';
   if (/^\/dispatch(\/|$)/.test(p)) return 'dispatch';
   if (/^\/cake-orders$/.test(p)) return 'sell';
@@ -1771,15 +1772,16 @@ app.post('/api/uploads/audio', h(req => {
 
 // ---------- Photo uploads (inspiration / print images) ----------
 const IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
-app.post('/api/uploads', h(req => {
-  const m = /^data:(image\/[a-z]+);base64,(.+)$/.exec(String(req.body.data_url || ''));
+const saveImage = dataUrl => {
+  const m = /^data:(image\/[a-z]+);base64,(.+)$/.exec(String(dataUrl || ''));
   need(m && IMAGE_TYPES[m[1]], 'Upload a JPEG, PNG or WebP image');
   const buf = Buffer.from(m[2], 'base64');
   need(buf.length > 0 && buf.length <= 8 * 1024 * 1024, 'Image must be under 8 MB');
   const file = `${randomUUID()}.${IMAGE_TYPES[m[1]]}`;
   writeFileSync(join(uploadsDir, file), buf);
-  return { url: `/uploads/${file}` };
-}));
+  return `/uploads/${file}`;
+};
+app.post('/api/uploads', h(req => ({ url: saveImage(req.body.data_url) })));
 
 // ---------- Seasons & closures ----------
 const rangeValues = b => {
@@ -2223,36 +2225,70 @@ function kitchenCard(o) {
   const items = db.prepare('SELECT name, qty, details FROM order_items WHERE order_id = ? ORDER BY id').all(o.id).map(i => ({ ...i, details: i.details ? JSON.parse(i.details) : null }));
   return {
     id: o.id, status: o.status, stage: o.stage, outlet: outletById(o.outlet_id)?.name, kitchen_by: o.kitchen_by, pickup_date: o.pickup_date, pickup_window: o.pickup_window,
-    fulfillment: o.fulfillment, guest: o.customer_name, order_taken_by: o.order_taken_by, ready_at: o.ready_at, chef: o.chef, chef_at: o.chef_at,
+    fulfillment: o.fulfillment, guest: o.customer_name, order_taken_by: o.order_taken_by, booked_at: o.created_at, ready_at: o.ready_at, chef: o.chef, chef_at: o.chef_at, prepared_photo: o.prepared_photo,
     cakes: items.filter(i => i.details?.kind === 'cake').map(i => {
       const { guest_note, flavours, ...d } = i.details;
-      return { qty: i.qty, details: { ...d, flavours: flavours.map(f => ({ name: f.name, qty: f.qty, uom: f.uom })) } };
+      return { qty: i.qty, details: { ...d, flavours: (flavours || []).map(f => ({ name: f.name, qty: f.qty, uom: f.uom })) } };
     }),
     addons: items.filter(i => i.details?.kind === 'cake_addon').map(i => ({ name: i.name, qty: i.qty, unit: i.details.unit })),
   };
 }
-// A confirmed cake order goes straight to the kitchen: it waits (stage 'punched') until a chef picks it up or a
-// manager assigns it ('inprocess', with the chef's name), then the chef marks it prepared. Quotes wait for their advance.
+// A confirmed cake order goes straight to the kitchen: it waits (stage 'punched') until the kitchen starts it with a
+// chef ('inprocess', with the chef's name), then marks it prepared. Quotes wait for their advance.
 app.get('/api/cake-kitchen', h(() => db.prepare(`SELECT o.*, c.name AS customer_name FROM orders o LEFT JOIN customers c ON c.id = o.customer_id
     WHERE o.stage IN ('punched','inprocess') AND (o.status = 'open' OR (o.status = 'ready' AND date(o.ready_at) = ?))
     ORDER BY o.status = 'ready', o.kitchen_by, o.id`).all(today()).map(kitchenCard)));
+// R26: one row per cake order delivered in the period. Late is measured against the kitchen deadline (R18).
+function kitchenReportRows(p, range) {
+  const now = nowLocal();
+  return db.prepare(`SELECT o.*, c.name AS customer_name FROM orders o LEFT JOIN customers c ON c.id = o.customer_id
+    WHERE o.stage IS NOT NULL AND o.status NOT IN ('quote', 'cancelled') AND o.pickup_date BETWEEN ? AND ? ${outletSql(p, 'o.outlet_id')} ORDER BY o.pickup_date, o.pickup_window, o.id`).all(range.from, range.to).map(o => {
+    const card = kitchenCard(o), flavours = card.cakes.flatMap(c => c.details.flavours.map(f => ({ ...f, qty: f.qty * (c.qty || 1) })));
+    const late = o.kitchen_by ? Math.round((Date.parse((o.ready_at || now).replace(' ', 'T')) - Date.parse(o.kitchen_by.replace(' ', 'T'))) / 60000) : null;
+    return { id: o.id, card, bill: `#${o.id}`, outlet: card.outlet || '', day: o.pickup_date, time: o.pickup_window || '', guest: card.guest || '',
+      cake: flavours.map(f => `${f.qty} ${f.uom} ${f.name}`).join(', '), type: card.cakes.map(c => c.details.cake_type).filter(Boolean).join(', '), kg: round2(flavours.filter(f => f.uom === 'kg').reduce((a, f) => a + f.qty, 0)),
+      state: o.status === 'fulfilled' ? 'Handed over' : o.status === 'ready' ? 'Prepared' : o.stage === 'inprocess' ? 'In process' : 'Pending', chef: o.chef || '', due: o.kitchen_by || '', ready: o.ready_at || '',
+      minutes: o.chef_at && o.ready_at ? Math.round(minutesBetween(o.chef_at, o.ready_at)) : null, late: late > 0 ? late : 0,
+      on_time: late == null ? '' : late <= 0 ? (o.ready_at ? 'On time' : '') : o.ready_at ? 'Late' : 'Overdue' };
+  }).filter(r => r.card.cakes.length);   // orders from before the cake form have no cake details to report
+}
 // Kitchen staff who can be given a cake.
-app.get('/api/cake-kitchen/chefs', h(() => db.prepare('SELECT id, name, roles FROM users WHERE active = 1 ORDER BY name').all()
-  .filter(u => rolesOf(u).includes('kitchen')).map(({ id, name }) => ({ id, name }))));
+const kitchenChefs = () => db.prepare('SELECT id, name, roles FROM users WHERE active = 1 ORDER BY name').all()
+  .filter(u => rolesOf(u).includes('kitchen')).map(({ id, name }) => ({ id, name }));
+// R25: the board, by delivery date. With no dates it shows today; a delayed cake stays on Delayed, whatever day it was due.
+app.get('/api/cake-kitchen/board', h(req => {
+  const { from, to, time_from, time_to, outlet } = req.query;
+  const dated = isDate(from) || isDate(to), day = today();
+  const now = db.prepare("SELECT strftime('%Y-%m-%d %H:%M', 'now', 'localtime') AS n").get().n;
+  const range = ['o.pickup_date BETWEEN ? AND ?', isDate(from) ? from : '0000-00-00', isDate(to) ? to : '9999-12-31'];
+  const cards = (where, ...args) => {
+    const sql = ['o.stage IS NOT NULL', where], vals = [...args];
+    if (/^\d\d:\d\d$/.test(String(time_from || ''))) { sql.push('o.pickup_window >= ?'); vals.push(time_from); }
+    if (/^\d\d:\d\d$/.test(String(time_to || ''))) { sql.push('o.pickup_window <= ?'); vals.push(time_to); }
+    if (Number(outlet)) { sql.push('o.outlet_id = ?'); vals.push(Number(outlet)); }
+    return db.prepare(`SELECT o.*, c.name AS customer_name FROM orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE ${sql.join(' AND ')} ORDER BY o.kitchen_by, o.id`).all(...vals).map(kitchenCard);
+  };
+  const onDay = dated ? range : ['o.pickup_date = ?', day];
+  return {
+    now, today: day,
+    pending: cards(`o.status = 'open' AND o.stage = 'punched' AND ${onDay[0]}`, ...onDay.slice(1)),
+    inprocess: cards(`o.status = 'open' AND o.stage = 'inprocess' AND ${onDay[0]}`, ...onDay.slice(1)),
+    prepared: cards(`o.status IN ('ready', 'fulfilled') AND o.ready_at IS NOT NULL AND ${dated ? range[0] : '(o.pickup_date = ? OR date(o.ready_at) = ?)'}`, ...(dated ? range.slice(1) : [day, day])),
+    delayed: cards(`o.status = 'open' AND o.kitchen_by < ?${dated ? ` AND ${range[0]}` : ''}`, now, ...(dated ? range.slice(1) : [])),
+    future: cards(`o.status = 'open' AND o.pickup_date > ?${dated ? ` AND ${range[0]}` : ''}`, day, ...(dated ? range.slice(1) : [])),
+    chefs: kitchenChefs(),
+    outlets: db.prepare('SELECT id, name FROM outlets WHERE active = 1 ORDER BY sort, id').all(),
+    categories: db.prepare("SELECT DISTINCT category FROM cake_album WHERE category != '' ORDER BY category COLLATE NOCASE").all().map(r => r.category),
+  };
+}));
+app.post('/api/cake-kitchen/photo', h(req => ({ url: saveImage(req.body.data_url) })));
 const kitchenOrder = id => {
   const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
   need(o && o.stage && o.status === 'open', 'This cake is not waiting in the kitchen');
   return o;
 };
 const setChef = (o, chef) => db.prepare("UPDATE orders SET stage = 'inprocess', chef_id = ?, chef = ?, chef_at = datetime('now','localtime') WHERE id = ?").run(chef.id, chef.name, o.id);
-// A chef picks a waiting cake for themselves.
-app.post('/api/cake-kitchen/:id/pick', h(req => {
-  const o = kitchenOrder(req.params.id);
-  need(!o.chef_id || o.chef_id === req.user.id, `${o.chef} is already making this cake`);
-  setChef(o, req.user);
-  return kitchenCard(db.prepare('SELECT o.*, c.name AS customer_name FROM orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE o.id = ?').get(o.id));
-}));
-// A manager gives a cake to a chef (or moves it to another).
+// R25: anyone in the kitchen starts a cake with the chef who will make it, or moves it to another chef.
 app.post('/api/cake-kitchen/:id/assign', h(req => {
   const o = kitchenOrder(req.params.id);
   const chef = db.prepare('SELECT id, name, roles FROM users WHERE id = ? AND active = 1').get(Number(req.body?.chef_id));
@@ -2260,10 +2296,21 @@ app.post('/api/cake-kitchen/:id/assign', h(req => {
   setChef(o, chef);
   return kitchenCard(db.prepare('SELECT o.*, c.name AS customer_name FROM orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE o.id = ?').get(o.id));
 }));
+// R25: prepared needs the photo of the finished cake. It can also go into the cake album. From here the order is with sales.
 app.post('/api/cake-kitchen/:id/prepared', h(req => {
-  const o = kitchenOrder(req.params.id);
-  if (!o.chef_id) setChef(o, req.user);   // made without being picked first: whoever marks it made it
-  db.prepare("UPDATE orders SET status = 'ready', ready_at = datetime('now','localtime') WHERE id = ?").run(o.id);
+  const o = kitchenOrder(req.params.id), b = req.body || {};
+  need(o.stage === 'inprocess', 'Start preparing this cake first');
+  const photo = uploadUrl(b.photo, 'jpg|png|webp');
+  need(photo, 'Add a photo of the finished cake');
+  if (b.album) {
+    const category = cleanText(b.category, 60);
+    need(category, 'Choose a category for the album');
+    const minQty = b.min_qty === '' || b.min_qty == null ? null : Number(b.min_qty);
+    need(minQty === null || minQty > 0, 'Enter a valid minimum quantity');
+    const name = kitchenCard(o).cakes.flatMap(c => c.details.flavours.map(f => f.name)).join(' + ');
+    db.prepare('INSERT INTO cake_album (category, name, photo, min_qty) VALUES (?, ?, ?, ?)').run(category, cleanText(name, 80), photo, minQty);
+  }
+  db.prepare("UPDATE orders SET status = 'ready', ready_at = datetime('now','localtime'), prepared_photo = ? WHERE id = ?").run(photo, o.id);
   notify(o.id, 'ready');
   return { ok: true };
 }));
@@ -2747,6 +2794,7 @@ app.patch('/api/orders/:id', h(req => {
     need(o.status !== 'cancelled', 'Order is cancelled');
     need(status !== 'quote' || o.status === 'quote', "A confirmed order can't go back to a quote");
     need(!(o.status === 'quote' && status === 'ready'), 'Confirm the quote first');
+    need(!(o.stage && status === 'ready' && o.status !== 'ready'), 'The kitchen marks a cake prepared, with its photo');   // R25
     if (o.status === 'quote' && status === 'open') {
       const pct = Number(getSettings().deposit_required_pct) || 0;
       if (o.paid < round2(o.total * pct / 100) - 0.001) {
@@ -5261,6 +5309,7 @@ const REPORTS = {
   invoices: 'Invoice series', item_status: 'Items by result', item_day: 'Items by day', item_hourly: 'Hourly sales', item_bills: 'Items with bill numbers',
   biller_items: 'Biller wise items', category: 'Category wise', item_tax: 'Tax by item', hsn: 'HSN wise', customers: 'Customer spend',
   cash_dues: 'Due bills', cash_payments: 'Payments', cash_day: 'Day collection', cash_drawers: 'Drawer history',
+  ck_orders: 'Cake orders', ck_flavours: 'Flavour wise', ck_chefs: 'Chef wise', ck_delayed: 'Delayed cakes',
   cancelled: 'Cancelled bills', due_received: 'Due payments received', advance: 'Advance orders', timing: 'Time slot sales', loyalty: 'Loyalty points',
   discounts: 'Discounted bills & coupons', cakes: 'Cake flavours, sizes & add-ons', estimates: 'Estimates not billed', kot_cancels: 'Items cancelled after KOT', reprints: 'Reprinted bills',
   kitchen_time: 'Cake kitchen times',
@@ -6244,6 +6293,50 @@ const builders = {
 
   // Balances collected later: due bills and advance-order balances.
   // ----- The cashier's reports: their own shop, view only (R39). buildReport fixes p.outlet. -----
+  // R26: the kitchen's reports, by delivery date, built from the kitchen's own card: no prices or phone numbers.
+  ck_orders(p, range) {
+    const rows = kitchenReportRows(p, range);
+    const cols = [col('bill', 'Order'), col('outlet', 'Outlet'), col('day', 'Delivery date', 'date'), col('time', 'Time'), col('guest', 'Guest'), col('cake', 'Cake'), col('type', 'Type'), col('kg', 'Kg', 'num'),
+      col('state', 'Status'), col('chef', 'Chef'), col('due', 'Ready by', 'datetime'), col('ready', 'Prepared', 'datetime'), col('on_time', 'On time?')];
+    return { kpis: [{ label: 'Orders', value: rows.length, fmt: 'int' }, { label: 'Total kg', value: sum(rows, 'kg'), fmt: 'num' }, { label: 'Prepared', value: rows.filter(r => r.ready).length, fmt: 'int' },
+      { label: 'Not prepared yet', value: rows.filter(r => !r.ready).length, fmt: 'int' }],
+      tables: [{ title: 'Cake orders', columns: cols, rows, totals: autoTotals(cols, rows) }] };
+  },
+  ck_flavours(p, range) {
+    const cakes = new Map(), options = new Map();
+    for (const r of kitchenReportRows(p, range)) {
+      for (const c of r.card.cakes) for (const f of c.details.flavours) {
+        const key = `${f.name}|${c.details.cake_type}|${f.uom}`, x = cakes.get(key) || { flavour: f.name, type: c.details.cake_type, uom: f.uom, qty: 0, ids: new Set() };
+        x.qty = round2(x.qty + f.qty * (c.qty || 1)); x.ids.add(r.id); cakes.set(key, x);
+      }
+      for (const a of r.card.addons) {
+        const key = `${a.name}|${a.unit || ''}`, x = options.get(key) || { option: a.name, unit: a.unit || '', qty: 0 };
+        x.qty = round2(x.qty + a.qty); options.set(key, x);
+      }
+    }
+    const rows = [...cakes.values()].map(({ ids, ...x }) => ({ ...x, orders: ids.size })).sort((a, b) => b.qty - a.qty);
+    const c1 = [col('flavour', 'Flavour'), col('type', 'Cake type'), col('orders', 'Orders', 'int'), col('qty', 'Total', 'num'), col('uom', 'Unit')];
+    const c2 = [col('option', 'Option'), col('qty', 'Total', 'num'), col('unit', 'Unit')];
+    return { kpis: [{ label: 'Flavours', value: new Set(rows.map(r => r.flavour)).size, fmt: 'int' }, { label: 'Total', value: sum(rows.filter(r => r.uom === 'kg'), 'qty'), fmt: 'num' }],
+      tables: [{ title: 'Flavours', columns: c1, rows }, { title: 'Options', columns: c2, rows: [...options.values()] }], notes: ['Total is in kg.'] };
+  },
+  ck_chefs(p, range) {
+    const rows = kitchenReportRows(p, range).filter(r => r.chef);
+    const byChef = [...groupBy(rows, r => r.chef)].map(([chef, rs]) => {
+      const made = rs.filter(r => r.ready), timed = made.filter(r => r.minutes != null);
+      return { chef, in_process: rs.length - made.length, prepared: made.length, kg: round2(sum(made, 'kg')), on_time: made.filter(r => r.on_time === 'On time').length, late: made.filter(r => r.on_time === 'Late').length,
+        avg: timed.length ? Math.round(sum(timed, 'minutes') / timed.length) : null };
+    }).sort((a, b) => b.prepared - a.prepared);
+    const cols = [col('chef', 'Chef'), col('in_process', 'In process', 'int'), col('prepared', 'Prepared', 'int'), col('kg', 'Kg prepared', 'num'), col('on_time', 'On time', 'int'), col('late', 'Late', 'int'), ncol('avg', 'Average minutes', 'int')];
+    return { kpis: [{ label: 'Prepared', value: sum(byChef, 'prepared'), fmt: 'int' }, { label: 'On time', value: sum(byChef, 'on_time'), fmt: 'int' }, { label: 'Late', value: sum(byChef, 'late'), fmt: 'int' }],
+      tables: [{ title: 'Chef wise', columns: cols, rows: byChef, totals: autoTotals(cols, byChef) }], notes: ['Average minutes run from Start preparing to Prepared.'] };
+  },
+  ck_delayed(p, range) {
+    const rows = kitchenReportRows(p, range).filter(r => r.on_time === 'Late' || r.on_time === 'Overdue').sort((a, b) => b.late - a.late);
+    const cols = [col('bill', 'Order'), col('outlet', 'Outlet'), col('day', 'Delivery date', 'date'), col('time', 'Time'), col('cake', 'Cake'), col('chef', 'Chef'), col('due', 'Ready by', 'datetime'), col('ready', 'Prepared', 'datetime'), col('state', 'Status'), ncol('late', 'Minutes late', 'int')];
+    return { kpis: [{ label: 'Delayed cakes', value: rows.length, fmt: 'int' }, { label: 'Still not prepared', value: rows.filter(r => !r.ready).length, fmt: 'int' }],
+      tables: [{ title: 'Delayed cakes', columns: cols, rows }], notes: ['Prepared after the kitchen deadline, or past it and still not prepared.'] };
+  },
   cash_dues(p, range) {
     const rows = dueBillRows({ from: range.from, to: range.to, state: p.state, q: cleanText(p.q, 80), outlet: p.outlet });
     const cols = [col('bill', 'Bill no.'), col('day', 'Bill date', 'date'), col('customer', 'Customer'), col('phone', 'Mobile'), col('biller', 'Billed by'), col('accepted_by', 'Accepted by'),
@@ -7010,6 +7103,7 @@ function buildReport(kind, params = {}) {
   if (kind === 'due_received') p.basis = p.by === 'invoice' ? 'entry' : 'payment';
   if (kind === 'kot_cancels') p.basis = 'business';
   if (kind === 'kitchen_time') p.basis = 'fulfilment';
+  if (REPORT_GROUP[kind] === 'kitchen') p.basis = 'pickup';
   if (REPORT_GROUP[kind] === 'cash') { p.outlet = String(requestContext().outletId); p.basis = 'payment'; }
   const range = resolveRange(p);
   const model = builders[kind](p, range);

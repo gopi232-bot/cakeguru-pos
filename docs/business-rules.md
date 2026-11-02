@@ -17,8 +17,8 @@ Decision (2 Nov 2026, owner's note): there are **two applications**. The **POS**
 |---|---|---|---|
 | Biller | POS | Makes estimates and cake orders, holds and resumes bills, sets final cake weight at pickup | Takes money (R2), gives discounts (R8) |
 | Cashier | POS | Collects payments and advances, returns excess advance, X report; changes a payment mode, returns an estimate to the biller or voids it (R35, R36); accepts due bills; reads the shop's cashier reports (R39). Sees only money on their home screen | Changes items or prices on a bill; settles a due bill (R39) |
-| Supervisor (shop) | POS | Receives and counts kitchen stock, asks for stock (R58), records wastage, day-end stock count. Approves at the counter with their PIN: discount codes (R8), a cake without advance (R16), cancellation refunds (R34), cancelling an unpaid bill (R35) | Collects money, types in an arbitrary discount |
-| Icing team | POS | Makes cakes, marks them prepared | Sees prices or the guest's phone |
+| Supervisor (shop) | POS | Sees Kitchen reports (R26). Receives and counts kitchen stock, asks for stock (R58), records wastage, day-end stock count. Approves at the counter with their PIN: discount codes (R8), a cake without advance (R16), cancellation refunds (R34), cancelling an unpaid bill (R35) | Collects money, types in an arbitrary discount |
+| Icing team | POS | Chooses the chef, makes cakes, adds the finished photo and marks them prepared (R25), sees Kitchen reports (R26) | Sees prices or the guest's phone |
 | Finance manager | Dashboard | Refunds, approves day close, supplier payments, assigns rush-hour cashiers (R38), settles due bills (R39) | Bills |
 | Production manager | Dashboard | Raises indents for raw materials, records finished goods, transfers them to outlets | Raises purchase orders |
 | Purchase manager | Dashboard | Maintains raw-material stock, raises purchase orders, receives goods, transfers materials to production | Records finished goods |
@@ -50,6 +50,8 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
   - R17b **(you said)** One cake can have several flavours (e.g. two tiers), each with its own weight.
 - R18 **(you said)** The kitchen's deadline is always 1 hour before the delivery time. Nobody types it in.
 - R19 **(you said)** A cake can be picked up or delivered home (address and instructions), can be for someone else (recipient's name and mobile), and can carry voice notes for the decorator. The kitchen never sees phone numbers, the address or prices.
+- R25 **(you said)** The kitchen works a cake up to Prepared, then it moves to sales. Its board has a Today's order tile and a Future order tile, by delivery date: clicking one shows those orders. Today's orders can be narrowed to Pending, In process or Prepared. A Delayed tile holds cakes past their kitchen deadline. The board can be searched by date, time and outlet, as tiles or a table. Anyone in the kitchen chooses the chef and starts the cake. A photo of the finished cake is compulsory before Prepared, and it stays on the order for sales. The kitchen can add the photo to the cake album with a category and a minimum order. It prints cake order sheets, a consolidated sheet and product totals, with no prices or phone numbers. Shipping, dispatch, delivery and riders are not the kitchen's work.
+- R26 **(you said)** The icing team and the supervisor both have Kitchen reports on the POS, the same four: Cake orders, Flavour wise, Chef wise and Delayed cakes. They go by delivery date, can be narrowed to an outlet and printed, and show no prices or phone numbers.
 
 ### Cake pickup (settlement)
 - R20 **(you said)** When the finished cake comes back, the biller opens the order, enters the actual weight and adds any add-ons used. **Nothing else changes**: flavour, rate per kg, design, message, customer, dates and payments stay.
@@ -179,3 +181,13 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
   - One payment settles one bill. A customer paying for several bills means settling each in turn.
   - Writing off what is left stays the existing Waive off on the bill, which finance can open from this screen.
   - Cash already collected on due bills before this change stays in the drawers it went to.
+- 2 Nov 2026: kitchen board modelled on the Bake Ahoy chef screens (R25). Choices made while building:
+  - A ready-made cake sold at the counter is an ordinary sale and never reaches the kitchen, so there is no Counter tab.
+  - Owner's naming: the tiles are Today's order and Future order. Delayed stays as a third tile so a cake missed yesterday cannot drop out of sight. A cake prepared today for a later day shows under Today's order, Prepared. Any cake can be started from whichever list shows it.
+  - No manager override of the photo: a cake order can only become ready from the kitchen board. Other orders keep Mark ready.
+  - The minimum order on an album design is shown to the biller in the album. It does not stop a smaller order.
+  - Bake Ahoy's "Print At" (Outlet or Central Kitchen) is left out until a client has both. Guest instructions stay hidden from the kitchen (R19).
+- 2 Nov 2026: Kitchen reports for the icing team and the supervisor (R26). Choices made while building:
+  - Owner asked for a report section without naming the reports; the four were chosen to match the kitchen board. Change them freely.
+  - They cover all outlets by default, like the kitchen board. Late means past the kitchen deadline (R18), not the delivery time.
+  - View only, with no Excel download: that stays under the separate download right.

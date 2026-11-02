@@ -1057,6 +1057,9 @@ addColumn('orders', 'chef_id', 'INTEGER');
 addColumn('orders', 'advance_due', 'REAL');
 addColumn('orders', 'chef', 'TEXT');
 addColumn('orders', 'chef_at', 'TEXT');
+// R25: the photo of the finished cake, taken before it can be marked prepared; what the kitchen adds to the album can carry a minimum order.
+addColumn('orders', 'prepared_photo', 'TEXT');
+addColumn('cake_album', 'min_qty', 'REAL');
 // Bills: walk-in totals rounded to the rupee (the difference kept as round_off), and how often the bill was printed,
 // so reprints say "Duplicate Copy". The bill header can carry the company's legal name and FSSAI licence.
 // Sweets and savouries sold loose: the price is per kg and the till asks for the weight (0.100 kg).

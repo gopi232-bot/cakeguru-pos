@@ -195,7 +195,7 @@ db.close();
 // The login card: a text file and a printable page with the same content.
 const tills = [['Meera', 'Supervisor', '2222', 'PIN approvals at the counter, asks for and counts stock, wastage, day-end count'],
   ['Ravi', 'Biller', '1111', 'Bills and cake orders, sends them to the cashier; KOTs'], ['Kavya', 'Cashier', '5555', 'Collects bills and cake advances (home screen), drawer, Start/End of Day'], ['Sam', 'Biller (wholesale)', '3333', 'Billing and wholesale orders'], ['Arjun', 'Time clock only', '4444', 'Clocks in and out; cannot bill'],
-  ['Nisha', 'Icing team', '6666', 'Cake kitchen: the cakes ordered on the till, picks and marks them prepared']];
+  ['Nisha', 'Icing team', '6666', 'Cake kitchen: starts cakes with a chef, takes the photo and marks them prepared']];
 const live = liveItems.map(([code, name, category, price]) => [code, name, category, price]);
 const card = `BakeWise POS demo: Sunrise Bakes (a made-up bakery)
 Rebuilt ${new Date().toLocaleString('en-IN')}. Run "npm run demo:reset" or "Reset demo.cmd" before each demo.

@@ -333,6 +333,110 @@ test('R19 delivery needs an address; the kitchen never sees phones, the address 
   assert.doesNotMatch(raw, /"(price|amount|total|paid|unit_price|line_total)"/);
 });
 
+// ---------- Cake kitchen ----------
+const nishaId = () => db.prepare("SELECT id FROM users WHERE name LIKE 'Nisha%'").get().id;
+const cakePhoto = '/uploads/00000000-0000-4000-8000-000000000025.jpg';
+const board = async (q = '') => (await as(NISHA)).ok('GET', `/api/cake-kitchen/board${q}`);
+const inTab = (b, tab, id) => b[tab].some(c => c.id === id);
+test('R25 the kitchen chooses the chef and starts the cake; only a kitchen person can be the chef', async () => {
+  const id = await confirmed({ date: when });
+  const nisha = await as(NISHA);
+  assert.ok(inTab(await board(`?from=${when}&to=${when}`), 'pending', id));
+  assert.equal((await nisha.call('POST', `/api/cake-kitchen/${id}/assign`, { chef_id: raviId })).status, 400);
+  const started = await nisha.ok('POST', `/api/cake-kitchen/${id}/assign`, { chef_id: nishaId() });
+  assert.match(started.chef, /^Nisha/);
+  const b = await board(`?from=${when}&to=${when}`);
+  assert.ok(inTab(b, 'inprocess', id) && !inTab(b, 'pending', id));
+  assert.ok(b.chefs.some(c => c.id === nishaId()) && !b.chefs.some(c => c.id === raviId));
+});
+test('R25 a cake is not prepared without being started and without its photo', async () => {
+  const id = await confirmed();
+  const nisha = await as(NISHA);
+  assert.equal((await nisha.call('POST', `/api/cake-kitchen/${id}/prepared`, { photo: cakePhoto })).status, 400, 'not started');
+  await nisha.ok('POST', `/api/cake-kitchen/${id}/assign`, { chef_id: nishaId() });
+  assert.equal((await nisha.call('POST', `/api/cake-kitchen/${id}/prepared`, {})).status, 400, 'no photo');
+  assert.equal((await nisha.call('POST', `/api/cake-kitchen/${id}/prepared`, { photo: 'https://elsewhere.example/a.jpg' })).status, 400, 'not one of our uploads');
+  await nisha.ok('POST', `/api/cake-kitchen/${id}/prepared`, { photo: cakePhoto });
+  const o = await (await as(RAVI)).ok('GET', `/api/orders/${id}`);
+  assert.equal(o.status, 'ready');
+  assert.equal(o.prepared_photo, cakePhoto, 'sales sees the photo');
+  assert.ok(inTab(await board(), 'prepared', id));
+});
+test('R25 a manager cannot skip the photo by marking a cake ready', async () => {
+  const id = await confirmed();
+  assert.equal((await (await as(OWNER)).call('PATCH', `/api/orders/${id}`, { status: 'ready' })).status, 400);
+});
+test('R25 the photo can go into the cake album with a category and minimum order', async () => {
+  const id = await confirmed();
+  const nisha = await as(NISHA);
+  await nisha.ok('POST', `/api/cake-kitchen/${id}/assign`, { chef_id: nishaId() });
+  assert.equal((await nisha.call('POST', `/api/cake-kitchen/${id}/prepared`, { photo: cakePhoto, album: true })).status, 400, 'album needs a category');
+  await nisha.ok('POST', `/api/cake-kitchen/${id}/prepared`, { photo: cakePhoto, album: true, category: 'Birthday R25', min_qty: 2 });
+  const row = db.prepare("SELECT * FROM cake_album WHERE category = 'Birthday R25'").get();
+  assert.equal(row.photo, cakePhoto);
+  assert.equal(row.min_qty, 2);
+  assert.ok(row.name, 'named after the flavour');
+  assert.ok((await board()).categories.includes('Birthday R25'));
+});
+test('R25 delayed and future cakes stay on the board, and the board shows no prices or phones', async () => {
+  const future = await confirmed({ date: inDays(5), guest_phone: '9000000025' });
+  const late = await confirmed();
+  const booked = db.prepare('SELECT pickup_date, kitchen_by FROM orders WHERE id = ?').get(late);
+  db.prepare("UPDATE orders SET pickup_date = date('now','localtime','-1 day'), kitchen_by = date('now','localtime','-1 day') || ' 09:00' WHERE id = ?").run(late);
+  const b = await board();
+  db.prepare('UPDATE orders SET pickup_date = ?, kitchen_by = ? WHERE id = ?').run(booked.pickup_date, booked.kitchen_by, late);
+  assert.ok(inTab(b, 'future', future) && !inTab(b, 'pending', future));
+  assert.ok(inTab(b, 'delayed', late));
+  assert.ok(!inTab(await board(`?from=${inDays(6)}`), 'future', future), 'the dates narrow Future');
+  const raw = JSON.stringify(b);
+  assert.ok(!raw.includes('9000000025'));
+  assert.doesNotMatch(raw, /"(price|amount|total|paid|unit_price|line_total)"/);
+});
+test('R25 the biller cannot use the kitchen board', async () => {
+  assert.equal((await (await as(RAVI)).call('GET', '/api/cake-kitchen/board')).status, 403);
+  assert.equal((await (await as(RAVI)).call('POST', '/api/cake-kitchen/photo', { data_url: '' })).status, 403);
+});
+
+test('R26 the icing team and the supervisor see the same kitchen reports, with no prices or phones', async () => {
+  const id = await confirmed({ date: when, guest_phone: '9000000026' });
+  const nisha = await as(NISHA), sunil = await as(SUNIL);
+  await nisha.ok('POST', `/api/cake-kitchen/${id}/assign`, { chef_id: nishaId() });
+  await nisha.ok('POST', `/api/cake-kitchen/${id}/prepared`, { photo: cakePhoto });
+  for (const kind of ['ck_orders', 'ck_flavours', 'ck_chefs', 'ck_delayed']) {
+    const url = `/api/report?kind=${kind}&range=custom&from=${when}&to=${when}`;
+    const mine = await nisha.ok('GET', url), theirs = await sunil.ok('GET', url);
+    assert.deepEqual(theirs.tables, mine.tables, kind);
+    const raw = JSON.stringify(mine.tables) + JSON.stringify(mine.kpis);
+    assert.ok(!raw.includes('9000000026'), `${kind} shows the phone`);
+    assert.doesNotMatch(raw, /"(price|amount|total|paid|unit_price|line_total)"|"fmt":"money"/, kind);
+  }
+  const orders = await nisha.ok('GET', `/api/report?kind=ck_orders&range=custom&from=${when}&to=${when}`);
+  const row = orders.tables[0].rows.find(r => r.id === id);
+  assert.equal(row.state, 'Prepared');
+  assert.match(row.chef, /^Nisha/);
+  const chefs = await nisha.ok('GET', `/api/report?kind=ck_chefs&range=custom&from=${when}&to=${when}`);
+  assert.ok(chefs.tables[0].rows.find(r => /^Nisha/.test(r.chef)).prepared >= 1);
+});
+test('R26 late means past the kitchen deadline', async () => {
+  const id = await confirmed({ date: when });
+  const nisha = await as(NISHA);
+  await nisha.ok('POST', `/api/cake-kitchen/${id}/assign`, { chef_id: nishaId() });
+  await nisha.ok('POST', `/api/cake-kitchen/${id}/prepared`, { photo: cakePhoto });
+  const booked = db.prepare('SELECT kitchen_by FROM orders WHERE id = ?').get(id);
+  db.prepare("UPDATE orders SET kitchen_by = date('now','localtime','-1 day') || ' 09:00' WHERE id = ?").run(id);
+  const delayed = await nisha.ok('GET', `/api/report?kind=ck_delayed&range=custom&from=${when}&to=${when}`);
+  db.prepare('UPDATE orders SET kitchen_by = ? WHERE id = ?').run(booked.kitchen_by, id);
+  const row = delayed.tables[0].rows.find(r => r.id === id);
+  assert.equal(row.on_time, 'Late');
+  assert.ok(row.late > 0);
+});
+test('R26 a biller or cashier does not get the kitchen reports, and the icing team gets no others', async () => {
+  for (const pin of [RAVI, KAVYA]) assert.equal((await (await as(pin)).call('GET', '/api/report?kind=ck_orders&range=today')).status, 403, pin);
+  const nisha = await as(NISHA);
+  for (const kind of ['summary', 'cash_payments', 'cash_dues']) assert.equal((await nisha.call('GET', `/api/report?kind=${kind}&range=today`)).status, 403, kind);
+  assert.equal((await (await as(SUNIL)).call('GET', '/api/report?kind=summary&range=today')).status, 403);
+});
+
 // ---------- Cake pickup ----------
 test('R20 settling changes only the weight and add-ons', async () => {
   const id = await confirmed();
