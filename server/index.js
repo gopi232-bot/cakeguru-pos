@@ -119,7 +119,7 @@ const RIGHT_GROUPS = [
     ['bill.comp', 'Ask for complimentary bills'], ['bill.collect', 'Take payments and collect dues'], ['bill.handover', 'Hand over orders'],
     ['bill.wallet', 'Top up wallets and sell gift cards']]],
   ['Bill control', [['bill.reprint', 'Reprint a bill'], ['bill.cancel', 'Cancel bills and refund'], ['bill.cancel_kot', 'Take items off a table after the KOT'],
-    ['bill.cancel_table', 'Cancel a table'], ['bill.nc', 'Give an item free (non-chargeable)'], ['bill.return', 'Take back items (sales return)'],
+    ['bill.cancel_table', 'Cancel a table'], ['bill.reject', 'Send back or void an unpaid bill at the cashier'], ['bill.nc', 'Give an item free (non-chargeable)'], ['bill.return', 'Take back items (sales return)'],
     ['bill.waive', 'Waive off what is left on a bill'], ['bill.paymod', 'Change how a bill was paid']]],
   ['Discounts', [['disc.code', 'Apply discount codes'], ['disc.loyalty', 'Redeem loyalty points']]],
   ['Cash & day', [['drawer.use', 'Open and close the drawer, paid in / out'], ['drawer.expected', 'See the cash the drawer should hold'], ['day.start', 'Start of Day'],
@@ -141,10 +141,10 @@ const ROLE_RIGHTS = {
   admin: RIGHT_KEYS.filter(k => !BILLING_RIGHTS.includes(k)),
   manager: RIGHT_KEYS.filter(k => k !== 'inv.po_approve'),   // R51: the owner approves purchase orders
   // R8, R35: the supervisor applies discount codes and cancels bills, by signing in or with their PIN at someone else's till.
-  supervisor: ['disc.code', 'bill.cancel', 'bill.cancel_kot', 'bill.cancel_table', 'bill.reprint'],
+  supervisor: ['disc.code', 'bill.cancel', 'bill.reject', 'bill.cancel_kot', 'bill.cancel_table', 'bill.reprint'],
   // R8: a biller's bill with a code needs a supervisor's PIN.
   biller: groupKeys('Billing', 'Discounts').filter(k => !CASHIER_ONLY.includes(k) && k !== 'disc.code'),
-  cashier: [...CASHIER_ONLY, 'bill.reprint', ...groupKeys('Cash & day')],
+  cashier: [...CASHIER_ONLY, 'bill.reprint', 'bill.reject', 'bill.paymod', ...groupKeys('Cash & day')],
   wholesale: [], kitchen: [], dispatcher: [],
   finance: [...groupKeys('Reports'), 'bill.return', 'bill.waive', 'bill.paymod', 'bill.reprint', 'inv.purchase'],
   production_manager: ['inv.recipes', 'inv.stock', 'rep.stock', 'rep.inventory'],
@@ -186,7 +186,12 @@ function requiredRights(req) {
   if (is('POST', /^\/orders$/)) { if (b.type === 'sale') r.push('bill.sale'); else if (b.type === 'order') r.push('bill.orders'); if (b.type !== 'wholesale') extras(); }
   else if (is('POST', /^\/cake-orders$/)) { r.push('bill.orders'); extras(); }
   else if (is('POST', /^\/tabs(\/\d+\/(items|bill))?$/)) { r.push('bill.tables'); if (p.endsWith('/bill')) extras(); }
-  else if (is('PATCH', /^\/orders\/\d+$/) && b.status === 'cancelled') r.push('bill.cancel');
+  else if (is('PATCH', /^\/orders\/\d+$/) && b.status === 'cancelled') {
+    // R35: an unpaid walk-in bill still at the cashier can be voided there; anything else is a cancellation.
+    const o = db.prepare('SELECT type, cashier_pending, paid FROM orders WHERE id = ?').get(Number(p.split('/')[2]));
+    r.push(o?.type === 'sale' && o.cashier_pending && o.paid <= 0.009 ? 'bill.reject' : 'bill.cancel');
+  }
+  else if (is('POST', /^\/orders\/\d+\/back-to-biller$/)) r.push('bill.reject');
   else if (is('POST', /^\/orders\/\d+\/payments$/) || is('POST', /^\/payment-requests\/\d+\/paid$/)) r.push('bill.collect');
   else if (is('POST', /^\/orders\/\d+\/fulfill$/)) r.push('bill.handover');
   else if (is('POST', /^\/orders\/\d+\/printed$/) && (db.prepare('SELECT bill_prints FROM orders WHERE id = ?').get(Number(p.split('/')[2]))?.bill_prints || 0) > 0) r.push('bill.reprint');
@@ -355,8 +360,9 @@ function requiredPerm(req) {
   if (/^\/kots(\/|$)/.test(p)) return m === 'GET' ? 'any' : 'kitchen';
   if (is('POST', /^\/offers\/check$/)) return 'sell';
   // R33: refunds on issued invoices are finance's.
-  if (is('POST', /^\/orders\/\d+\/(return|waive)$/) || is('POST', /^\/payments\/\d+\/method$/)) return 'oversee';
-  if (is('POST', /^\/orders\/\d+\/(feedback|refund-out)$/)) return 'sell';
+  if (is('POST', /^\/orders\/\d+\/(return|waive)$/)) return 'oversee';
+  if (is('POST', /^\/payments\/\d+\/method$/)) return can(req.user, 'oversee') ? 'oversee' : 'sell';   // R36: the cashier corrects how a bill was paid
+  if (is('POST', /^\/orders\/\d+\/(feedback|refund-out|back-to-biller)$/)) return 'sell';
   if (/^\/orders\/\d+\/(audit|einvoice\.json)$/.test(p) || /^\/einvoice\.json$/.test(p) || is('PUT', /^\/orders\/\d+\/irn$/)) return 'manage';
   if (/^\/(expenses|gift-cards)(\/|$)/.test(p) || /^\/customers\/\d+\/wallet$/.test(p)) return 'sell';
   if (/^\/inv(\/|$)/.test(p)) {
@@ -456,7 +462,7 @@ app.use('/api', (req, res, next) => {
   const m = req.method, p = req.path, b = req.body || {};
   const selling = (m === 'POST' && (p === '/orders' || p === '/cake-orders' || /^\/tabs(\/\d+\/(items|bill))?$/.test(p) || /^\/orders\/\d+\/(payments|fulfill)$/.test(p) || /^\/dispatch\/\d+\/delivered$/.test(p) || /^\/payment-requests\/\d+\/paid$/.test(p)
       || /^\/wholesale\/\d+\/payments$/.test(p) || (p === '/stock/bulk' && b.kind !== 'baked') || /^\/products\/\d+\/stock$/.test(p)
-      || /^\/orders\/\d+\/(return|waive|refund-out)$/.test(p) || /^\/customers\/\d+\/wallet$/.test(p) || p === '/gift-cards' || p === '/expenses'))
+      || /^\/orders\/\d+\/(return|waive|refund-out|back-to-biller)$/.test(p) || /^\/customers\/\d+\/wallet$/.test(p) || p === '/gift-cards' || p === '/expenses'))
     || (m === 'PATCH' && /^\/orders\/\d+$/.test(p) && b.status === 'cancelled');
   const drawer = m === 'POST' && /^\/drawer\/(open|move)$/.test(p);
   if (!selling && !drawer) return next();
@@ -2578,8 +2584,12 @@ app.get('/api/today', h(req => {
   const awaiting = db.prepare(`${orderListSql} WHERE o.outlet_id = ? AND o.status != 'cancelled' AND ((o.status = 'quote' AND o.stage IS NOT NULL)
       OR (o.cashier_pending = 1 AND o.total - o.paid > 0.009))
     ORDER BY o.id DESC LIMIT 50`).all(requestContext().outletId);
-  const refunds_due = has_refunds(req) ? db.prepare(`${orderListSql} WHERE o.outlet_id = ? AND o.refund_due > 0.009 ORDER BY o.id DESC LIMIT 50`).all(requestContext().outletId) : [];
-  return { date, orders, sales, taken, awaiting, refunds_due };
+  const refunds_due = collects(req) ? db.prepare(`${orderListSql} WHERE o.outlet_id = ? AND o.refund_due > 0.009 ORDER BY o.id DESC LIMIT 50`).all(requestContext().outletId) : [];
+  // The cashier's own record of the day, so a wrong payment mode can be found and corrected (R36).
+  const payments_today = collects(req) ? db.prepare(`SELECT p.id, p.order_id, p.amount, p.method, p.created_at, p.taken_by, p.note, o.invoice_no, o.type, COALESCE(c.name, o.bill_name) AS customer
+    FROM payments p JOIN orders o ON o.id = p.order_id LEFT JOIN customers c ON c.id = o.customer_id
+    WHERE o.outlet_id = ? AND date(p.created_at) = ? ORDER BY p.id DESC LIMIT 100`).all(requestContext().outletId, date) : [];
+  return { date, orders, sales, taken, awaiting, refunds_due, payments_today };
 }));
 
 app.get('/api/orders/:id', h(req => ({ ...loadOrder(req.params.id),
@@ -2682,7 +2692,29 @@ function cancelOrder(o, by = null, reason = null) {
   });
 }
 
-const has_refunds = req => hasRight(req.user, 'bill.collect');
+// R36: the cashier sends an unpaid bill back to the biller to change. The issued bill is cancelled, so its number stays on record,
+// its stock goes back, and it waits in the shop's held bills, where day close sees it too (R6). A discount code needs approving again.
+app.post('/api/orders/:id/back-to-biller', h(req => {
+  const o = loadOrder(req.params.id);
+  need(o.type === 'sale' && o.cashier_pending && o.status !== 'cancelled', 'Only a bill waiting at the cashier can go back to the biller');
+  need(o.paid <= 0.009, 'Money was taken on this bill, so it cannot go back to the biller');
+  need(o.outlet_id === requestContext().outletId, "This bill is waiting at another shop's cashier");
+  need(!o.kots?.length, 'The kitchen already has this bill’s KOT, so changing it would make the items twice. Void it instead');
+  const reason = cleanText(req.body?.reason, 200);
+  need(reason, 'Say what the customer wants changed');
+  const lines = db.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id').all(o.id).map(i => ({ product_id: i.product_id, name: i.name, qty: i.qty, unit_price: i.unit_price,
+    details: i.details ? JSON.parse(i.details) : undefined, note: i.note || undefined, ...(i.nc ? { nc: 1 } : {}) }));
+  const customer = o.customer_id ? db.prepare('SELECT * FROM customers WHERE id = ?').get(o.customer_id) : null;
+  const cart = { mode: 'sale', lines, customer, notes: o.notes || '' };
+  const id = tx(() => {
+    cancelOrder(o, req.user.name, `Sent back to the biller: ${reason}`);
+    db.prepare("UPDATE orders SET status = 'cancelled' WHERE id = ?").run(o.id);
+    return Number(db.prepare('INSERT INTO held_carts (outlet_id, label, cart, items, total, held_by) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(o.outlet_id, `Back from cashier: ${o.invoice_no || `#${o.id}`}`.slice(0, 60), JSON.stringify(cart), lines.length, o.total, o.taken_by || req.user.name).lastInsertRowid);
+  });
+  return { ok: true, held_id: id };
+}));
+const collects = req => hasRight(req.user, 'bill.collect');
 // R24, R34: the cashier pays out what is owed back to the guest.
 app.post('/api/orders/:id/refund-out', h(req => {
   const o = loadOrder(req.params.id);

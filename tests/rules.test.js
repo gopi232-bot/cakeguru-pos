@@ -416,6 +416,68 @@ test('R34 the cashier pays out a cancellation refund', async () => {
   const row = db.prepare("SELECT taken_by, role, note FROM payments WHERE order_id = ? AND amount < 0").get(id);
   assert.deepEqual([row.taken_by, row.role, row.note], ['Kavya', 'cashier', 'Refund: cake order cancelled']);
 });
+test('R35 the cashier can void an unpaid bill at the cashier with a reason, but not a paid one', async () => {
+  const kavya = await as(KAVYA);
+  const start = stockOf(product.id);
+  const bill = await (await as(RAVI)).ok('POST', '/api/orders', sale({ to_cashier: true }));
+  assert.equal((await kavya.call('PATCH', `/api/orders/${bill.id}`, { status: 'cancelled' })).status, 400);
+  assert.equal((await kavya.ok('PATCH', `/api/orders/${bill.id}`, { status: 'cancelled', cancel_reason: 'Customer does not want it' })).status, 'cancelled');
+  assert.equal(stockOf(product.id), start);
+  const paid = await (await as(RAVI)).ok('POST', '/api/orders', sale({ to_cashier: true }));
+  await collect(paid.id, paid.total);
+  assert.equal((await kavya.call('PATCH', `/api/orders/${paid.id}`, { status: 'cancelled', cancel_reason: 'Too late' })).status, 403);
+  assert.equal((await (await as(RAVI)).call('PATCH', `/api/orders/${(await (await as(RAVI)).ok('POST', '/api/orders', sale({ to_cashier: true }))).id}`, { status: 'cancelled', cancel_reason: 'No' })).status, 403);
+});
+test('R36 the cashier returns an unpaid bill to the biller, who finds it in held bills to change', async () => {
+  const kavya = await as(KAVYA), ravi = await as(RAVI);
+  const start = stockOf(product.id);
+  const bill = await ravi.ok('POST', '/api/orders', sale({ to_cashier: true }));
+  assert.equal(stockOf(product.id), start - 1);
+  assert.equal((await ravi.call('POST', `/api/orders/${bill.id}/back-to-biller`, { reason: 'x' })).status, 403);
+  assert.equal((await kavya.call('POST', `/api/orders/${bill.id}/back-to-biller`, {})).status, 400);
+  const back = await kavya.ok('POST', `/api/orders/${bill.id}/back-to-biller`, { reason: 'Wants a different cake' });
+  const gone = db.prepare('SELECT status, cancel_reason, invoice_no FROM orders WHERE id = ?').get(bill.id);
+  assert.equal(gone.status, 'cancelled');
+  assert.match(gone.cancel_reason, /Wants a different cake/);
+  assert.equal(gone.invoice_no, bill.invoice_no);    // its number stays on record
+  assert.equal(stockOf(product.id), start);
+  assert.ok(!(await kavya.ok('GET', '/api/today')).awaiting.some(a => a.id === bill.id));
+  const held = (await ravi.ok('GET', '/api/held-carts')).find(x => x.id === back.held_id);
+  assert.match(held.label, /Back from cashier/);
+  assert.equal(held.held_by, 'Ravi');
+  const blocked = await (await as(SUNIL)).call('POST', '/api/day/eod/prepare', {});
+  assert.match(blocked.data.error, /held/i);         // R6 sees it too
+  const { cart } = await ravi.ok('POST', `/api/held-carts/${back.held_id}/resume`);
+  assert.deepEqual(cart.lines.map(l => [l.product_id, l.qty, l.unit_price]), [[product.id, 1, product.price]]);
+  const again = await ravi.ok('POST', '/api/orders', sale({ to_cashier: true, items: cart.lines }));
+  assert.notEqual(again.invoice_no, bill.invoice_no);
+  await collect(again.id, again.total);
+});
+test('R36 a bill with money taken, or already in the kitchen, does not go back to the biller', async () => {
+  const kavya = await as(KAVYA), ravi = await as(RAVI);
+  const paid = await ravi.ok('POST', '/api/orders', sale({ to_cashier: true }));
+  await collect(paid.id, 1);
+  assert.equal((await kavya.call('POST', `/api/orders/${paid.id}/back-to-biller`, { reason: 'x' })).status, 400);
+  await collect(paid.id, round(paid.total - 1));
+  const ice = db.prepare("SELECT id, name, price FROM products WHERE name = 'Test scoop'").get();
+  const kot = await ravi.ok('POST', '/api/orders', sale({ to_cashier: true, items: [{ product_id: ice.id, name: ice.name, qty: 1, unit_price: ice.price }] }));
+  const refused = await kavya.call('POST', `/api/orders/${kot.id}/back-to-biller`, { reason: 'x' });
+  assert.equal(refused.status, 400);
+  assert.match(refused.data.error, /KOT/);
+  await collect(kot.id, kot.total);
+});
+test('R36 the cashier changes the payment mode and sees the day\'s payments; the biller does neither', async () => {
+  const kavya = await as(KAVYA), ravi = await as(RAVI);
+  const bill = await ravi.ok('POST', '/api/orders', sale({ to_cashier: true }));
+  await collect(bill.id, bill.total);
+  const pay = db.prepare('SELECT id FROM payments WHERE order_id = ?').get(bill.id).id;
+  assert.equal((await ravi.call('POST', `/api/payments/${pay}/method`, { method: 'upi', reason: 'x' })).status, 403);
+  assert.equal((await kavya.call('POST', `/api/payments/${pay}/method`, { method: 'upi' })).status, 400);
+  await kavya.ok('POST', `/api/payments/${pay}/method`, { method: 'upi', reason: 'Paid by UPI, keyed as cash' });
+  assert.equal(db.prepare('SELECT method FROM payments WHERE id = ?').get(pay).method, 'upi');
+  assert.ok((await kavya.ok('GET', '/api/today')).payments_today.some(p => p.id === pay));
+  assert.deepEqual((await ravi.ok('GET', '/api/today')).payments_today, []);
+});
 test('R35 End of Day is blocked while a bill at the cashier is unpaid, and the supervisor can cancel it with a reason', async () => {
   const bill = await (await as(RAVI)).ok('POST', '/api/orders', sale({ to_cashier: true }));
   const sunil = await as(SUNIL);

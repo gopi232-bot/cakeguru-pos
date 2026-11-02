@@ -194,6 +194,8 @@ const ROLE_LABEL = { biller: 'Biller', cashier: 'Cashier', supervisor: 'Supervis
 const can = perm => !!S.user && (Array.isArray(perm) ? perm.some(can) : perm === 'any' || S.user.perms.includes(perm));
 // R60: tables, bundles and the time clock can be switched off per bakery.
 const featureOn = name => S.settings[`feature_${name}`] !== '0';
+// Someone who only takes money: their screens are about payments and nothing else.
+const cashierOnly = () => has('bill.collect') && !has('bill.sale') && !has('bill.orders') && !has('bill.tables') && !can('approve') && !can('oversee');
 // A right from Staff → Rights (e.g. 'bill.reprint').
 const has = right => !!S.user?.rights?.includes(right);
 // A discount code's value: a % off or a flat amount off.
@@ -541,13 +543,13 @@ const NAV = [
   { view: 'pos', icon: '🛒', label: 'New Sale / Order', perm: 'sell', app: 'pos', at: 'shop', billing: true },
   { view: 'cakeorder', icon: '🎂', label: 'Cake order', perm: 'sell', app: 'pos', at: 'shop', billing: true },
   { view: 'cakekitchen', icon: '🧁', label: 'Cake kitchen', perm: 'kitchen', app: 'pos' },
-  { view: 'kots', icon: '🍳', label: 'KOTs', perm: 'sell', app: 'pos' },
+  { view: 'kots', icon: '🍳', label: 'KOTs', perm: 'sell', app: 'pos', notCashier: true },
   { view: 'dispatch', icon: '🛵', label: 'Dispatch', perm: 'dispatch', app: 'pos' },
-  { view: 'orders', icon: '📋', label: 'Orders', perm: ['sell', 'oversee'], app: 'both' },
+  { view: 'orders', icon: '📋', label: 'Orders', perm: ['sell', 'oversee'], app: 'both', notCashier: true },
   { view: 'stock', icon: '📦', label: 'Stock', perm: 'approve', app: 'pos' },
   { view: 'indents', icon: '🚛', label: 'Indents', perm: 'approve', app: 'pos', multi: true },
-  { view: 'customers', icon: '👥', label: 'Customers', perm: ['sell', 'oversee'], app: 'both', at: 'shop' },
-  { view: 'giftcards', icon: '🎁', label: 'Gift cards', perm: 'sell', app: 'both', at: 'shop' },
+  { view: 'customers', icon: '👥', label: 'Customers', perm: ['sell', 'oversee'], app: 'both', at: 'shop', notCashier: true },
+  { view: 'giftcards', icon: '🎁', label: 'Gift cards', perm: 'sell', app: 'both', at: 'shop', notCashier: true },
   { view: 'expenses', icon: '🧾', label: 'Expenses', perm: 'sell', app: 'both' },
   { view: 'wholesale', icon: '🚚', label: 'Wholesale', perm: 'wholesale', app: 'dash' },
   { view: 'products', icon: '🥐', label: 'Products', perm: 'manage', app: 'dash' },
@@ -563,12 +565,12 @@ const NAV = [
   { view: 'sod', perm: 'sell', app: 'pos', menu: 'none' },
 ];
 const atKitchen = () => S.outlets?.find(o => o.id === S.outletId)?.kind === 'kitchen';
-const viewAllowed = name => { const n = NAV.find(x => x.view === name); return !n || ((n.app === 'both' || n.app === APP) && can(n.perm)); };
+const viewAllowed = name => { const n = NAV.find(x => x.view === name); return !n || ((n.app === 'both' || n.app === APP) && can(n.perm) && !(n.notCashier && cashierOnly())); };
 function navItems() {
   return NAV.filter(n => (n.menu || n.app) === APP || (n.menu || n.app) === 'both')
     .filter(n => can(n.perm) && (DASH || !n.at || (n.at === 'kitchen') === atKitchen())
       && (!n.multi || S.multi) && (!n.multiOrAdmin || S.multi || can('admin'))
-      && (!n.billing || has('bill.sale') || has('bill.tables') || has('bill.orders')));
+      && (!n.billing || has('bill.sale') || has('bill.tables') || has('bill.orders')) && !(n.notCashier && cashierOnly()));
 }
 // Menu headings for each app; a screen not listed here stays at the top level (Home, Today, New Sale).
 const POS_NAV_GROUPS = [
@@ -1388,6 +1390,13 @@ async function openOrder(id, after) {
   const live = ['open', 'ready'].includes(o.status);
   const editable = live || o.status === 'quote';
   const reqs = o.payment_requests || [];
+  const cashierView = cashierOnly();
+  const atCashier = o.type === 'sale' && o.cashier_pending && o.paid <= 0.009 && o.status !== 'cancelled';
+  const fixable = o.status === 'cancelled' ? [] : o.payments.filter(p => p.amount > 0 && ['cash', 'card', 'upi', 'bank', 'cheque', 'other'].includes(p.method));
+  // R36: change the payment mode, send the bill back to the biller, or void it.
+  const cashierFoot = `${fixable.map(p => `<button class="btn" data-paymod="${p.id}">✎ Change payment mode${fixable.length > 1 ? ` (${money(p.amount)})` : ''}</button>`).join('')}
+    ${atCashier && !o.kots?.length ? '<button class="btn" id="od-back">↩️ Return to biller</button>' : ''}
+    ${atCashier ? '<button class="btn danger" id="od-cancel">Void</button>' : ''}`;
   const m = modal({
     title: `${o.channel === 'shop' ? '🌐 Online ' : o.channel === 'portal' ? '🔗 Portal ' : ''}${o.status === 'quote' ? 'quote' : TYPE_LABEL[o.type].toLowerCase()} #${o.id}${o.invoice_no ? ` · ${o.invoice_no}` : ''}`.replace(/^./, ch => ch.toUpperCase()), wide: true,
     body: `
@@ -1421,7 +1430,7 @@ async function openOrder(id, after) {
       <div class="grid g2" style="margin-top:12px">
         <div>${o.notes ? `<h3>Notes</h3><p>${esc(o.notes)}</p>` : ''}
           <h3>Payments</h3>${o.payments.length ? `<table class="small"><tbody>${o.payments.map(p => `<tr><td>${esc(fmtDateTime(p.created_at))}</td><td>${esc(p.method.toUpperCase())}${p.ref ? ` <span class="muted">${esc(p.ref)}</span>` : ''}</td><td class="num">${money(p.amount)}</td>
-            <td class="right">${o.status !== 'cancelled' && p.amount > 0 && ['cash', 'card', 'upi', 'bank', 'cheque', 'other'].includes(p.method) ? `<button class="btn sm" data-paymod="${p.id}" title="Change how this was paid">✎</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">None yet</div>'}
+            <td class="right">${has('bill.paymod') && !cashierView && o.status !== 'cancelled' && p.amount > 0 && ['cash', 'card', 'upi', 'bank', 'cheque', 'other'].includes(p.method) ? `<button class="btn sm" data-paymod="${p.id}" title="Change how this was paid">✎</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">None yet</div>'}
           ${reqs.length ? `<h3 style="margin-top:12px">Payment links</h3><table class="small"><tbody>${reqs.map(r => `<tr data-rid="${r.id}">
             <td>${esc(fmtDateTime(r.created_at))}</td><td class="num">${money(r.amount)}</td>
             <td>${r.status === 'paid' ? '<span class="badge paid">Paid</span>' : r.status === 'cancelled' ? '<span class="badge cancelled">Cancelled</span>' : '<span class="badge open">Waiting</span>'}</td>
@@ -1431,18 +1440,18 @@ async function openOrder(id, after) {
           <td>${w.status === 'sent' ? '<span class="badge paid">Sent</span>' : w.status === 'queued' ? '<span class="badge open">Sending</span>'
             : `<span class="badge due" title="${esc(w.error || '')}">Failed</span> <button class="btn sm" data-waretry>Retry</button>`}</td></tr>`).join('')}</tbody></table>` : ''}</div>
       </div>
-      ${editable && o.type !== 'sale' && !o.stage ? `<div class="spacer"></div><div class="row small"><span class="muted">Reschedule:</span>
+      ${editable && !cashierView && o.type !== 'sale' && !o.stage ? `<div class="spacer"></div><div class="row small"><span class="muted">Reschedule:</span>
         <input type="date" id="od-date" value="${esc(o.pickup_date)}" min="${todayStr()}"><select id="od-win"><option value="">Any time</option>${windows().map(w => `<option ${w === o.pickup_window ? 'selected' : ''}>${esc(w)}</option>`).join('')}</select>
         <button class="btn sm" id="od-resched">Save</button></div>` : ''}`,
-    foot: `
+    foot: cashierView ? cashierFoot : `
       <div class="row grow">
         <button class="btn sm" data-print="receipt">🧾 Receipt</button>
         ${o.kots?.length ? '<button class="btn sm" data-print="kot">🍳 KOT</button>' : ''}
         <button class="btn sm" data-print="form">📄 ${o.status === 'quote' ? 'Quote' : 'Order form'}</button>
         ${o.items.some(isCake) && o.status !== 'quote' ? '<button class="btn sm" data-print="deco">🎂 Deco ticket</button>' : ''}
         ${o.type !== 'sale' && o.status !== 'quote' ? '<button class="btn sm" data-print="packing">📦 Packing slip</button>' : ''}
-        ${o.status === 'fulfilled' && o.type === 'sale' && !['return', 'comp'].includes(o.bill_kind) && o.items.some(i => i.qty - (i.returned_qty || 0) > 0) ? '<button class="btn sm" id="od-return">↩️ Return</button>' : ''}
-        ${o.status !== 'cancelled' && o.status !== 'quote' && o.bill_kind !== 'return' && bal > 0.009 ? '<button class="btn sm" id="od-waive">✂️ Waive off</button>' : ''}
+        ${has('bill.return') && o.status === 'fulfilled' && o.type === 'sale' && !['return', 'comp'].includes(o.bill_kind) && o.items.some(i => i.qty - (i.returned_qty || 0) > 0) ? '<button class="btn sm" id="od-return">↩️ Return</button>' : ''}
+        ${has('bill.waive') && o.status !== 'cancelled' && o.status !== 'quote' && o.bill_kind !== 'return' && bal > 0.009 ? '<button class="btn sm" id="od-waive">✂️ Waive off</button>' : ''}
         ${o.status !== 'cancelled' && o.status !== 'quote' && o.bill_kind !== 'return' ? '<button class="btn sm" id="od-fb">💬 Feedback</button>' : ''}
         ${can('manage') ? '<button class="btn sm" id="od-audit">🕵 History</button>' : ''}
         ${can('manage') && o.invoice_no && o.customer_gstin && o.status !== 'cancelled' ? `<button class="btn sm" id="od-einv">🧾 E-invoice${o.irn ? ' ✓' : ''}</button>` : ''}
@@ -1506,6 +1515,11 @@ async function openOrder(id, after) {
     try { await patch({ status: 'open' }); refresh(); } catch (e) { fail(e); }
   });
   $('#od-fulfil', m.el)?.addEventListener('click', async () => { if (await handOver(o)) refresh(); });
+  $('#od-back', m.el)?.addEventListener('click', async () => {
+    const reason = await askReason(`Return ${billNo(o)} to the biller?`, 'What does the customer want changed?', 'Return to biller');
+    if (!reason) return;
+    try { await api(`/orders/${o.id}/back-to-biller`, { method: 'POST', body: { reason } }); m.close(); toast(`Sent back. ${o.taken_by || 'The biller'} finds it under held bills`); after?.(); } catch (e) { fail(e); }
+  });
   $('#od-return', m.el)?.addEventListener('click', async () => { if (await returnModal(o)) refresh(); });
   $('#od-waive', m.el)?.addEventListener('click', async () => { if (await waiveModal(o, bal)) refresh(); });
   $('#od-fb', m.el)?.addEventListener('click', () => feedbackModal(o));
@@ -1609,6 +1623,77 @@ async function handOver(o) {
 
 // ---------- View: Today (home) ----------
 let todayState = { date: todayStr(), filter: 'all', q: '', method: '' };
+const refundsCard = d => (d.refunds_due?.length ? `<div class="spacer"></div><div class="card"><h2>↩️ Money to give back (${d.refunds_due.length})</h2>
+  <div class="table-wrap"><table class="table">${d.refunds_due.map(o => `<tr data-refund="${o.id}"><td><strong>#${o.id}</strong></td><td>${esc(o.customer_name || '')}</td>
+    <td class="small">${o.status === 'cancelled' ? 'Cake order cancelled' : 'Advance above the final bill'}</td><td class="num"><strong>${money(o.refund_due)}</strong></td>
+    <td class="right"><button class="btn sm primary" data-refund-pay>Pay out</button></td></tr>`).join('')}</table></div></div>` : '');
+const awaitingTile = o => {
+  const isQuote = o.status === 'quote', amount = isQuote ? depositDue(o) : balanceOf(o);
+  const when = isQuote ? `Advance of ${money(o.total)} · due ${esc(fmtDate(o.pickup_date))}` : o.type === 'sale' ? `Bill · ${esc(fmtHM(String(o.created_at || '').slice(11, 16)))}` : `Balance at pickup · ${esc(fmtDate(o.pickup_date))}`;
+  return `<div class="await-tile" data-await="${o.id}">
+    <div class="row"><strong class="grow">${o.type === 'sale' ? esc(billNo(o)) : `#${o.id}`}</strong><strong class="await-amt">${money(amount)}</strong></div>
+    <div class="await-who">${esc(o.customer_name || o.bill_name || (o.type === 'sale' ? 'Walk-in' : ''))}${o.taken_by ? ` <span class="small muted">· ${esc(o.taken_by)}</span>` : ''}</div>
+    <div class="small muted await-items">${esc(o.summary || '')}</div>
+    <div class="small muted">${when}</div>
+    <div class="row await-acts"><button class="btn sm" data-await-open>Open</button><button class="btn sm primary grow" data-collect>${isQuote ? 'Collect advance' : `Collect ${money(amount)}`}</button></div>
+  </div>`;
+};
+const awaitingCard = d => (d.awaiting?.length ? `<div class="spacer"></div><div class="card"><h2>💳 Waiting at the cashier (${d.awaiting.length})</h2>
+  <p class="small muted">Bills and orders sent by the billers of this shop. Cake orders go to the kitchen once the advance is collected.</p>
+  <div class="await-grid">${d.awaiting.map(awaitingTile).join('')}</div></div>` : '');
+// The cashier's home: money only. What is waiting, what goes back, what the drawer holds and what was taken today.
+let cashierTimer = null, cashierSeen = '';
+async function cashierHome(main, quiet = false) {
+  const today = todayStr();
+  const d = await api(`/today?date=${today}`);
+  const seen = JSON.stringify(d);
+  if (quiet && seen === cashierSeen) return;   // nothing new: leave the screen alone
+  cashierSeen = seen;
+  const toCollect = d.awaiting.reduce((a, o) => a + (o.status === 'quote' ? depositDue(o) : balanceOf(o)), 0);
+  const giveBack = d.refunds_due.reduce((a, o) => a + o.refund_due, 0);
+  const pays = d.payments_today, taken = pays.reduce((a, p) => a + p.amount, 0);
+  const byMethod = Object.entries(pays.reduce((a, p) => ({ ...a, [p.method]: (a[p.method] || 0) + p.amount }), {})).filter(([, v]) => Math.abs(v) > 0.009);
+  const canFix = p => p.amount > 0 && ['cash', 'card', 'upi', 'bank', 'cheque', 'other'].includes(p.method);
+  main.innerHTML = `
+    <div class="toolbar"><h1>💳 Cashier · ${esc(fmtDate(today))}</h1><span class="grow"></span>
+      ${S.day?.mode !== 'open' && S.day?.can_start && has('day.start') ? '<a class="btn primary" href="#/sod">☀️ Start of Day</a>' : ''}</div>
+    <div class="drawer-bar card" id="drawer-bar"></div><div class="spacer"></div>
+    <div class="grid g4">
+      <div class="card kpi"><div class="v">${money(toCollect)}</div><div class="l">To collect now (${d.awaiting.length})</div></div>
+      <div class="card kpi"><div class="v">${money(taken)}</div><div class="l">Collected today, after refunds</div></div>
+      <div class="card kpi"><div class="v">${money(giveBack)}</div><div class="l">To give back (${d.refunds_due.length})</div></div>
+      <div class="card kpi"><div class="l">By payment mode</div>${byMethod.map(([k, v]) => `<div class="row small"><span class="grow">${esc(k.toUpperCase())}</span><strong>${money(v)}</strong></div>`).join('') || '<div class="small muted">Nothing yet</div>'}</div>
+    </div>
+    ${refundsCard(d)}
+    ${awaitingCard(d)}
+    ${d.awaiting.length || d.refunds_due.length ? '' : '<div class="spacer"></div><div class="card empty">Nothing is waiting. New bills from the billers appear here.</div>'}
+    <div class="spacer"></div>
+    <div class="card"><h2>Today's payments (${pays.length})</h2>${pays.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Time</th><th>Bill</th><th>Customer</th><th>Mode</th><th>Taken by</th><th class="num">Amount</th><th></th></tr></thead><tbody>
+      ${pays.map(p => `<tr data-pay="${p.id}" data-oid="${p.order_id}"><td>${esc(fmtHM(String(p.created_at || '').slice(11, 16)))}</td><td><strong>${esc(p.invoice_no || `#${p.order_id}`)}</strong></td><td>${esc(p.customer || 'Walk-in')}</td>
+        <td>${esc(p.method.toUpperCase())}${p.note ? `<div class="small muted">${esc(p.note)}</div>` : ''}</td><td>${esc(p.taken_by || '')}</td><td class="num">${money(p.amount)}</td>
+        <td class="right">${canFix(p) ? '<button class="btn sm" data-pay-fix>✎ Change mode</button>' : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No payments yet today.</p>'}</div>`;
+  const go = () => cashierHome(main);
+  paintDrawerBar($('#drawer-bar'));
+  main.onclick = async e => {
+    const rf = e.target.closest('[data-refund-pay]');
+    if (rf) return refundOut(d.refunds_due.find(x => x.id === Number(rf.closest('[data-refund]').dataset.refund)), go);
+    const fix = e.target.closest('[data-pay-fix]');
+    if (fix) {
+      const row = fix.closest('[data-pay]');
+      try { if (await payMethodModal(await api(`/orders/${row.dataset.oid}`), Number(row.dataset.pay))) go(); } catch (er) { fail(er); }
+      return;
+    }
+    const b = e.target.closest('button');
+    const aw = b && e.target.closest('[data-await]');
+    if (!aw) return;
+    const o = d.awaiting.find(x => x.id === Number(aw.dataset.await));
+    if (b.dataset.awaitOpen !== undefined) return openOrder(o.id, go);
+    if (b.dataset.collect !== undefined && await (o.status !== 'quote' ? collectBill(o) : collectAdvance(o))) go();
+  };
+  // Bills arrive from the billers while the cashier watches this screen.
+  clearInterval(cashierTimer);
+  cashierTimer = setInterval(() => { if (currentView !== 'today' || !document.body.contains(main)) clearInterval(cashierTimer); else if (S.user && !document.querySelector('.modal-bg')) cashierHome(main, true).catch(() => {}); }, 15_000);
+}
 // The cashier pays back what is owed to the guest (R24, R34).
 function refundOut(o, after) {
   const m = modal({ title: `Give back ${money(o.refund_due)} · #${o.id}`, body: `<div class="form"><label class="field">How<select id="ro-m">${['cash', 'upi', 'card', 'bank', 'other'].map(x => `<option value="${x}">${x.toUpperCase()}</option>`).join('')}</select></label></div>
@@ -1619,6 +1704,7 @@ function refundOut(o, after) {
   };
 }
 views.today = async main => {
+  if (cashierOnly()) return cashierHome(main);
   const d = await api(`/today?date=${todayState.date}`);
   const counts = { all: d.orders.length, open: 0, ready: 0, fulfilled: 0 };
   d.orders.forEach(o => counts[o.status]++);
@@ -1647,17 +1733,8 @@ views.today = async main => {
       <div class="card kpi"><div class="v">${counts.fulfilled}</div><div class="l">Handed over</div></div>
       <div class="card kpi"><div class="v">${money(dueTotal)}</div><div class="l">Balance to collect</div></div>
     </div>
-    ${d.refunds_due?.length ? `<div class="spacer"></div><div class="card"><h2>↩️ Money to give back (${d.refunds_due.length})</h2>
-      <div class="table-wrap"><table class="table">${d.refunds_due.map(o => `<tr data-refund="${o.id}"><td><strong>#${o.id}</strong></td><td>${esc(o.customer_name || '')}</td>
-        <td class="small">${o.status === 'cancelled' ? 'Cake order cancelled' : 'Advance above the final bill'}</td><td class="num"><strong>${money(o.refund_due)}</strong></td>
-        <td class="right"><button class="btn sm primary" data-refund-pay>Pay out</button></td></tr>`).join('')}</table></div></div>` : ''}
-    ${d.awaiting?.length ? `<div class="spacer"></div><div class="card"><h2>💳 Waiting at the cashier (${d.awaiting.length})</h2>
-      <p class="small muted">Bills and orders sent by the billers of this shop. Cake orders go to the kitchen once the advance is collected.</p>
-      <div class="table-wrap"><table class="table">${d.awaiting.map(o => `<tr data-await="${o.id}"><td><strong>${o.type === 'sale' ? esc(billNo(o)) : `#${o.id}`}</strong>${o.taken_by ? `<div class="small muted">${esc(o.taken_by)}</div>` : ''}</td><td>${esc(o.customer_name || o.bill_name || (o.type === 'sale' ? 'Walk-in' : ''))} <span class="muted small">${esc(o.customer_phone || '')}</span><div class="small muted">${esc(o.summary || '')}</div></td>
-        ${o.status !== 'quote' ? `<td class="small">${o.type === 'sale' ? `Bill · ${esc(fmtHM(String(o.created_at || '').slice(11, 16)))}` : `Balance at pickup · ${esc(fmtDate(o.pickup_date))}`}</td><td class="num">To pay <strong>${money(balanceOf(o))}</strong></td>
-        <td class="right nowrap"><button class="btn sm" data-await-open>Open</button> <button class="btn sm primary" data-collect>Collect ${money(balanceOf(o))}</button></td></tr>`
-        : `<td class="small">Due ${esc(fmtDate(o.pickup_date))} ${esc(o.pickup_window || '')}</td><td class="num">Advance <strong>${money(depositDue(o))}</strong><div class="small muted">of ${money(o.total)}</div></td>
-        <td class="right nowrap"><button class="btn sm" data-await-open>Open</button> <button class="btn sm primary" data-collect>Collect advance</button></td></tr>`}`).join('')}</table></div></div>` : ''}
+    ${refundsCard(d)}
+    ${awaitingCard(d)}
     <div class="spacer"></div>
     <div class="toolbar">
       <div class="tabs">${['all', 'open', 'ready', 'fulfilled'].map(f => `<button class="tab ${todayState.filter === f ? 'active' : ''}" data-filter="${f}">${f === 'all' ? 'All' : STATUS_LABEL[f]} (${counts[f]})</button>`).join('')}</div>

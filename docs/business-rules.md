@@ -16,7 +16,7 @@ Decision (2 Nov 2026, owner's note): there are **two applications**. The **POS**
 | Role | App | Does | Never does |
 |---|---|---|---|
 | Biller | POS | Builds bills and cake orders, holds and resumes bills, sets final cake weight at pickup | Takes money (R2), gives discounts (R8) |
-| Cashier | POS | Collects payments and advances, returns excess advance, X report | Changes items or prices on a bill |
+| Cashier | POS | Collects payments and advances, returns excess advance, X report; changes a payment mode, returns an unpaid bill to the biller or voids it (R35, R36). Sees only money on their home screen | Changes items or prices on a bill |
 | Supervisor (shop) | POS | Receives and counts kitchen stock, asks for stock (R58), records wastage, day-end stock count. Approves at the counter with their PIN: discount codes (R8), a cake without advance (R16), cancellation refunds (R34), cancelling an unpaid bill (R35) | Collects money, types in an arbitrary discount |
 | Icing team | POS | Makes cakes, marks them prepared | Sees prices or the guest's phone |
 | Finance manager | Dashboard | Refunds, approves day close, supplier payments | Bills |
@@ -64,7 +64,8 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 - R32 **(confirmed)** Expected cash in the drawer includes cash advances and excludes advance refunds paid out.
 - R33 **(confirmed)** Refunds on issued invoices are done by finance, with a reason.
 - R34 **(you said, 2 Nov 2026)** A customer cancels a cake order after paying the advance: before the kitchen starts, the whole advance is refunded; after it starts, a supervisor decides how much, with a reason. The cashier pays it out either way.
-- R35 **(you said, 2 Nov 2026)** End of Day is blocked while a bill sent to the cashier is unpaid. The cashier collects it, or a supervisor cancels it with a reason.
+- R35 **(you said, 2 Nov 2026)** End of Day is blocked while a bill sent to the cashier is unpaid. The cashier collects it, or the cashier or a supervisor voids it with a reason if the customer doesn't want it (owner, 2 Nov 2026).
+- R36 **(you said, 2 Nov 2026)** On a bill, the cashier only changes the payment mode, returns an unpaid bill to the biller, or voids it. A returned bill waits in the biller's held bills to be changed and sent again. The cashier's home screen and menu show money only: no pickups, orders, customers, gift cards or KOTs.
 
 ### Stock and day-end
 - R40 **(you said)** At day-end the supervisor enters a physical count for every stock-tracked item; the day cannot close without it.
@@ -155,3 +156,8 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
   - Recording baked stock does not wait for the shops' Start of Day, because the kitchen works before the shops open. Dispatch already did not.
   - A refund waiting for the cashier does not block End of Day (R35 covers unpaid bills only). It stays on the cashier's list into the next day.
   - Refunds on a paid walk-in bill stay with finance (R33); only cake advances go through the supervisor and cashier (R34).
+- 2 Nov 2026: cashier's screens (R35, R36). Choices made while building, for the owner to overrule:
+  - A returned bill already had its invoice number, so that bill is cancelled with the reason and the changed bill gets a new number when sent again. No number is reused or lost.
+  - A bill whose KOT has printed can't be returned, because sending it again would make the items twice. It can be voided.
+  - A discount code on a returned bill has to be approved again.
+  - Printing and reprinting a receipt, gift cards and wallet top-ups are no longer on the cashier's screens. A receipt still prints when a bill is collected.
