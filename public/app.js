@@ -2566,6 +2566,7 @@ async function checkout(asQuote = false, kind = null) {
 
 // ---------- Estimates (R3, R36) ----------
 const ESTIMATE_KIND = { due: 'Due bill', comp: 'Complimentary' };
+const estimateRow = (l, v) => `<tr><td>${l}</td><td class="rs">: Rs.</td><td class="right">${v}</td></tr>`;
 const estimateHtml = x => `<div class="receipt bill page">
     <div class="bill-name">${esc(S.settings.bakery_name)}</div>
     <div class="bill-seal bill-seal-est">ESTIMATE</div>
@@ -2575,6 +2576,13 @@ const estimateHtml = x => `<div class="receipt bill page">
     ${x.customer_name || x.bill_name ? `<div>Customer: ${esc(x.customer_name || x.bill_name)}</div>` : ''}
     <table class="bill-items"><thead><tr><th>Item</th><th class="right">Qty</th><th class="right">Amount</th></tr></thead><tbody>
       ${x.items.map(i => `<tr><td>${esc(i.name)}</td><td class="right">${qtyCell(i.qty)}</td><td class="right">${money2(i.line_total)}</td></tr>`).join('')}
+    </tbody></table>
+    <table class="bill-totals"><tbody>
+      ${estimateRow('Sub Total', money2(x.subtotal))}
+      ${x.discount ? estimateRow(esc(discLabel(x)), `-${money2(x.discount)}`) : ''}
+      ${x.tax ? estimateRow(x.tax_inclusive ? 'Includes GST' : 'GST', money2(x.tax)) : ''}
+      ${x.delivery_charge ? estimateRow('Delivery', money2(x.delivery_charge)) : ''}
+      ${Math.abs(x.round_off || 0) >= 0.005 ? estimateRow('Round off', `${x.round_off > 0 ? '+' : ''}${money2(x.round_off)}`) : ''}
     </tbody></table>
     <div class="bill-due">To pay: ${money2(x.total)}</div></div>`;
 function estimateDone(x) {
