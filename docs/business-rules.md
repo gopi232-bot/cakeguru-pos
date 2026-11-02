@@ -114,13 +114,15 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
 | T15 | R24, R34 | The excess-advance refund is on the biller's settle screen; refunds on a cancelled cake order follow R34. | ❌ |
 | T16 | R35 | End of Day does not check for unpaid bills at the cashier. | ❌ |
 | T17 | R60 | Tables, bundles and the time clock have no on/off setting per bakery. | ❌ |
+| T18 | R1 | Actions record the person's name, not the role they used. | ❌ Found by the rule tests |
+| T19 | R10 | A cake order is accepted with the name "Walk-in" and with no mobile number. | ❌ Found by the rule tests |
 
 
 ---
 
 ## Part 4 — How it is tested
 
-1. **Rule tests**: for each rule, automated "given / when / then" tests, including what must not happen (e.g. "a cake with no advance never appears on the kitchen list").
+1. **Rule tests** (`tests/rules.test.js`): an automated test for each rule, including what must not happen (e.g. "a cake with no advance never appears on the kitchen list"). A test marked `todo` names a gap in part 3 and does not fail the build; remove the mark when the gap is built.
 2. **Independent check**: a separate Claude session that sees only this document and the running demo (not the code or this conversation) checks every rule in part 2 and reports gaps.
 3. **Day-in-the-life on the demo**, by you or a staff member in real roles: Start of Day → walk-in sale with ice cream and pizza → hold and resume → cake booking → cashier collects advance → kitchen → final weight and add-on → pickup and balance → excess advance return → day-end count → Z report.
 4. A change is finished only when its step in part 3 is ✅.
