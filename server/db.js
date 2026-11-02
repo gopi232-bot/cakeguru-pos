@@ -1457,4 +1457,8 @@ CREATE TABLE IF NOT EXISTS material_indent_items (
   PRIMARY KEY (indent_id, material_id)
 )`);
 addColumn('material_transfers', 'indent_id', 'INTEGER REFERENCES material_indents(id)');
+// R37: a bill returned by the cashier, what replaced it, and KOTs stopped by a void.
+addColumn('held_carts', 'from_order_id', 'INTEGER');
+addColumn('orders', 'replaces_order_id', 'INTEGER');
+addColumn('kots', 'voided_at', 'TEXT');
 for (const f of ['tables', 'bundles', 'timeclock']) db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run(`feature_${f}`, '1');   // R60

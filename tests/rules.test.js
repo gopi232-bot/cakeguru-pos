@@ -448,23 +448,77 @@ test('R36 the cashier returns an unpaid bill to the biller, who finds it in held
   const blocked = await (await as(SUNIL)).call('POST', '/api/day/eod/prepare', {});
   assert.match(blocked.data.error, /held/i);         // R6 sees it too
   const { cart } = await ravi.ok('POST', `/api/held-carts/${back.held_id}/resume`);
+  assert.equal(cart.replaces_order, bill.id);
   assert.deepEqual(cart.lines.map(l => [l.product_id, l.qty, l.unit_price]), [[product.id, 1, product.price]]);
-  const again = await ravi.ok('POST', '/api/orders', sale({ to_cashier: true, items: cart.lines }));
+  const again = await ravi.ok('POST', '/api/orders', sale({ to_cashier: true, items: cart.lines, replaces_order: bill.id }));
   assert.notEqual(again.invoice_no, bill.invoice_no);
+  assert.equal((await ravi.ok('GET', '/api/held-carts')).filter(x => x.id === back.held_id).length, 0);
   await collect(again.id, again.total);
 });
-test('R36 a bill with money taken, or already in the kitchen, does not go back to the biller', async () => {
+test('R36 a bill with money taken does not go back to the biller', async () => {
   const kavya = await as(KAVYA), ravi = await as(RAVI);
   const paid = await ravi.ok('POST', '/api/orders', sale({ to_cashier: true }));
   await collect(paid.id, 1);
   assert.equal((await kavya.call('POST', `/api/orders/${paid.id}/back-to-biller`, { reason: 'x' })).status, 400);
   await collect(paid.id, round(paid.total - 1));
-  const ice = db.prepare("SELECT id, name, price FROM products WHERE name = 'Test scoop'").get();
-  const kot = await ravi.ok('POST', '/api/orders', sale({ to_cashier: true, items: [{ product_id: ice.id, name: ice.name, qty: 1, unit_price: ice.price }] }));
-  const refused = await kavya.call('POST', `/api/orders/${kot.id}/back-to-biller`, { reason: 'x' });
-  assert.equal(refused.status, 400);
-  assert.match(refused.data.error, /KOT/);
-  await collect(kot.id, kot.total);
+});
+// R37: the kitchen hears only the difference.
+const scoops = qty => { const ice = db.prepare("SELECT id, name, price FROM products WHERE name = 'Test scoop'").get(); return [{ product_id: ice.id, name: ice.name, qty, unit_price: ice.price }]; };
+const kotsOf = id => db.prepare('SELECT kind, items, voided_at FROM kots WHERE order_id = ? ORDER BY id').all(id).map(k => ({ kind: k.kind, qty: JSON.parse(k.items)[0].qty, voided: !!k.voided_at }));
+const returned = async qty => {
+  const bill = await (await as(RAVI)).ok('POST', '/api/orders', sale({ to_cashier: true, items: scoops(qty) }));
+  const back = await (await as(KAVYA)).ok('POST', `/api/orders/${bill.id}/back-to-biller`, { reason: 'Customer changed it' });
+  return { bill, held: back.held_id };
+};
+test('R37 a bill the kitchen has can go back; sent unchanged, the kitchen gets nothing new', async () => {
+  const ravi = await as(RAVI);
+  const { bill, held } = await returned(2);
+  assert.deepEqual(kotsOf(bill.id), [{ kind: 'new', qty: 2, voided: false }]);   // the kitchen carries on
+  const again = await ravi.ok('POST', '/api/orders', sale({ to_cashier: true, items: scoops(2), replaces_order: bill.id }));
+  assert.deepEqual(again.fresh_kots, []);
+  assert.deepEqual(kotsOf(again.id), [{ kind: 'new', qty: 2, voided: false }]);   // its ticket followed the new bill
+  assert.equal(db.prepare('SELECT replaces_order_id FROM orders WHERE id = ?').get(again.id).replaces_order_id, bill.id);
+  assert.ok(!(await ravi.ok('GET', '/api/held-carts')).some(x => x.id === held));
+  assert.match((await ravi.call('POST', '/api/orders', sale({ to_cashier: true, items: scoops(2), replaces_order: bill.id }))).data.error, /already sent/);
+  await collect(again.id, again.total);
+});
+test('R37 an added item gets a KOT for the extra only', async () => {
+  const { bill } = await returned(1);
+  const again = await (await as(RAVI)).ok('POST', '/api/orders', sale({ to_cashier: true, items: scoops(3), replaces_order: bill.id }));
+  assert.equal(again.fresh_kots.length, 1);
+  assert.deepEqual(kotsOf(again.id), [{ kind: 'new', qty: 1, voided: false }, { kind: 'new', qty: 2, voided: false }]);
+  await collect(again.id, again.total);
+});
+test('R37 taking off an item the kitchen has needs a supervisor, and the kitchen gets a cancel KOT', async () => {
+  const ravi = await as(RAVI);
+  const { bill } = await returned(3);
+  assert.equal((await ravi.call('POST', '/api/orders', sale({ to_cashier: true, items: scoops(1), replaces_order: bill.id }))).status, 403);
+  const again = await ravi.ok('POST', '/api/orders', sale({ to_cashier: true, items: scoops(1), replaces_order: bill.id }), SUNIL);
+  assert.deepEqual(kotsOf(again.id), [{ kind: 'new', qty: 3, voided: false }, { kind: 'cancel', qty: 2, voided: false }]);
+  assert.equal(again.fresh_kots.length, 1);
+  assert.ok((await ravi.ok('GET', '/api/kots')).some(k => k.kind === 'cancel' && k.order_id === again.id));   // on the kitchen's screen
+  assert.ok(db.prepare("SELECT 1 FROM order_audit WHERE order_id = ? AND action = 'item_void' AND by = 'Sunil'").get(again.id));
+  await collect(again.id, again.total);
+});
+test('R37 clearing the cart does not lose a returned bill; deleting it tells the kitchen', async () => {
+  const ravi = await as(RAVI);
+  const { bill, held } = await returned(1);
+  await ravi.ok('POST', `/api/held-carts/${held}/resume`);
+  assert.ok((await ravi.ok('GET', '/api/held-carts')).some(x => x.id === held));   // still listed after resume
+  assert.equal((await ravi.call('DELETE', `/api/held-carts/${held}`, { reason: 'Customer left' })).status, 403);
+  const gone = await ravi.ok('DELETE', `/api/held-carts/${held}`, { reason: 'Customer left' }, SUNIL);
+  assert.equal(gone.kots.length, 1);
+  assert.deepEqual(kotsOf(bill.id), [{ kind: 'new', qty: 1, voided: true }, { kind: 'cancel', qty: 1, voided: false }]);
+});
+test('R37 voiding a bill the kitchen has needs a supervisor; its ticket leaves the board and a cancel KOT goes out', async () => {
+  const kavya = await as(KAVYA);
+  const bill = await (await as(RAVI)).ok('POST', '/api/orders', sale({ to_cashier: true, items: scoops(1) }));
+  const body = { status: 'cancelled', cancel_reason: 'Customer does not want it' };
+  assert.equal((await kavya.call('PATCH', `/api/orders/${bill.id}`, body)).status, 403);
+  await kavya.ok('PATCH', `/api/orders/${bill.id}`, body, SUNIL);
+  assert.deepEqual(kotsOf(bill.id), [{ kind: 'new', qty: 1, voided: true }, { kind: 'cancel', qty: 1, voided: false }]);
+  const board = (await kavya.ok('GET', '/api/kots')).filter(k => k.order_id === bill.id);
+  assert.deepEqual(board.map(k => k.kind), ['cancel']);
 });
 test('R36 the cashier changes the payment mode and sees the day\'s payments; the biller does neither', async () => {
   const kavya = await as(KAVYA), ravi = await as(RAVI);
@@ -477,6 +531,8 @@ test('R36 the cashier changes the payment mode and sees the day\'s payments; the
   assert.equal(db.prepare('SELECT method FROM payments WHERE id = ?').get(pay).method, 'upi');
   assert.ok((await kavya.ok('GET', '/api/today')).payments_today.some(p => p.id === pay));
   assert.deepEqual((await ravi.ok('GET', '/api/today')).payments_today, []);
+  await kavya.ok('POST', `/api/orders/${bill.id}/printed`, {});   // the receipt, and a reprint of it
+  await kavya.ok('POST', `/api/orders/${bill.id}/printed`, {});
 });
 test('R35 End of Day is blocked while a bill at the cashier is unpaid, and the supervisor can cancel it with a reason', async () => {
   const bill = await (await as(RAVI)).ok('POST', '/api/orders', sale({ to_cashier: true }));

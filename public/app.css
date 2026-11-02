@@ -622,6 +622,7 @@ tr.stats-row td { color: var(--muted); font-style: italic; }
 .kot-card { display: flex; flex-direction: column; gap: 6px; border-left: 4px solid var(--accent, #c8102e); }
 .kot-card.late { border-left-color: #d97706; background: color-mix(in srgb, #d97706 8%, transparent); }
 .kot-card.done { opacity: .6; border-left-color: #16a34a; }
+.kot-card.cancel { border-left-color: #b91c1c; background: color-mix(in srgb, #b91c1c 8%, transparent); }
 .kot-items { margin: 4px 0; padding-left: 18px; }
 .kot-items li { margin: 2px 0; }
 /* E-invoice block on a bill */

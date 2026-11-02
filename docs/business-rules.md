@@ -65,7 +65,8 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 - R33 **(confirmed)** Refunds on issued invoices are done by finance, with a reason.
 - R34 **(you said, 2 Nov 2026)** A customer cancels a cake order after paying the advance: before the kitchen starts, the whole advance is refunded; after it starts, a supervisor decides how much, with a reason. The cashier pays it out either way.
 - R35 **(you said, 2 Nov 2026)** End of Day is blocked while a bill sent to the cashier is unpaid. The cashier collects it, or the cashier or a supervisor voids it with a reason if the customer doesn't want it (owner, 2 Nov 2026).
-- R36 **(you said, 2 Nov 2026)** On a bill, the cashier only changes the payment mode, returns an unpaid bill to the biller, or voids it. A returned bill waits in the biller's held bills to be changed and sent again. The cashier's home screen and menu show money only: no pickups, orders, customers, gift cards or KOTs.
+- R36 **(you said, 2 Nov 2026)** On a bill, the cashier prints the receipt, collects, changes the payment mode, returns an unpaid bill to the biller, or voids it. A returned bill waits in the biller's held bills to be changed and sent again. The cashier's home screen and menu show money only: no pickups, orders, customers, gift cards or KOTs.
+- R37 **(built 2 Nov 2026, owner to confirm)** A bill the kitchen already has can still go back to the biller, and the kitchen carries on meanwhile. Sent again, the kitchen hears only the difference: added items get a KOT, removed items get a cancel KOT, unchanged items print nothing. Removing an item, voiding the bill or deleting the returned bill needs a supervisor when the kitchen has it, and sends a cancel KOT. Every one shows in the Items cancelled after KOT report.
 
 ### Stock and day-end
 - R40 **(you said)** At day-end the supervisor enters a physical count for every stock-tracked item; the day cannot close without it.
@@ -158,6 +159,7 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
   - Refunds on a paid walk-in bill stay with finance (R33); only cake advances go through the supervisor and cashier (R34).
 - 2 Nov 2026: cashier's screens (R35, R36). Choices made while building, for the owner to overrule:
   - A returned bill already had its invoice number, so that bill is cancelled with the reason and the changed bill gets a new number when sent again. No number is reused or lost.
-  - A bill whose KOT has printed can't be returned, because sending it again would make the items twice. It can be voided.
+  - A returned bill stays in held bills until it goes out again or is deleted, even after the biller opens it, so clearing the cart can't lose what the kitchen is making. It can only go out again as a walk-in bill.
+  - When a kitchen item is cancelled, its ingredients go back into stock even if the kitchen already made it. Making that wastage is not built yet.
   - A discount code on a returned bill has to be approved again.
-  - Printing and reprinting a receipt, gift cards and wallet top-ups are no longer on the cashier's screens. A receipt still prints when a bill is collected.
+  - Gift cards and wallet top-ups are no longer on the cashier's screens.

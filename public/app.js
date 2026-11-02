@@ -1393,10 +1393,12 @@ async function openOrder(id, after) {
   const cashierView = cashierOnly();
   const atCashier = o.type === 'sale' && o.cashier_pending && o.paid <= 0.009 && o.status !== 'cancelled';
   const fixable = o.status === 'cancelled' ? [] : o.payments.filter(p => p.amount > 0 && ['cash', 'card', 'upi', 'bank', 'cheque', 'other'].includes(p.method));
-  // R36: change the payment mode, send the bill back to the biller, or void it.
-  const cashierFoot = `${fixable.map(p => `<button class="btn" data-paymod="${p.id}">✎ Change payment mode${fixable.length > 1 ? ` (${money(p.amount)})` : ''}</button>`).join('')}
-    ${atCashier && !o.kots?.length ? '<button class="btn" id="od-back">↩️ Return to biller</button>' : ''}
-    ${atCashier ? '<button class="btn danger" id="od-cancel">Void</button>' : ''}`;
+  // R36: the receipt, collecting, changing the payment mode, sending the bill back to the biller, or voiding it.
+  const collectable = o.status === 'quote' ? o.stage && depositDue(o) > 0.009 : o.status !== 'cancelled' && bal > 0.009;
+  const cashierFoot = `<div class="row grow"><button class="btn" data-print="receipt">🧾 Receipt</button></div>${fixable.map(p => `<button class="btn" data-paymod="${p.id}">✎ Change payment mode${fixable.length > 1 ? ` (${money(p.amount)})` : ''}</button>`).join('')}
+    ${atCashier ? '<button class="btn" id="od-back">↩️ Return to biller</button>' : ''}
+    ${atCashier ? '<button class="btn danger" id="od-cancel">Void</button>' : ''}
+    ${collectable ? `<button class="btn primary" id="od-collect">${o.status === 'quote' ? 'Collect advance' : `Collect ${money(bal)}`}</button>` : ''}`;
   const m = modal({
     title: `${o.channel === 'shop' ? '🌐 Online ' : o.channel === 'portal' ? '🔗 Portal ' : ''}${o.status === 'quote' ? 'quote' : TYPE_LABEL[o.type].toLowerCase()} #${o.id}${o.invoice_no ? ` · ${o.invoice_no}` : ''}`.replace(/^./, ch => ch.toUpperCase()), wide: true,
     body: `
@@ -1515,6 +1517,9 @@ async function openOrder(id, after) {
     try { await patch({ status: 'open' }); refresh(); } catch (e) { fail(e); }
   });
   $('#od-fulfil', m.el)?.addEventListener('click', async () => { if (await handOver(o)) refresh(); });
+  $('#od-collect', m.el)?.addEventListener('click', async () => {
+    if (await (o.status === 'quote' ? collectAdvance(o) : collectBill(o))) { m.close(); after?.(); }
+  });
   $('#od-back', m.el)?.addEventListener('click', async () => {
     const reason = await askReason(`Return ${billNo(o)} to the biller?`, 'What does the customer want changed?', 'Return to biller');
     if (!reason) return;
@@ -1540,6 +1545,7 @@ async function openOrder(id, after) {
     const c = modal({
       title: `Cancel ${what}`,
       body: `<div class="form"><label class="field full">Why is it cancelled? *<input id="cx-reason" maxlength="200" placeholder="e.g. Customer changed mind, wrong item billed"></label></div>
+        ${!o.tab_id && o.kots?.some(k => k.kind === 'new') ? '<p class="small muted">The kitchen already has this bill, so a supervisor approves and the kitchen gets a cancel KOT.</p>' : ''}
         ${cakePaid ? (started
           ? `<p>The kitchen has started and ${money(o.paid)} was paid. How much goes back?</p><div class="form"><label class="field">Goes back<input id="cx-due" type="number" min="0" max="${o.paid}" step="0.01"></label></div><p class="small muted">The cashier pays it out.</p>`
           : `<p>The kitchen has not started, so the whole advance of <strong>${money(o.paid)}</strong> goes back. The cashier pays it out.</p>`)
@@ -1557,6 +1563,8 @@ async function openOrder(id, after) {
       if (!cancel_reason) { toast('Say why it is cancelled', true); return $('#cx-reason', c.el).focus(); }
       try {
         await patch({ status: 'cancelled', cancel_reason, refund: method ? { method, amount: Number($('#cx-amt', c.el).value) } : null, refund_amount: $('#cx-due', c.el)?.value });
+        const after_ = await api(`/orders/${o.id}`).catch(() => null);
+        printKots((after_?.kots || []).filter(k => k.kind === 'cancel' && !o.kots?.some(x => x.id === k.id)));   // R37
         c.close(); toast(cakePaid ? 'Cancelled · the refund is on the cashier’s list' : method ? `Cancelled · refund ${money(Number($('#cx-amt', c.el).value))} ${method.toUpperCase()}` : 'Cancelled'); refresh();
       } catch (e) { fail(e); }
     };
@@ -1671,12 +1679,14 @@ async function cashierHome(main, quiet = false) {
     <div class="card"><h2>Today's payments (${pays.length})</h2>${pays.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Time</th><th>Bill</th><th>Customer</th><th>Mode</th><th>Taken by</th><th class="num">Amount</th><th></th></tr></thead><tbody>
       ${pays.map(p => `<tr data-pay="${p.id}" data-oid="${p.order_id}"><td>${esc(fmtHM(String(p.created_at || '').slice(11, 16)))}</td><td><strong>${esc(p.invoice_no || `#${p.order_id}`)}</strong></td><td>${esc(p.customer || 'Walk-in')}</td>
         <td>${esc(p.method.toUpperCase())}${p.note ? `<div class="small muted">${esc(p.note)}</div>` : ''}</td><td>${esc(p.taken_by || '')}</td><td class="num">${money(p.amount)}</td>
-        <td class="right">${canFix(p) ? '<button class="btn sm" data-pay-fix>✎ Change mode</button>' : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No payments yet today.</p>'}</div>`;
+        <td class="right"><button class="btn sm" data-pay-receipt>🧾 Receipt</button> ${canFix(p) ? '<button class="btn sm" data-pay-fix>✎ Change mode</button>' : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No payments yet today.</p>'}</div>`;
   const go = () => cashierHome(main);
   paintDrawerBar($('#drawer-bar'));
   main.onclick = async e => {
     const rf = e.target.closest('[data-refund-pay]');
     if (rf) return refundOut(d.refunds_due.find(x => x.id === Number(rf.closest('[data-refund]').dataset.refund)), go);
+    const rc = e.target.closest('[data-pay-receipt]');
+    if (rc) return printOrders([Number(rc.closest('[data-pay]').dataset.oid)], 'receipt');
     const fix = e.target.closest('[data-pay-fix]');
     if (fix) {
       const row = fix.closest('[data-pay]');
@@ -2112,7 +2122,8 @@ async function heldCartsModal() {
       } else if (b.dataset.drop) {
         const reason = await askReason('Delete this held bill?', 'Why is it deleted?', 'Delete');
         if (!reason) return;
-        await api(`/held-carts/${b.dataset.drop}`, { method: 'DELETE', body: { reason } });
+        const gone = await api(`/held-carts/${b.dataset.drop}`, { method: 'DELETE', body: { reason } });
+        printKots(gone.kots || []);   // R37
         m.close();
       } else return;
       S.held = await api('/held-carts'); paintCart();
@@ -2194,7 +2205,10 @@ function paintCart() {
     const b = e.target.closest('button'); if (!b) return;
     const lineEl = e.target.closest('.cart-line');
     const line = lineEl && cart.lines.find(l => l.key === Number(lineEl.dataset.key));
-    if (b.dataset.mode) { cart.mode = b.dataset.mode; return paintCart(); }
+    if (b.dataset.mode) {
+      if (cart.replaces_order && b.dataset.mode !== 'sale') return toast('This bill came back from the cashier: it goes out again as a walk-in bill', true);
+      cart.mode = b.dataset.mode; return paintCart();
+    }
     if (b.dataset.voiditem) return voidTabItem(Number(b.dataset.voiditem));
     if (b.dataset.ful) { cart.fulfillment = b.dataset.ful; if (b.dataset.ful === 'delivery' && !cart.address) cart.address = cart.customer?.address || ''; return paintCart(); }
     switch (b.dataset.act) {
@@ -2517,6 +2531,7 @@ async function checkout(asQuote = false, kind = null) {
   const body = {
     type: isOrder ? 'order' : 'sale', customer_id: cart.customer?.id || null, items: cartItems(),
     discount_code: cart.discount.code, discount_ref: cart.discount.ref, redeem_rewards: kind === 'comp' ? 0 : cart.rewards, payments, taken_by: staff(), as_quote: asQuote, ...extrasBody(), ...extra,
+    ...(cart.replaces_order ? { replaces_order: cart.replaces_order } : {}),
     ...(isOrder ? {
       fulfillment: cart.fulfillment, pickup_date: cart.pickup_date, pickup_window: cart.pickup_window,
       delivery_address: cart.address, delivery_charge: cart.delivery_charge, notes: cart.notes,
@@ -2532,6 +2547,7 @@ async function checkout(asQuote = false, kind = null) {
     try { o = await send(owner); } catch (er) { return fail(er); }
   }
   if (!o) return;
+  if (cart.replaces_order) S.held = await api('/held-carts').catch(() => S.held);
   cart = { ...freshCart(), mode: isTable ? 'table' : 'sale' };
   paintCart();
   S.products = await api('/products').catch(() => S.products);
@@ -2564,7 +2580,9 @@ function doneModal(o) {
   });
   $$('[data-print]', m.el).forEach(b => b.onclick = () => printOrders([o.id], b.dataset.print));
   // The bill and its KOTs print one after the other. A table's KOTs went out round by round, so only its bill.
-  if (S.settings.kot_auto_print !== '0' && (o.tab_id || o.kots?.length)) { printHtml(receiptHtml(o) + (o.tab_id ? '' : kotsHtml(o))); markPrinted([o.id]); }
+  // R37: a returned bill sent again prints only what changed for the kitchen.
+  const toKitchen = o.fresh_kots ? { ...o, kots: o.kots.filter(k => o.fresh_kots.includes(k.id)) } : o;
+  if (S.settings.kot_auto_print !== '0' && (o.tab_id || o.kots?.length)) { printHtml(receiptHtml(o) + (o.tab_id ? '' : kotsHtml(toKitchen))); markPrinted([o.id]); }
   $('#dm-request', m.el)?.addEventListener('click', () => { m.close(); requestPayment(o); });
 }
 
@@ -5844,11 +5862,13 @@ views.kots = async main => {
   const ks = await api('/kots');
   const open = ks.filter(k => !k.done_at), done = ks.filter(k => k.done_at).slice(0, 20);
   const age = k => Math.max(0, Math.round((Date.now() - new Date(k.created_at.replace(' ', 'T')).getTime()) / 60000));
-  const card = k => `<div class="card kot-card ${k.done_at ? 'done' : age(k) >= 15 ? 'late' : ''}" data-kot="${k.id}">
-    <div class="row"><strong class="grow">KOT ${k.kot_no} · ${esc(k.counter_name)}</strong><span class="small muted">${k.done_at ? `done ${esc(fmtHM(k.done_at.slice(11, 16)))}` : `${age(k)} min`}</span></div>
+  const cancel = k => k.kind === 'cancel';
+  const card = k => `<div class="card kot-card ${k.done_at ? 'done' : cancel(k) ? 'cancel' : age(k) >= 15 ? 'late' : ''}" data-kot="${k.id}">
+    <div class="row"><strong class="grow">${cancel(k) ? 'CANCEL ' : ''}KOT ${k.kot_no} · ${esc(k.counter_name)}</strong><span class="small muted">${k.done_at ? `done ${esc(fmtHM(k.done_at.slice(11, 16)))}` : `${age(k)} min`}</span></div>
     <div class="small muted">${k.table_label ? `🍽 Table ${esc(k.table_label)}` : 'Counter sale'}${k.taken_by ? ` · ${esc(k.taken_by)}` : ''}</div>
     <ul class="kot-items">${k.items.map(i => `<li><strong>${fmtQty(i.qty)} ×</strong> ${esc(i.name)}${i.note ? `<div class="small">↳ ${esc(i.note)}</div>` : ''}</li>`).join('')}</ul>
-    <button class="btn ${k.done_at ? '' : 'primary'} block" data-done="${k.id}">${k.done_at ? 'Undo' : '✓ Done'}</button></div>`;
+    ${cancel(k) && !k.done_at ? '<div class="small"><strong>Do not make these</strong></div>' : ''}
+    <button class="btn ${k.done_at ? '' : 'primary'} block" data-done="${k.id}">${k.done_at ? 'Undo' : cancel(k) ? '✓ Seen' : '✓ Done'}</button></div>`;
   main.innerHTML = `<div class="toolbar"><h1>KOTs</h1><span class="grow small muted">Mark each KOT done when it leaves the counter: the KOT process time report uses it.</span><button class="btn" id="kt-ref">↻ Refresh</button></div>
     ${open.length ? `<div class="kot-grid">${open.map(card).join('')}</div>` : '<div class="empty card">Nothing waiting 👍</div>'}
     ${done.length ? `<h3 style="margin-top:16px">Done today</h3><div class="kot-grid">${done.map(card).join('')}</div>` : ''}`;

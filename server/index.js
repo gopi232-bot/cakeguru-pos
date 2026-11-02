@@ -183,13 +183,22 @@ function requiredRights(req) {
     if (Number(b.redeem_rewards) > 0) r.push('disc.loyalty');
     if (Array.isArray(b.items) && b.items.some(i => i?.nc)) r.push('bill.nc');
   };
-  if (is('POST', /^\/orders$/)) { if (b.type === 'sale') r.push('bill.sale'); else if (b.type === 'order') r.push('bill.orders'); if (b.type !== 'wholesale') extras(); }
+  if (is('POST', /^\/orders$/)) {
+    if (b.type === 'sale') r.push('bill.sale'); else if (b.type === 'order') r.push('bill.orders');
+    if (b.type !== 'wholesale') extras();
+    if (b.replaces_order && kitchenChange(sentToKitchen(Number(b.replaces_order)), Array.isArray(b.items) ? b.items : []).remove.length) r.push('bill.cancel_kot');   // R37
+  }
   else if (is('POST', /^\/cake-orders$/)) { r.push('bill.orders'); extras(); }
   else if (is('POST', /^\/tabs(\/\d+\/(items|bill))?$/)) { r.push('bill.tables'); if (p.endsWith('/bill')) extras(); }
   else if (is('PATCH', /^\/orders\/\d+$/) && b.status === 'cancelled') {
     // R35: an unpaid walk-in bill still at the cashier can be voided there; anything else is a cancellation.
     const o = db.prepare('SELECT type, cashier_pending, paid FROM orders WHERE id = ?').get(Number(p.split('/')[2]));
     r.push(o?.type === 'sale' && o.cashier_pending && o.paid <= 0.009 ? 'bill.reject' : 'bill.cancel');
+    if (sentToKitchen(Number(p.split('/')[2])).size) r.push('bill.cancel_kot');   // R37: the kitchen already has it
+  }
+  else if (is('DELETE', /^\/held-carts\/\d+$/)) {
+    const held = db.prepare('SELECT from_order_id FROM held_carts WHERE id = ?').get(Number(p.split('/')[2]));
+    if (held?.from_order_id && sentToKitchen(held.from_order_id).size) r.push('bill.cancel_kot');
   }
   else if (is('POST', /^\/orders\/\d+\/back-to-biller$/)) r.push('bill.reject');
   else if (is('POST', /^\/orders\/\d+\/payments$/) || is('POST', /^\/payment-requests\/\d+\/paid$/)) r.push('bill.collect');
@@ -2321,6 +2330,11 @@ function awardPoints(orderId) {
 
 function createOrder(body, { internal = false, confirmUnpaid = false, cake = false, tab = null } = {}) {
   const type = ['sale', 'order', 'wholesale'].includes(body.type) ? body.type : 'sale';
+  const replaced = Number(body.replaces_order) || null;
+  if (replaced) {
+    need(type === 'sale' && !tab, 'A bill returned by the cashier goes out again as a walk-in bill');
+    need(db.prepare('SELECT 1 FROM held_carts WHERE from_order_id = ? AND deleted_at IS NULL').get(replaced), 'This returned bill was already sent again or deleted');
+  }
   const cust = body.customer_id ? db.prepare('SELECT * FROM customers WHERE id = ?').get(body.customer_id) : null;
   const ws = type === 'wholesale' ? wholesalePricing(body.customer_id) : null;
   if (ws) {
@@ -2532,6 +2546,7 @@ function createOrder(body, { internal = false, confirmUnpaid = false, cake = fal
     if (status === 'fulfilled') issueInvoice(id);
     // Kitchen items print a KOT per counter; a table's were printed round by round.
     if (tab) db.prepare('UPDATE orders SET tab_id = ?, table_label = ? WHERE id = ?').run(tab.id, tab.label, id);
+    else if (replaced) resendToKitchen(replaced, id, lines, orderOutlet, body.taken_by);
     else if (type === 'sale') makeKots({ outlet: orderOutlet, lines, orderId: id, takenBy: body.taken_by });
     // Walk-in sales come off the shelf (bundles by their components); future orders are baked to order.
     if (type === 'sale') for (const c of componentLines(lines)) moveStock(c.product_id, -c.qty, kind === 'comp' ? 'complimentary' : 'sale', { orderId: id, by: body.taken_by, outlet: orderOutlet });
@@ -2594,7 +2609,11 @@ app.get('/api/today', h(req => {
 
 app.get('/api/orders/:id', h(req => ({ ...loadOrder(req.params.id),
   whatsapp: db.prepare('SELECT id, event, status, error, created_at, sent_at FROM whatsapp_messages WHERE order_id = ? ORDER BY id').all(req.params.id) })));
-app.post('/api/orders', h(req => loadOrder(createOrder(req.body))));
+app.post('/api/orders', h(req => {
+  const o = loadOrder(createOrder(req.body));
+  if (requestContext().freshKots) o.fresh_kots = requestContext().freshKots;   // the only KOTs to print: the kitchen has the rest
+  return o;
+}));
 // The bill was printed: later prints are marked "Duplicate Copy".
 app.post('/api/orders/:id/printed', h(req => {
   const o = db.prepare('SELECT id, bill_prints FROM orders WHERE id = ?').get(req.params.id);
@@ -2674,7 +2693,7 @@ app.patch('/api/orders/:id', h(req => {
   return loadOrder(o.id);
 }));
 
-function cancelOrder(o, by = null, reason = null) {
+function cancelOrder(o, by = null, reason = null, { keepKitchen = false } = {}) {
   tx(() => {
     need(o.bill_kind !== 'return', "A return can't be cancelled");
     need(!db.prepare("SELECT 1 FROM orders WHERE return_of = ? AND status != 'cancelled'").get(o.id), 'Items on this bill were returned; it can no longer be cancelled');
@@ -2689,7 +2708,54 @@ function cancelOrder(o, by = null, reason = null) {
         .run(o.points_used, o.points_earned, o.customer_id);
       db.prepare('UPDATE orders SET points_used = 0, points_earned = 0 WHERE id = ?').run(o.id);
     }
+    if (!keepKitchen) cancelInKitchen(o, by, reason);
   });
+}
+
+// R37: what the kitchen has for a walk-in bill, per product: its KOTs less its cancel KOTs.
+function sentToKitchen(orderId) {
+  const idOf = new Map(db.prepare('SELECT name, product_id FROM order_items WHERE order_id = ?').all(orderId).map(i => [i.name, i.product_id]));
+  const sent = new Map();
+  for (const k of db.prepare('SELECT kind, items FROM kots WHERE order_id = ? AND tab_id IS NULL').all(orderId)) for (const i of JSON.parse(k.items)) {
+    const product_id = idOf.get(i.name);
+    if (!product_id) continue;
+    const had = sent.get(product_id) || { product_id, name: i.name, qty: 0 };
+    sent.set(product_id, { ...had, qty: round2(had.qty + (k.kind === 'cancel' ? -i.qty : i.qty)) });
+  }
+  for (const [id, s] of sent) if (s.qty <= 0) sent.delete(id);
+  return sent;
+}
+// What a changed bill means for the kitchen: only the difference.
+function kitchenChange(sent, lines) {
+  const left = new Map([...sent].map(([id, s]) => [id, s.qty])), add = [];
+  for (const l of lines) {
+    const had = left.get(l.product_id) || 0, qty = Number(l.qty) || 0;
+    if (qty > had + 0.0001) add.push({ ...l, qty: round2(qty - had) });
+    left.set(l.product_id, Math.max(0, round2(had - qty)));
+  }
+  return { add, remove: [...sent.values()].map(s => ({ ...s, qty: left.get(s.product_id) })).filter(s => s.qty > 0) };
+}
+function auditKitchenCancel(orderId, kots, reason, by) {
+  for (const k of kots) for (const i of k.items) audit(orderId, 'item_void', { kotId: k.id, item: `${fmtQtyS(i.qty)} × ${i.name}`, old: i.qty, now: 0, reason: cleanText(reason, 120) || null, by });
+}
+// A returned bill goes out again: the kitchen hears only what changed, and its earlier KOTs follow the new bill.
+function resendToKitchen(oldId, id, lines, outlet, takenBy) {
+  const { add, remove } = kitchenChange(sentToKitchen(oldId), lines);
+  const added = makeKots({ outlet, lines: add, orderId: id, takenBy });
+  const cancels = makeKots({ outlet, lines: remove, orderId: id, takenBy, kind: 'cancel' });
+  auditKitchenCancel(id, cancels, 'Taken off when the returned bill was changed', requestContext().approver || takenBy);
+  db.prepare('UPDATE kots SET order_id = ? WHERE order_id = ? AND tab_id IS NULL').run(id, oldId);
+  db.prepare('UPDATE orders SET replaces_order_id = ? WHERE id = ?').run(oldId, id);
+  db.prepare('DELETE FROM held_carts WHERE from_order_id = ?').run(oldId);
+  requestContext().freshKots = [...added, ...cancels].map(k => k.id);
+}
+// A bill is gone for good: today's kitchen stops work on it. Yesterday's food is long gone, so no slip for that.
+function cancelInKitchen(o, by, reason) {
+  if (o.type !== 'sale' || !db.prepare('SELECT 1 FROM kots WHERE order_id = ? AND tab_id IS NULL AND business_date = ?').get(o.id, businessDateOf(o.outlet_id || 1))) return [];
+  const kots = makeKots({ outlet: o.outlet_id || 1, lines: [...sentToKitchen(o.id).values()], orderId: o.id, takenBy: by, kind: 'cancel' });
+  db.prepare("UPDATE kots SET voided_at = datetime('now','localtime') WHERE order_id = ? AND kind = 'new' AND done_at IS NULL").run(o.id);
+  auditKitchenCancel(o.id, kots, reason, requestContext().approver || by);
+  return kots;
 }
 
 // R36: the cashier sends an unpaid bill back to the biller to change. The issued bill is cancelled, so its number stays on record,
@@ -2699,18 +2765,17 @@ app.post('/api/orders/:id/back-to-biller', h(req => {
   need(o.type === 'sale' && o.cashier_pending && o.status !== 'cancelled', 'Only a bill waiting at the cashier can go back to the biller');
   need(o.paid <= 0.009, 'Money was taken on this bill, so it cannot go back to the biller');
   need(o.outlet_id === requestContext().outletId, "This bill is waiting at another shop's cashier");
-  need(!o.kots?.length, 'The kitchen already has this bill’s KOT, so changing it would make the items twice. Void it instead');
   const reason = cleanText(req.body?.reason, 200);
   need(reason, 'Say what the customer wants changed');
   const lines = db.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id').all(o.id).map(i => ({ product_id: i.product_id, name: i.name, qty: i.qty, unit_price: i.unit_price,
     details: i.details ? JSON.parse(i.details) : undefined, note: i.note || undefined, ...(i.nc ? { nc: 1 } : {}) }));
   const customer = o.customer_id ? db.prepare('SELECT * FROM customers WHERE id = ?').get(o.customer_id) : null;
-  const cart = { mode: 'sale', lines, customer, notes: o.notes || '' };
+  const cart = { mode: 'sale', lines, customer, notes: o.notes || '', replaces_order: o.id };
   const id = tx(() => {
-    cancelOrder(o, req.user.name, `Sent back to the biller: ${reason}`);
+    cancelOrder(o, req.user.name, `Sent back to the biller: ${reason}`, { keepKitchen: true });   // R37: the kitchen carries on
     db.prepare("UPDATE orders SET status = 'cancelled' WHERE id = ?").run(o.id);
-    return Number(db.prepare('INSERT INTO held_carts (outlet_id, label, cart, items, total, held_by) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(o.outlet_id, `Back from cashier: ${o.invoice_no || `#${o.id}`}`.slice(0, 60), JSON.stringify(cart), lines.length, o.total, o.taken_by || req.user.name).lastInsertRowid);
+    return Number(db.prepare('INSERT INTO held_carts (outlet_id, label, cart, items, total, held_by, from_order_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(o.outlet_id, `Back from cashier: ${o.invoice_no || `#${o.id}`}`.slice(0, 60), JSON.stringify(cart), lines.length, o.total, o.taken_by || req.user.name, o.id).lastInsertRowid);
   });
   return { ok: true, held_id: id };
 }));
@@ -3104,8 +3169,9 @@ app.delete('/api/expenses/:id', h(req => {
 // ---------- KOT board: counters mark tickets done (KOT process time) ----------
 app.get('/api/kots', h(req => {
   const date = businessDateOf(requestContext().outletId);
-  return db.prepare(`SELECT * FROM kots WHERE outlet_id = ? AND (business_date = ? OR done_at IS NULL) AND kind = 'new' ${req.query.counter ? 'AND counter_id = ?' : ''}
-    ORDER BY done_at IS NOT NULL, id DESC LIMIT 200`).all(...[requestContext().outletId, date, ...(req.query.counter ? [Number(req.query.counter)] : [])]).map(kotRow);
+  // Today's cancel slips show too, so a kitchen working from the screen hears about them. A voided ticket leaves the board.
+  return db.prepare(`SELECT * FROM kots WHERE outlet_id = ? AND voided_at IS NULL AND ((kind = 'new' AND (business_date = ? OR done_at IS NULL)) OR (kind = 'cancel' AND business_date = ?)) ${req.query.counter ? 'AND counter_id = ?' : ''}
+    ORDER BY done_at IS NOT NULL, id DESC LIMIT 200`).all(...[requestContext().outletId, date, date, ...(req.query.counter ? [Number(req.query.counter)] : [])]).map(kotRow);
 }));
 app.post('/api/kots/:id/done', h(req => {
   const k = db.prepare('SELECT * FROM kots WHERE id = ?').get(req.params.id);
@@ -3716,23 +3782,32 @@ app.post('/api/held-carts', h(req => {
   need(cart && Array.isArray(cart.lines) && cart.lines.length, 'Nothing to hold');
   need(raw.length <= 50000, 'This bill is too large to hold');
   const name = String(label || '').trim().slice(0, 60) || 'Walk-in';
-  const id = Number(db.prepare('INSERT INTO held_carts (outlet_id, label, cart, items, total, held_by) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(requestContext().outletId, name, raw, cart.lines.length, Number(total) || 0, req.user.name).lastInsertRowid);
-  return { id, label: name };
+  // A returned bill held again keeps its one place in the list.
+  const fromOrder = (Number(cart.replaces_order) && db.prepare('SELECT from_order_id FROM held_carts WHERE from_order_id = ? AND outlet_id = ? AND deleted_at IS NULL').get(Number(cart.replaces_order), requestContext().outletId)?.from_order_id) || null;
+  return tx(() => {
+    if (fromOrder) db.prepare('DELETE FROM held_carts WHERE from_order_id = ?').run(fromOrder);
+    const id = Number(db.prepare('INSERT INTO held_carts (outlet_id, label, cart, items, total, held_by, from_order_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(requestContext().outletId, name, raw, cart.lines.length, Number(total) || 0, req.user.name, fromOrder).lastInsertRowid);
+    return { id, label: name };
+  });
 }));
 app.post('/api/held-carts/:id/resume', h(req => {
   const row = db.prepare('SELECT * FROM held_carts WHERE id = ? AND outlet_id = ? AND deleted_at IS NULL').get(req.params.id, requestContext().outletId);
   if (!row) throw new HttpError(404, 'This bill was already resumed or deleted');
-  db.prepare('DELETE FROM held_carts WHERE id = ?').run(row.id);
+  // R37: a returned bill stays listed until it goes out again or is deleted, so clearing the cart can't lose what the kitchen is making.
+  if (!row.from_order_id) db.prepare('DELETE FROM held_carts WHERE id = ?').run(row.id);
   return { id: row.id, label: row.label, cart: JSON.parse(row.cart) };
 }));
 // R5: a deleted held bill stays on record with who deleted it and why.
 app.delete('/api/held-carts/:id', h(req => {
   const reason = cleanText(req.body?.reason, 200);
   need(reason, 'Say why this held bill is deleted');
-  db.prepare("UPDATE held_carts SET deleted_at = datetime('now','localtime'), deleted_by = ?, delete_reason = ? WHERE id = ? AND outlet_id = ? AND deleted_at IS NULL")
-    .run(req.user.name, reason, req.params.id, requestContext().outletId);
-  return { ok: true };
+  const row = db.prepare('SELECT from_order_id FROM held_carts WHERE id = ? AND outlet_id = ? AND deleted_at IS NULL').get(req.params.id, requestContext().outletId);
+  return tx(() => {
+    db.prepare("UPDATE held_carts SET deleted_at = datetime('now','localtime'), deleted_by = ?, delete_reason = ? WHERE id = ? AND outlet_id = ? AND deleted_at IS NULL")
+      .run(req.user.name, reason, req.params.id, requestContext().outletId);
+    return { ok: true, kots: row?.from_order_id ? cancelInKitchen(loadOrder(row.from_order_id), req.user.name, reason) : [] };   // R37
+  });
 }));
 app.get('/api/kitchen-counters', h(() => db.prepare('SELECT * FROM kitchen_counters ORDER BY sort, id').all().map(counterRow)));
 app.post('/api/kitchen-counters', h(req => {
