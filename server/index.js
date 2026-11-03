@@ -117,7 +117,7 @@ const can = (u, perm) => !!u && (perm === 'any' || permsOf(u).has(perm));
 // A role ticks its rights by default; the admin can tick or untick any right for one person.
 const RIGHT_GROUPS = [
   ['Billing', [['bill.sale', 'Take-away bills'], ['bill.tables', 'Dine-in tables'], ['bill.orders', 'Orders and cake orders'], ['bill.due', 'Due bills (pay later)'],
-    ['bill.comp', 'Ask for complimentary bills'], ['bill.collect', 'Take payments'], ['bill.handover', 'Hand over orders'],
+    ['bill.comp', 'Ask for complimentary bills'], ['bill.collect', 'Take payments'], ['bill.handover', 'Complete orders'],
     ['bill.wallet', 'Top up wallets and sell gift cards']]],
   ['Bill control', [['bill.reprint', 'Reprint a bill'], ['bill.cancel', 'Cancel bills and refund'], ['bill.cancel_kot', 'Take items off a table after the KOT'],
     ['bill.cancel_table', 'Cancel a table'], ['bill.reject', 'Return an estimate to the biller or void it'], ['bill.nc', 'Give an item free (non-chargeable)'], ['bill.return', 'Take back items (sales return)'],
@@ -225,6 +225,8 @@ function requiredRights(req) {
   return r;
 }
 const nowLocal = () => db.prepare("SELECT datetime('now','localtime') AS t").get().t;
+// R28: every bill's total is in whole rupees; the difference is kept as its round-off.
+const toRupee = exact => { const total = Math.round(exact); return { total, round_off: round2(total - exact) }; };
 const minutesBetween = (a, b) => Math.max(0, (Date.parse(b.replace(' ', 'T')) - Date.parse(a.replace(' ', 'T'))) / 60000);
 
 function findUserByPin(pin) {
@@ -2113,7 +2115,7 @@ app.post('/api/cake-orders', h(req => {
   const items = cakeItems(b);
   // The biller agrees the advance; nothing is paid here. The order waits as a quote until the cashier collects it,
   // then confirmIfDeposited moves it to the kitchen. A manager's PIN can still confirm it without the advance.
-  const advance = round2(b.advance || 0);
+  const advance = Math.ceil(round2(b.advance || 0));   // R28
   need(advance >= 0, "The advance can't be negative");
   return loadOrder(tx(() => {
     const id = createOrder({
@@ -2139,7 +2141,7 @@ app.put('/api/cake-orders/:id', h(req => {
   const cust = db.prepare('SELECT * FROM customers WHERE id = ?').get(o.customer_id);
   const taxed = lineTaxes(lines, discount, !!cust?.tax_exempt, o.tax_inclusive === 1);
   const delivery = Math.max(0, round2(b.packing_charge));
-  const total = round2(subtotal - discount + (o.tax_inclusive === 1 ? 0 : taxed.tax) + delivery);
+  const { total, round_off: roundOff } = toRupee(round2(subtotal - discount + (o.tax_inclusive === 1 ? 0 : taxed.tax) + delivery));
   need(o.paid <= total + 0.001, `${o.paid} has been paid, more than the new total of ${total}. Refund the difference first`);
   const note = b.date !== o.pickup_date ? enforceRules(orderRules({ type: 'order', pickup_date: b.date, items: lines }).violations, b.override_pin) : null;
   tx(() => {
@@ -2151,6 +2153,7 @@ app.put('/api/cake-orders/:id', h(req => {
         subtotal = ?, discount = ?, tax = ?, total = ?, notes = ?, outlet_id = COALESCE(?, outlet_id) WHERE id = ?`)
       .run(customerId, f.fulfillment, b.date, b.time, f.fulfillment === 'delivery' ? f.address : null, delivery,
         subtotal, discount, taxed.tax, total, f.remarks, activeOutlet(b.outlet_id), o.id);
+    db.prepare('UPDATE orders SET round_off = ? WHERE id = ?').run(roundOff, o.id);
     cakeExtras.run(f.kitchen_by, f.taken_by, f.recipient_name, f.recipient_phone, f.delivery_note, o.id);
     const changed = [`Modified by ${b.taken_by}`, note].filter(Boolean).join('; ');
     db.prepare("UPDATE orders SET override_by = COALESCE(?, override_by), override_note = TRIM(COALESCE(override_note || '; ', '') || ?, '; ') WHERE id = ?")
@@ -2166,7 +2169,7 @@ app.put('/api/cake-orders/:id', h(req => {
 // design, guest, dates and payments stay. If the advance is now more than the bill, the difference goes back.
 app.post('/api/cake-orders/:id/settle', h(req => {
   const o = loadOrder(req.params.id);
-  need(o.stage && o.status !== 'fulfilled', 'Only a cake order that has not been handed over can be settled');
+  need(o.stage && o.status !== 'fulfilled', 'Only a cake order that has not been completed can be settled');
   need(o.status === 'ready', 'The kitchen has not marked this cake prepared yet');
   const b = req.body || {};
   const rows = db.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id').all(o.id).map(i => ({ ...i, details: i.details ? JSON.parse(i.details) : null }));
@@ -2202,9 +2205,9 @@ app.post('/api/cake-orders/:id/settle', h(req => {
   const discount = o.bill_kind === 'comp' ? subtotal : Math.min(subtotal, o.discount_flat != null ? o.discount_flat : round2(subtotal * (o.discount_pct || 0) / 100));
   const cust = db.prepare('SELECT * FROM customers WHERE id = ?').get(o.customer_id);
   const taxed = lineTaxes(priced, discount, !!cust?.tax_exempt, o.tax_inclusive === 1);
-  const total = round2(subtotal - discount + (o.tax_inclusive === 1 ? 0 : taxed.tax) + (Number(o.delivery_charge) || 0));
+  const { total, round_off: roundOff } = toRupee(round2(subtotal - discount + (o.tax_inclusive === 1 ? 0 : taxed.tax) + (Number(o.delivery_charge) || 0)));
   const excess = round2(o.paid - total);
-  if (b.preview) return { subtotal, discount, tax: taxed.tax, tax_inclusive: o.tax_inclusive === 1, delivery_charge: Number(o.delivery_charge) || 0, total, paid: o.paid, balance: Math.max(0, round2(total - o.paid)), refund: Math.max(0, excess) };
+  if (b.preview) return { subtotal, discount, tax: taxed.tax, tax_inclusive: o.tax_inclusive === 1, delivery_charge: Number(o.delivery_charge) || 0, round_off: roundOff, total, paid: o.paid, balance: Math.max(0, round2(total - o.paid)), refund: Math.max(0, excess) };
   // R24: the cashier returns it. A cashier settling says how; otherwise it waits on the cashier's list.
   if (excess > 0.009 && b.refund_method) need(['cash', 'card', 'upi', 'bank', 'other'].includes(b.refund_method), 'Choose how it goes back to the guest');
   const by = req.user?.name || b.taken_by || null;
@@ -2212,7 +2215,7 @@ app.post('/api/cake-orders/:id/settle', h(req => {
     db.prepare('DELETE FROM order_items WHERE order_id = ?').run(o.id);
     const ins = db.prepare('INSERT INTO order_items (order_id, product_id, name, qty, unit_price, line_total, details, tax_rate, tax_amount, hsn) VALUES (?,?,?,?,?,?,?,?,?,?)');
     for (const l of taxed.lines) ins.run(o.id, l.product_id, l.name, l.qty, l.unit_price, l.line_total, l.details, l.tax_rate, l.tax_amount, l.hsn);
-    db.prepare('UPDATE orders SET subtotal = ?, discount = ?, tax = ?, total = ? WHERE id = ?').run(subtotal, discount, taxed.tax, total, o.id);
+    db.prepare('UPDATE orders SET subtotal = ?, discount = ?, tax = ?, total = ?, round_off = ? WHERE id = ?').run(subtotal, discount, taxed.tax, total, roundOff, o.id);
     if (excess > 0.009 && b.refund_method) {
       db.prepare("INSERT INTO payments (order_id, amount, method, taken_by, note) VALUES (?, ?, ?, ?, 'Refund: advance above final bill')").run(o.id, -excess, b.refund_method, by);
       db.prepare('UPDATE orders SET paid = paid - ?, refund_due = 0 WHERE id = ?').run(excess, o.id);
@@ -2258,7 +2261,7 @@ function kitchenReportRows(p, range) {
     const late = o.kitchen_by ? Math.round((Date.parse((o.ready_at || now).replace(' ', 'T')) - Date.parse(o.kitchen_by.replace(' ', 'T'))) / 60000) : null;
     return { id: o.id, card, bill: `#${o.id}`, outlet: card.outlet || '', day: o.pickup_date, time: o.pickup_window || '', guest: card.guest || '',
       cake: flavours.map(f => `${f.qty} ${f.uom} ${f.name}`).join(', '), type: card.cakes.map(c => c.details.cake_type).filter(Boolean).join(', '), kg: round2(flavours.filter(f => f.uom === 'kg').reduce((a, f) => a + f.qty, 0)),
-      state: o.status === 'fulfilled' ? 'Handed over' : o.status === 'ready' ? 'Prepared' : o.stage === 'inprocess' ? 'In process' : 'Pending', chef: o.chef || '', due: o.kitchen_by || '', ready: o.ready_at || '',
+      state: o.status === 'fulfilled' ? 'Completed' : o.status === 'ready' ? 'Prepared' : o.stage === 'inprocess' ? 'In process' : 'Pending', chef: o.chef || '', due: o.kitchen_by || '', ready: o.ready_at || '',
       minutes: o.chef_at && o.ready_at ? Math.round(minutesBetween(o.chef_at, o.ready_at)) : null, late: late > 0 ? late : 0,
       on_time: late == null ? '' : late <= 0 ? (o.ready_at ? 'On time' : '') : o.ready_at ? 'Late' : 'Overdue' };
   }).filter(r => r.card.cakes.length);   // orders from before the cake form have no cake details to report
@@ -2520,9 +2523,7 @@ function createOrder(body, { internal = false, confirmUnpaid = false, cake = fal
   // Cake orders charge delivery & packing even when the guest takes the cake away.
   const deliveryCharge = fulfillment === 'delivery' || cake ? Math.max(0, round2(body.delivery_charge)) : 0;
   const exact = round2(subtotal - discount + (inclusive ? 0 : tax) + deliveryCharge);
-  // Walk-in bills are rounded to the rupee when the owner turns it on.
-  const roundOff = type === 'sale' && getSettings().round_off === '1' ? round2(Math.round(exact) - exact) : 0;
-  const total = round2(exact + roundOff);
+  const { total, round_off: roundOff } = toRupee(exact);
   if (frozen) need(Math.abs(total - frozen.total) < 0.01, 'The price list changed after this estimate was made. Return it to the biller');
   const payments = cleanPayments(body.payments);
   need(kind !== 'due' || !payments.length, DUE_MSG);
@@ -2803,7 +2804,7 @@ app.patch('/api/orders/:id', h(req => {
   const overrideNotes = [];
   if (status !== undefined) {
     need(STATUSES.includes(status), 'Invalid status');
-    need(status !== 'fulfilled', 'Use the hand-over action to complete an order');
+    need(status !== 'fulfilled', 'Use Complete order to finish an order');
     need(o.status !== 'cancelled', 'Order is cancelled');
     need(status !== 'quote' || o.status === 'quote', "A confirmed order can't go back to a quote");
     need(!(o.status === 'quote' && status === 'ready'), 'Confirm the quote first');
@@ -3244,7 +3245,9 @@ app.post('/api/orders/:id/return', h(req => {
   });
   const subtotal = round2(lines.reduce((a, l) => a + l.line_total, 0)), discount = round2(lines.reduce((a, l) => a + l.discount, 0));
   const tax = round2(lines.reduce((a, l) => a + l.tax, 0));
-  const total = round2(subtotal - discount + (o.tax_inclusive ? 0 : tax));
+  const exactBack = round2(subtotal - discount + (o.tax_inclusive ? 0 : tax));
+  const left = round2(o.total + db.prepare("SELECT COALESCE(SUM(total), 0) AS n FROM orders WHERE return_of = ? AND status != 'cancelled'").get(o.id).n);
+  const total = Math.min(toRupee(exactBack).total, left);
   const method = String(req.body.refund_method || 'cash');
   need([...TIP_METHODS, 'bank', 'wallet', 'gift', 'none'].includes(method), 'Choose how the money goes back');
   const restock = req.body.restock !== false;
@@ -3255,6 +3258,7 @@ app.post('/api/orders/:id/return', h(req => {
       o.customer_id, today(), -subtotal, -discount, -tax, -total, method === 'none' ? 0 : -total, `Return against ${o.invoice_no || `#${o.id}`}`, req.user.name,
       o.outlet_id, o.bill_name, o.bill_phone, o.tax_inclusive, o.id, requestContext().counter, reason);
     const rid = Number(r.lastInsertRowid);
+    db.prepare('UPDATE orders SET round_off = ? WHERE id = ?').run(round2(exactBack - total), rid);
     const ins = db.prepare('INSERT INTO order_items (order_id, product_id, name, qty, unit_price, line_total, details, tax_rate, tax_amount, hsn) VALUES (?,?,?,?,?,?,?,?,?,?)');
     for (const l of lines) {
       ins.run(rid, l.item.product_id, l.item.name, -l.qty, l.item.unit_price, -l.line_total, l.item.details ? JSON.stringify(l.item.details) : null, l.item.tax_rate, -l.tax, l.item.hsn);
@@ -4514,14 +4518,14 @@ app.put('/api/orders/:id/items', h(req => {
   const subtotal = round2(lines.reduce((s, l) => s + l.line_total, 0));
   const taxed = lineTaxes(lines, 0, !!cust.tax_exempt, !!o.tax_inclusive);
   const tax = taxed.tax;
-  const total = round2(subtotal + (o.tax_inclusive ? 0 : tax) + o.delivery_charge);
+  const { total, round_off: roundOff } = toRupee(round2(subtotal + (o.tax_inclusive ? 0 : tax) + o.delivery_charge));
   need(total >= o.paid - 0.001, `Already paid ₹${o.paid}; the new total can't be lower`);
   const note = enforceRules(wholesaleViolations(cust, lines, o.pickup_date, round2(total - o.total)), req.body.override_pin);
   tx(() => {
     db.prepare('DELETE FROM order_items WHERE order_id = ?').run(o.id);
     const ins = db.prepare('INSERT INTO order_items (order_id, product_id, name, qty, unit_price, line_total, tax_rate, tax_amount, hsn) VALUES (?,?,?,?,?,?,?,?,?)');
     for (const l of taxed.lines) ins.run(o.id, l.product_id, l.name, l.qty, l.unit_price, l.line_total, l.tax_rate, l.tax_amount, l.hsn);
-    db.prepare('UPDATE orders SET subtotal = ?, discount = 0, tax = ?, total = ? WHERE id = ?').run(subtotal, tax, total, o.id);
+    db.prepare('UPDATE orders SET subtotal = ?, discount = 0, tax = ?, total = ?, round_off = ? WHERE id = ?').run(subtotal, tax, total, roundOff, o.id);
     if (note) db.prepare("UPDATE orders SET override_by = ?, override_note = TRIM(COALESCE(override_note || '; ', '') || ?, '; ') WHERE id = ?").run(requestContext().approver || req.body.taken_by, note, o.id);
   });
   return loadOrder(o.id);
@@ -5241,13 +5245,13 @@ app.put('/api/portal/orders/:id/items', h(req => {
   const prod = db.prepare('SELECT name FROM products WHERE id = ?');
   const taxed = lineTaxes(lines.map(l => ({ product_id: l.product_id, name: prod.get(l.product_id).name, qty: l.qty, unit_price: l.unit, line_total: round2(l.qty * l.unit) })), 0, !!cust.tax_exempt, !!o.tax_inclusive);
   const tax = taxed.tax;
-  const total = round2(subtotal + (o.tax_inclusive ? 0 : tax) + o.delivery_charge);
+  const { total, round_off: roundOff } = toRupee(round2(subtotal + (o.tax_inclusive ? 0 : tax) + o.delivery_charge));
   need(total >= o.paid - 0.001, 'You’ve already paid more than the new total — contact the bakery');
   tx(() => {
     db.prepare('DELETE FROM order_items WHERE order_id = ?').run(o.id);
     const ins = db.prepare('INSERT INTO order_items (order_id, product_id, name, qty, unit_price, line_total, tax_rate, tax_amount, hsn) VALUES (?,?,?,?,?,?,?,?,?)');
     for (const l of taxed.lines) ins.run(o.id, l.product_id, l.name, l.qty, l.unit_price, l.line_total, l.tax_rate, l.tax_amount, l.hsn);
-    db.prepare('UPDATE orders SET subtotal = ?, discount = 0, tax = ?, total = ? WHERE id = ?').run(subtotal, tax, total, o.id);
+    db.prepare('UPDATE orders SET subtotal = ?, discount = 0, tax = ?, total = ?, round_off = ? WHERE id = ?').run(subtotal, tax, total, roundOff, o.id);
   });
   return portalOrderView(loadOrder(o.id));
 }));
@@ -5341,7 +5345,7 @@ const REPORTS = {
   inv_wastage: 'Material wastage', inv_asof: 'Stock at a date & time', ledger: 'Payment ledger (to pay / to collect)',
   online_orders: 'Online orders', platforms: 'Platform summary & item performance', wallet: 'Customer wallet', gift_cards: 'Gift cards',
 };
-const BASIS_LABEL = { business: 'by business day', entry: 'by date ordered', fulfilment: 'by date handed over', payment: 'by date paid', pickup: 'by pickup/delivery date', opened: 'by date the drawer was opened' };
+const BASIS_LABEL = { business: 'by business day', entry: 'by date ordered', fulfilment: 'by date completed', payment: 'by date paid', pickup: 'by pickup/delivery date', opened: 'by date the drawer was opened' };
 const RANGE_LABEL = {
   today: 'Today', yesterday: 'Yesterday', tomorrow: 'Tomorrow', this_week: 'This week', last_week: 'Last week',
   this_month: 'This month', last_month: 'Last month', last_7: 'Last 7 days', last_30: 'Last 30 days', next_7: 'Next 7 days', custom: 'Custom',
@@ -5804,7 +5808,7 @@ const builders = {
           rows: [{ what: inter ? 'Inter-state supplies to unregistered persons' : 'Intra-state supplies to unregistered persons — nil rated', value: nil }] },
       ],
       notes: [
-        `Invoices are counted on the date they were handed over or delivered. Place of supply: ${pos || 'set your state code in Settings → Money'}.`,
+        `Invoices are counted on the date the order was completed or delivered. Place of supply: ${pos || 'set your state code in Settings → Money'}.`,
         inter ? 'All supplies are treated as inter-state (IGST), per Settings → Money.' : 'All supplies are treated as intra-state (CGST + SGST).',
         'Buyers with a GSTIN on their account appear under B2B. Large inter-state B2C invoices (B2CL) and credit notes are not produced here.',
         'Use the CSV with the GST offline tool or your accountant, and check every figure before filing.',
@@ -6420,7 +6424,7 @@ const builders = {
   advance(p, range) {
     const ords = orderRows({ ...p, basis: p.basis || 'entry' }, range).filter(o => o.type !== 'sale');
     const rows = ords.map(o => ({ id: o.id, bill: o.bill, day: o.day, pickup: o.pickup_date || '', window: o.pickup_window || '', biller: o.order_taken_by || o.taken_by || '',
-      otype: o.otype, status: o.status === 'fulfilled' ? 'Handed over' : o.status === 'ready' ? 'Ready' : o.status === 'cancelled' ? 'Cancelled' : 'Open',
+      otype: o.otype, status: o.status === 'fulfilled' ? 'Completed' : o.status === 'ready' ? 'Ready' : o.status === 'cancelled' ? 'Cancelled' : 'Open',
       customer: o.customer, phone: o.phone, address: o.delivery_address || '', my_amount: o.my_amount, discount: o.discount, tax: o.tax, delivery: o.delivery_charge,
       total: o.total, advance: o.paid, balance: o.balance }));
     const cols = [col('bill', 'Order / bill no.'), col('day', 'Order date', 'date'), col('pickup', 'Delivery date', 'date'), col('window', 'Time'), col('biller', 'Taken by'), col('otype', 'Order type'),
@@ -7300,7 +7304,7 @@ function drawerSales(s, pays, isAdvance) {
   const sumOpen = list => round2(list.reduce((a, b) => a + open(b), 0));
   const why = [
     { label: 'Advances received', amount: round2(advances) },
-    { label: 'Advances used in orders handed over', amount: -round2([...used.values()].reduce((a, n) => a + n, 0)) },
+    { label: 'Advances used in completed orders', amount: -round2([...used.values()].reduce((a, n) => a + n, 0)) },
     { label: `Due bills, finance collects (${dues.length})`, amount: -sumOpen(dues) },
     { label: `Other bills not paid here (${others.length})`, amount: -sumOpen(others) },
     { label: 'Taken on earlier bills', amount: round2(earlier) },
@@ -7684,7 +7688,7 @@ app.post('/api/day/eod/prepare', h(req => {
   const sheet = eodSheet();
   const d = sheet.day;
   need(d.status === 'open', 'This day has already been prepared — a manager must approve or send it back');
-  need(!sheet.due.length, `${sheet.due.length} order${sheet.due.length > 1 ? 's are' : ' is'} still due — hand over, move or mark no-show first`);
+  need(!sheet.due.length, `${sheet.due.length} order${sheet.due.length > 1 ? 's are' : ' is'} still due — complete, move or mark no-show first`);
   const held = db.prepare('SELECT COUNT(*) AS n FROM held_carts WHERE deleted_at IS NULL').get().n;
   need(!held, `${held} held bill${held > 1 ? 's are' : ' is'} still open: resume or delete ${held > 1 ? 'them' : 'it'} first`);   // R6
   const estimates = db.prepare("SELECT COUNT(*) AS n FROM estimates WHERE status = 'open' AND outlet_id = ?").get(requestContext().outletId).n;

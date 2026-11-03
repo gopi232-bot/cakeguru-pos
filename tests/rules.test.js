@@ -387,7 +387,7 @@ test('R25 the photo can go into the cake album with a category and minimum order
   assert.ok((await board()).categories.includes('Birthday R25'));
 });
 test('R25 delayed and future cakes stay on the board, and the board shows no prices or phones', async () => {
-  const future = await confirmed({ date: inDays(5), guest_phone: '9000000025' });
+  const future = await confirmed({ date: inDays(12), guest_phone: '9000000025' });
   const late = await confirmed();
   const booked = db.prepare('SELECT pickup_date, kitchen_by FROM orders WHERE id = ?').get(late);
   db.prepare("UPDATE orders SET pickup_date = date('now','localtime','-1 day'), kitchen_by = date('now','localtime','-1 day') || ' 09:00' WHERE id = ?").run(late);
@@ -395,7 +395,7 @@ test('R25 delayed and future cakes stay on the board, and the board shows no pri
   db.prepare('UPDATE orders SET pickup_date = ?, kitchen_by = ? WHERE id = ?').run(booked.pickup_date, booked.kitchen_by, late);
   assert.ok(inTab(b, 'future', future) && !inTab(b, 'pending', future));
   assert.ok(inTab(b, 'delayed', late));
-  assert.ok(!inTab(await board(`?from=${inDays(6)}`), 'future', future), 'the dates narrow Future');
+  assert.ok(!inTab(await board(`?from=${inDays(13)}`), 'future', future), 'the dates narrow Future');
   const raw = JSON.stringify(b);
   assert.ok(!raw.includes('9000000025'));
   assert.doesNotMatch(raw, /"(price|amount|total|paid|unit_price|line_total)"/);
@@ -559,6 +559,44 @@ test('R24 the cashier returns the difference, not the biller', async () => {
   await ravi.ok('POST', `/api/cake-orders/${id}/settle`, { weights: [0.5] });
   assert.equal((await ravi.call('POST', `/api/orders/${id}/refund-out`, { method: 'cash' })).status, 403);
   await (await as(KAVYA)).ok('POST', `/api/orders/${id}/refund-out`, { method: 'cash' });
+});
+
+// ---------- Rounding ----------
+const whole = n => assert.equal(n, Math.round(n), `${n} is not in whole rupees`);
+test('R28 every bill is in whole rupees, with its round-off kept', async () => {
+  db.prepare('UPDATE cake_flavours SET price = 1033 WHERE id = ?').run(flavour);
+  const booked = await book({ flavours: [{ flavour_id: flavour, qty: 1.37, uom: 'kg' }], advance: 700.2 });
+  db.prepare('UPDATE cake_flavours SET price = 1000 WHERE id = ?').run(flavour);
+  whole(booked.total);
+  assert.equal(booked.advance_due, 701, 'the advance rounds up');
+  const exact = round(booked.subtotal - booked.discount + (booked.tax_inclusive ? 0 : booked.tax) + booked.delivery_charge);
+  assert.notEqual(exact, booked.total, 'this bill needed rounding');
+  assert.equal(round(booked.total - exact), booked.round_off);
+});
+test('R28 settlement and walk-in bills are rounded too', async () => {
+  const id = await preparedCake();
+  const ravi = await as(RAVI);
+  const p = await ravi.ok('POST', `/api/cake-orders/${id}/settle`, { weights: [2.333], preview: true });
+  whole(p.total);
+  assert.ok(Math.abs(p.round_off) <= 0.5);
+  const settled = await ravi.ok('POST', `/api/cake-orders/${id}/settle`, { weights: [2.333] });
+  assert.equal(settled.total, p.total);
+  assert.equal(settled.round_off, p.round_off);
+  whole((await paidBill()).total);
+});
+test('R28 returns are in whole rupees and never more than is left on the bill', async () => {
+  const bill = await paidBill({ items: [{ product_id: product.id, qty: 3 }] });
+  const line = db.prepare('SELECT id FROM order_items WHERE order_id = ?').get(bill.id).id;
+  const finance = await financeOnDash();
+  let back = 0;
+  for (let i = 0; i < 3; i++) {
+    const r = (await finance('POST', `/api/orders/${bill.id}/return`, { reason: 'Stale', items: [{ item_id: line, qty: 1 }], refund_method: 'cash' })).data;
+    const row = db.prepare('SELECT total FROM orders WHERE return_of = ? ORDER BY id DESC LIMIT 1').get(bill.id);
+    whole(row.total);
+    back -= row.total;
+    assert.ok(r);
+  }
+  assert.ok(back <= bill.total);
 });
 
 // ---------- Money and reports ----------

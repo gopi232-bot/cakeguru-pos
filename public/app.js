@@ -40,7 +40,7 @@ const fmtDate = s => s ? new Date(`${s}T12:00:00`).toLocaleDateString('en-IN', {
 const fmtDateTime = s => s ? new Date(s.replace(' ', 'T')).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
 const lines = s => String(s || '').split('\n').map(x => x.trim()).filter(Boolean);
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const STATUS_LABEL = { quote: 'Quote', open: 'Open', ready: 'Ready', fulfilled: 'Fulfilled', cancelled: 'Cancelled' };
+const STATUS_LABEL = { quote: 'Quote', open: 'Open', ready: 'Ready', fulfilled: 'Completed', cancelled: 'Cancelled' };
 const TYPE_LABEL = { sale: 'Walk-in', order: 'Order', wholesale: 'Wholesale' };
 const METHODS = [['cash', '💵 Cash'], ['card', '💳 Card'], ['upi', '📱 UPI'], ['other', '🔁 Other']];
 
@@ -139,7 +139,7 @@ async function withOverride(fn, pin) {
 }
 
 // ---------- Payment requests ----------
-const depositDue = o => Math.max(0, round2(Math.max(o.total * (Number(S.settings.deposit_required_pct) || 0) / 100, Number(o.advance_due) || 0) - o.paid));
+const depositDue = o => Math.max(0, Math.ceil(round2(Math.max(o.total * (Number(S.settings.deposit_required_pct) || 0) / 100, Number(o.advance_due) || 0) - o.paid)));   // R28
 
 function requestPayment(o) {
   return new Promise(resolve => {
@@ -1132,6 +1132,7 @@ const totalsTable = o => `<table class="doc-totals">
   ${o.discount ? `<tr><td>${discLabel(o)}${o.points_used ? ` (incl. ${o.points_used} pts)` : ''}</td><td>−${money(o.discount)}</td></tr>` : ''}
   ${gstBreakdown(o).length ? gstBreakdown(o).map(([r, v]) => `<tr><td>${gstWord(o)} ${r}%</td><td>${money(v)}</td></tr>`).join('') : `<tr><td>${gstWord(o)}</td><td>${money(o.tax)}</td></tr>`}
   ${o.delivery_charge ? `<tr><td>${o.stage ? 'Delivery &amp; packing' : 'Delivery'}</td><td>${money(o.delivery_charge)}</td></tr>` : ''}
+  ${Math.abs(o.round_off || 0) >= 0.005 ? `<tr><td>Round off</td><td>${o.round_off > 0 ? '+' : '−'}${money(Math.abs(o.round_off))}</td></tr>` : ''}
   <tr class="grand"><td>Total</td><td>${money(o.total)}</td></tr>
   <tr><td>Paid</td><td>${money(o.paid)}</td></tr>
   ${balanceOf(o) > 0.009 ? `<tr class="grand"><td>Balance due</td><td>${money(balanceOf(o))}</td></tr>` : ''}
@@ -1293,7 +1294,7 @@ function packingSlipHtml(o) {
     </tbody></table>
     ${balanceOf(o) <= 0.009 ? '<div class="doc-paid">PAID IN FULL</div>'
       : o.type === 'wholesale' ? `<div class="doc-paid">ON ACCOUNT · ${money(balanceOf(o))} to invoice</div>`
-      : `<div class="doc-due">COLLECT ${money(balanceOf(o))} AT HANDOVER</div>`}
+      : `<div class="doc-due">COLLECT ${money(balanceOf(o))} AT PICKUP OR DELIVERY</div>`}
     ${o.notes ? `<div class="doc-notes"><strong>Notes:</strong> ${esc(o.notes)}</div>` : ''}
     <table class="signoff"><tr><td>Packed by</td><td>Checked by</td><td>Boxes</td><td>Received by</td></tr><tr><td></td><td></td><td></td><td></td></tr></table>
   </div>`;
@@ -1342,7 +1343,7 @@ async function collectBill(o) {
 const settlementSlipHtml = o => `<div class="receipt bill page">
     <div class="bill-name">${esc(S.settings.bakery_name)}</div>
     <div class="bill-seal bill-seal-est">FINAL BILL</div>
-    <div class="c"><strong>NOT A TAX INVOICE</strong><br>Pay at the cashier. The cake is handed over against the invoice with the seal.</div>
+    <div class="c"><strong>NOT A TAX INVOICE</strong><br>Pay at the cashier. The cake is released against the invoice with the seal.</div>
     <div class="bill-meta"><div class="bill-inv">Cake order #${o.id}</div><div class="row-lr"><span>${o.cake_settled_by ? `By: ${esc(o.cake_settled_by)}` : ''}</span><span>${esc(billDateTime(o.cake_settled_at))}</span></div></div>
     ${o.customer_name ? `<div>Customer: ${esc(o.customer_name)}</div>` : ''}
     <table class="bill-items"><thead><tr><th>Item</th><th class="right">Qty</th><th class="right">Amount</th></tr></thead><tbody>
@@ -1353,12 +1354,13 @@ const settlementSlipHtml = o => `<div class="receipt bill page">
       ${o.discount ? estimateRow(esc(discLabel(o)), `-${money2(o.discount)}`) : ''}
       ${o.tax ? estimateRow(o.tax_inclusive ? 'Includes GST' : 'GST', money2(o.tax)) : ''}
       ${o.delivery_charge ? estimateRow('Delivery', money2(o.delivery_charge)) : ''}
+      ${Math.abs(o.round_off || 0) >= 0.005 ? estimateRow('Round off', `${o.round_off > 0 ? '+' : ''}${money2(o.round_off)}`) : ''}
       ${estimateRow('<strong>Final bill</strong>', `<strong>${money2(o.total)}</strong>`)}
       ${estimateRow('Advance paid', `-${money2(o.paid)}`)}
     </tbody></table>
     <div class="bill-due">${o.refund_due > 0.009 ? `To give back: ${money2(o.refund_due)}` : `To pay: ${money2(Math.max(0, o.total - o.paid))}`}</div></div>`;
 function settlementDone(o) {
-  if (o.status === 'fulfilled') { toast(`Nothing left to pay. Order #${o.id} is handed over`); printOrders([o.id], 'receipt'); return; }
+  if (o.status === 'fulfilled') { toast(`Nothing left to pay. Order #${o.id} is completed`); printOrders([o.id], 'receipt'); return; }
   const left = balanceOf(o);
   const m = modal({
     title: `Final bill ${money(o.total)} · #${o.id}`,
@@ -1400,7 +1402,7 @@ async function settleCake(o) {
         if (mine !== seq) return;
         const row = (l, v, cls = '') => `<tr class="${cls}"><td>${l}</td><td class="num">${v}</td></tr>`;
         sum.className = '';
-        sum.innerHTML = `<table class="table">${row('Sub total', money(p.subtotal))}${p.discount ? row('Discount', `−${money(p.discount)}`) : ''}${p.tax ? row(p.tax_inclusive ? 'Includes GST' : 'GST', money(p.tax)) : ''}${p.delivery_charge ? row('Delivery', money(p.delivery_charge)) : ''}
+        sum.innerHTML = `<table class="table">${row('Sub total', money(p.subtotal))}${p.discount ? row('Discount', `−${money(p.discount)}`) : ''}${p.tax ? row(p.tax_inclusive ? 'Includes GST' : 'GST', money(p.tax)) : ''}${p.delivery_charge ? row('Delivery', money(p.delivery_charge)) : ''}${Math.abs(p.round_off) >= 0.005 ? row('Round off', `${p.round_off > 0 ? '+' : '−'}${money(Math.abs(p.round_off))}`) : ''}
           <tr><td><strong>Final bill</strong></td><td class="num"><strong>${money(p.total)}</strong></td></tr>${row('Advance paid', `−${money(p.paid)}`)}
           <tr><td><strong>${p.refund > 0.009 ? 'Cashier gives back' : 'Cashier collects'}</strong></td><td class="num"><strong>${money(p.refund > 0.009 ? p.refund : p.balance)}</strong></td></tr></table>`;
         save.textContent = p.balance > 0.009 ? `Send ${money(p.balance)} to cashier` : p.refund > 0.009 ? (has('bill.collect') ? 'Give back and finish' : 'Send to cashier') : 'Finish';
@@ -1538,7 +1540,7 @@ async function openOrder(id, after) {
       ${o.status === 'open' && !o.stage ? '<button class="btn" id="od-ready">Mark ready</button>' : ''}
       ${o.status === 'ready' && !o.cake_settled_at ? '<button class="btn" id="od-reopen">Back to open</button>' : ''}
       ${o.status === 'ready' && o.stage && o.items.some(i => i.details?.kind === 'cake' && i.details.flavours) ? `<button class="btn ${o.cake_settled_at ? '' : 'primary'}" id="od-settle">⚖️ ${o.cake_settled_at ? 'Settle again' : 'Settlement'}</button>` : ''}
-      ${live && (!o.stage || (o.cake_settled_at && bal <= 0.009)) ? '<button class="btn primary" id="od-fulfil">Hand over</button>' : ''}`,
+      ${live && (!o.stage || (o.cake_settled_at && bal <= 0.009)) ? '<button class="btn primary" id="od-fulfil">Complete order</button>' : ''}`,
   });
   const refresh = () => { m.close(); after?.(); openOrder(id, after); };
   const patch = body => api(`/orders/${o.id}`, { method: 'PATCH', body: { ...body, taken_by: staff() } });
@@ -1686,10 +1688,10 @@ async function handOver(o) {
       payments = await payModal({ title: `Collect balance · #${o.id}`, due: bal });
       if (!payments) return false;
     }
-  } else if (!(await confirmBox(`Hand over order #${o.id} to ${o.customer_name || 'the customer'}?`, 'Hand over'))) return false;
+  } else if (!(await confirmBox(`Complete order #${o.id} for ${o.customer_name || 'the customer'}?`, 'Complete order'))) return false;
   try {
     const done = await api(`/orders/${o.id}/fulfill`, { method: 'POST', body: { payments, force, taken_by: staff() } });
-    toast(`#${o.id} handed over${done.points_earned ? ` · +${done.points_earned} pts` : ''}`);
+    toast(`#${o.id} completed${done.points_earned ? ` · +${done.points_earned} pts` : ''}`);
     return true;
   } catch (e) { fail(e); return false; }
 }
@@ -1808,7 +1810,7 @@ views.today = async main => {
     <div class="grid g4">
       <div class="card kpi"><div class="v">${counts.open}</div><div class="l">Still to prepare</div></div>
       <div class="card kpi"><div class="v">${counts.ready}</div><div class="l">Ready, waiting for pickup</div></div>
-      <div class="card kpi"><div class="v">${counts.fulfilled}</div><div class="l">Handed over</div></div>
+      <div class="card kpi"><div class="v">${counts.fulfilled}</div><div class="l">Completed</div></div>
       <div class="card kpi"><div class="v">${money(dueTotal)}</div><div class="l">Balance to collect</div></div>
     </div>
     ${refundsCard(d)}
@@ -1833,7 +1835,7 @@ views.today = async main => {
         <div class="pk-acts">
           ${o.stage && o.status === 'open' ? '<span class="muted small">In the kitchen</span>' : o.stage && o.status === 'ready' && !o.cake_settled_at ? '<button class="btn primary" data-act="settle">⚖️ Settlement</button>'
             : o.stage && o.status === 'ready' && balanceOf(o) > 0.009 ? '<span class="muted small">At the cashier</span>' : `${o.status === 'open' ? '<button class="btn" data-act="ready">Ready</button>' : ''}
-          ${o.status !== 'fulfilled' ? '<button class="btn primary" data-act="handover">Hand over</button>' : '<span class="muted small">Done ✓</span>'}`}
+          ${o.status !== 'fulfilled' ? '<button class="btn primary" data-act="handover">Complete order</button>' : '<span class="muted small">Done ✓</span>'}`}
         </div>
       </div>`).join('') : `<div class="empty card">${d.orders.length ? 'Nothing matches the filter.' : 'No orders due on this day.'}</div>`}
     </div>
@@ -1932,7 +1934,7 @@ function cartTotals() {
   }, 0));
   const dc = cart.mode === 'order' && cart.fulfillment === 'delivery' ? round2(cart.delivery_charge) : 0;
   const exact = round2(sub - disc + (incl ? 0 : tax) + dc);
-  const ro = cart.mode !== 'order' && S.settings.round_off === '1' ? round2(Math.round(exact) - exact) : 0;
+  const ro = round2(Math.round(exact) - exact);   // R28
   return { sub, manual, loyal, disc, tax, dc, incl, ro, total: round2(exact + ro), offer: off };
 }
 
@@ -2559,7 +2561,7 @@ async function checkout(asQuote = false, kind = null) {
     if (r.violations.length) { pin = await askManager(r.violations); if (!pin) return; }
   }
   const reqPct = Number(S.settings.deposit_required_pct) || 0;
-  const required = round2(t.total * reqPct / 100);
+  const required = Math.ceil(round2(t.total * reqPct / 100));
   let payments = [];
   // R2, R3: without the right to take payments, the bill (or the order's deposit) goes to the cashier. So do due and complimentary bills (maker-checker).
   const toCashier = !has('bill.collect');
@@ -2631,7 +2633,7 @@ const estimateRow = (l, v) => `<tr><td>${l}</td><td class="rs">: Rs.</td><td cla
 const estimateHtml = x => `<div class="receipt bill page">
     <div class="bill-name">${esc(S.settings.bakery_name)}</div>
     <div class="bill-seal bill-seal-est">ESTIMATE</div>
-    <div class="c"><strong>NOT A TAX INVOICE</strong><br>Pay at the cashier. Goods are handed over only against the invoice with the seal.</div>
+    <div class="c"><strong>NOT A TAX INVOICE</strong><br>Pay at the cashier. Goods are released only against the invoice with the seal.</div>
     <div class="bill-meta"><div class="bill-inv">Estimate No: ${x.estimate_no}</div><div class="row-lr"><span>${x.taken_by ? `By: ${esc(x.taken_by)}` : ''}</span><span>${esc(billDateTime(x.created_at))}</span></div></div>
     ${ESTIMATE_KIND[x.kind] ? `<div class="c bill-kind">${ESTIMATE_KIND[x.kind]}</div>` : ''}
     ${x.customer_name || x.bill_name ? `<div>Customer: ${esc(x.customer_name || x.bill_name)}</div>` : ''}
@@ -2716,7 +2718,7 @@ function doneModal(o) {
       <p class="c">${o.cashier_pending ? `The customer pays <strong>${money(isOrder ? depositDue(o) : balanceOf(o))}</strong> at the cashier${isOrder ? ' (deposit); the order is confirmed once it is paid' : ''}.`
       : isOrder ? `${esc(o.customer_name)} · ${fulfilLine(o)}<br>${quote
         ? `Not on production yet — <strong>${money(depositDue(o))}</strong> deposit confirms it.`
-        : balanceOf(o) > 0.009 ? `Paid ${money(o.paid)} · <strong>${money(balanceOf(o))} due at handover</strong>` : 'Paid in full'}`
+        : balanceOf(o) > 0.009 ? `Paid ${money(o.paid)} · <strong>${money(balanceOf(o))} due at pickup or delivery</strong>` : 'Paid in full'}`
       : o.bill_kind === 'due' ? `${esc(o.bill_name)} · ${esc(o.bill_phone)}<br>Paid ${money(o.paid)} · <strong>${money(balanceOf(o))} still due</strong>`
       : o.bill_kind === 'comp' ? `Given free: ${esc(o.comp_reason)}<br>Approved by ${esc(o.override_by || '')}`
       : `Paid by ${o.payments.map(p => esc(p.method.toUpperCase())).join(' + ')}`}
@@ -3519,6 +3521,7 @@ function invoiceHtml(o) {
       <tr><td>Subtotal</td><td>${money(o.subtotal)}</td></tr>
       <tr><td>${o.tax_inclusive ? 'Incl. tax' : 'Tax'}${o.tax ? '' : ' (exempt)'}</td><td>${money(o.tax)}</td></tr>
       ${o.delivery_charge ? `<tr><td>Delivery</td><td>${money(o.delivery_charge)}</td></tr>` : ''}
+      ${Math.abs(o.round_off || 0) >= 0.005 ? `<tr><td>Round off</td><td>${o.round_off > 0 ? '+' : '−'}${money(Math.abs(o.round_off))}</td></tr>` : ''}
       <tr class="grand"><td>Total</td><td>${money(o.total)}</td></tr>
       ${credits.map(p => `<tr><td>Credit: ${esc(p.note || '')}</td><td>−${money(p.amount)}</td></tr>`).join('')}
       ${payments.map(p => `<tr><td>Paid ${esc(p.method.toUpperCase())} ${esc(fmtDate(p.created_at.slice(0, 10)))}</td><td>−${money(p.amount)}</td></tr>`).join('')}
@@ -3867,7 +3870,7 @@ const RANGES = [['today', 'Today'], ['yesterday', 'Yesterday'], ['this_week', 'T
 const BASES = { summary: ['entry', 'fulfilment'], transactions: ['entry', 'fulfilment'], items: ['entry', 'fulfilment', 'pickup'], gst: ['fulfilment', 'entry'], staff: ['entry', 'fulfilment'],
   collection: ['entry', 'fulfilment'], orders: ['entry', 'fulfilment', 'pickup'], category: ['entry', 'fulfilment'], item_tax: ['entry', 'fulfilment'], hsn: ['fulfilment', 'entry'],
   advance: ['pickup', 'entry'], daywise: ['entry', 'fulfilment'], item_day: ['entry', 'fulfilment'] };
-const BASIS_NAME = { entry: 'Date ordered', fulfilment: 'Date handed over', pickup: 'Pickup / delivery date' };
+const BASIS_NAME = { entry: 'Date ordered', fulfilment: 'Date completed', pickup: 'Pickup / delivery date' };
 const DEFAULT_PARAMS = { summary: { range: 'today' }, transactions: { range: 'today' }, payments: { range: 'today' }, items: { range: 'this_week' },
   gst: { range: 'last_month', group: 'month' }, staff: { range: 'this_week' }, concessions: { range: 'today' }, delivery: { range: 'tomorrow' }, drawers: { range: 'this_week' },
   daywise: { range: 'this_month' }, item_day: { range: 'this_week' }, invoices: { range: 'this_month' }, advance: { range: 'next_7', basis: 'pickup' },
@@ -4225,15 +4228,15 @@ async function showZ(id, z, autoPrint = false) {
     <div>Opened ${esc(fmtDateTime(z.opened_at))} · ${esc(z.opened_by || '')}</div>
     ${closed ? `<div>Closed ${esc(fmtDateTime(z.closed_at))} · ${esc(z.closed_by || '')}</div>` : `<div>Read at ${esc(new Date().toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</div>`}<hr>
     <table><tr><td>Walk-in bills (${z.sales.walkin.n})</td><td class="right">${money(z.sales.walkin.total)}</td></tr>
-      ${z.sales.orders.n ? `<tr><td>Orders handed over (${z.sales.orders.n})</td><td class="right">${money(z.sales.orders.total)}</td></tr>` : ''}
+      ${z.sales.orders.n ? `<tr><td>Orders completed (${z.sales.orders.n})</td><td class="right">${money(z.sales.orders.total)}</td></tr>` : ''}
       ${z.sales.returns.n ? `<tr><td>Returns (${z.sales.returns.n})</td><td class="right">${money(z.sales.returns.total)}</td></tr>` : ''}
       <tr><td><strong>TOTAL SALES</strong></td><td class="right"><strong>${money(z.sales.total)}</strong></td></tr>
       <tr><td>&nbsp;GST included</td><td class="right">${money(z.sales.tax)}</td></tr>
       ${z.sales.day_total != null ? `<tr><td>Whole day, all drawers</td><td class="right">${money(z.sales.day_total)}</td></tr>` : ''}</table><hr>
     <table>${z.by_method.map(b => `<tr><td>${esc(b.method)} (${b.count})</td><td class="right">${money(b.net)}</td></tr>${b.refunded ? `<tr><td>&nbsp;incl. refunds</td><td class="right">−${money(b.refunded)}</td></tr>` : ''}`).join('') || '<tr><td>No payments</td><td></td></tr>'}
       <tr><td><strong>Total taken</strong></td><td class="right"><strong>${money(z.by_method.reduce((s, b) => s + b.net, 0))}</strong></td></tr>
-      ${z.advances ? `<tr><td>&nbsp;of which cake-order advances</td><td class="right">${money(z.advances.received)}</td></tr><tr><td>&nbsp;Advances used in orders handed over</td><td class="right">${money(z.advances.adjusted)}</td></tr>` : ''}</table>
-    ${z.advances ? '<div class="muted">Advances are not sales: an order counts as a sale when it is handed over and billed.</div>' : ''}<hr>
+      ${z.advances ? `<tr><td>&nbsp;of which cake-order advances</td><td class="right">${money(z.advances.received)}</td></tr><tr><td>&nbsp;Advances used in completed orders</td><td class="right">${money(z.advances.adjusted)}</td></tr>` : ''}</table>
+    ${z.advances ? '<div class="muted">Advances are not sales: an order counts as a sale when it is completed and billed.</div>' : ''}<hr>
     <table><tr><td><strong>${z.sales.difference ? 'DIFFERENCE, taken less sales' : 'No difference, taken equals sales'}</strong></td><td class="right"><strong>${z.sales.difference ? signedMoney(z.sales.difference) : ''}</strong></td></tr>
       ${z.sales.why.map(x => `<tr><td>&nbsp;${esc(x.label)}</td><td class="right">${signedMoney(x.amount)}</td></tr>`).join('')}</table><hr>
     <table><tr><td>Opening float</td><td class="right">${money(z.cash.float)}</td></tr><tr><td>+ Cash sales</td><td class="right">${money(z.cash.sales)}</td></tr>${z.cash.advances ? `<tr><td>+ Cash advances</td><td class="right">${money(z.cash.advances)}</td></tr>` : ''}
@@ -4482,7 +4485,6 @@ views.settings = async main => {
         <label class="field full">Receipt footer<input name="receipt_footer" value="${esc(s.receipt_footer)}"></label></div></div>
       <div class="card"><h2>Money</h2><div class="form">
         ${f('tax_rate', 'Default GST rate %', 'number', 'min="0" step="0.01"')}${f('state_code', 'GST state code', 'text', 'maxlength="2" placeholder="e.g. 29"')}
-        <label class="check full"><input type="checkbox" name="round_off" ${s.round_off === '1' ? 'checked' : ''}> Round walk-in bills to the rupee <span class="small muted">— ₹250.02 becomes ₹250.00; the bill shows the round-off</span></label>
         <label class="check full"><input type="checkbox" name="prices_include_tax" ${s.prices_include_tax === '1' ? 'checked' : ''}> Prices include GST <span class="small muted">— a ₹90 item costs ₹90; the bill shows the GST inside it</span></label>
         ${f('default_hsn', 'Default HSN code', 'text', 'maxlength="8"')}${f('deposit_pct', 'Suggested deposit %', 'number', 'min="0" max="100"')}
         ${f('deposit_required_pct', 'Deposit needed to confirm %', 'number', 'min="0" max="100"')}
@@ -4493,7 +4495,7 @@ views.settings = async main => {
         ${f('loyalty_spend_per_point', `Spend ${esc(s.currency)} per 1 point`, 'number', 'min="1"')}
         ${f('loyalty_reward_points', 'Points for a reward', 'number', 'min="1"')}
         ${f('loyalty_reward_value', `Reward value (${esc(s.currency)} off)`, 'number', 'min="0"')}</div>
-        <p class="small muted">Points are earned when an order is handed over, on the amount after discounts and before tax.</p></div>
+        <p class="small muted">Points are earned when an order is completed, on the amount after discounts and before tax.</p></div>
       <div class="card"><h2>Discount codes</h2>
         ${codes.length ? `<table class="small"><thead><tr><th>Code</th><th>Name</th><th class="num">Off</th><th>Asks for</th><th>Status</th><th></th></tr></thead><tbody>
           ${codes.map(c => `<tr data-dc="${c.id}"><td><strong>${esc(c.code)}</strong></td><td>${esc(c.name)}</td><td class="num">${esc(codeOff(c))}</td>
@@ -4575,7 +4577,7 @@ views.settings = async main => {
           <div class="field"><span>&nbsp;</span><button class="btn" id="rz-test" type="button">Test connection</button></div></div>
         <p class="small muted">With keys saved, payment links, online-shop orders and portal invoices get a <strong>Pay online</strong> button (UPI, cards, netbanking) and mark themselves paid.
           Create the keys in the Razorpay dashboard → Account &amp; Settings → API keys. Webhook URL: <code>${esc((s.public_url || location.origin).replace(/\/+$/, ''))}/razorpay/webhook</code>, event <code>payment_link.paid</code>.</p>
-        <p class="small muted" style="margin-top:12px">Overrides (order rules, low deposits, unpaid hand-overs) are approved with a supervisor's own PIN.</p></div>
+        <p class="small muted" style="margin-top:12px">Overrides (order rules, low deposits, orders completed unpaid) are approved with a supervisor's own PIN.</p></div>
       <div class="card"><h2>Wholesale</h2><div class="form">
         ${f('wholesale_lead_days', 'Create standing orders this many days ahead', 'number', 'min="0" max="14"')}
         ${f('wholesale_lock_time', 'Lock orders at (day before delivery)', 'time')}
@@ -4677,7 +4679,6 @@ views.settings = async main => {
     body.eod_maker_checker = body.eod_maker_checker ? '1' : '0';
     body.kot_auto_print = body.kot_auto_print ? '1' : '0';
     for (const f of ['feature_tables', 'feature_bundles', 'feature_timeclock']) body[f] = body[f] ? '1' : '0';
-    body.round_off = body.round_off ? '1' : '0';
     body.wa_events = $$('[data-wa]:checked', main).map(i => i.dataset.wa).join(',');
     if (bk?.extra_dir_from_env) delete body.backup_dir;
     try { await api('/settings', { method: 'PUT', body }); await loadBase(); toast('Settings saved'); } catch (e) { fail(e); }
@@ -5067,8 +5068,8 @@ async function eodWizard(main) {
         <table><thead><tr><th>Order</th><th>Customer</th><th>Due</th><th>Items</th><th class="num">Balance</th><th></th></tr></thead><tbody>
         ${sh.due.map(o => `<tr data-oid="${o.id}"><td>#${o.id} ${badge(o.status)}</td><td>${esc(o.customer_name || '')}<div class="small muted">${esc(o.customer_phone || '')}</div></td>
           <td>${esc(fmtDate(o.pickup_date))} ${esc(o.pickup_window || '')}</td><td class="small">${esc(o.summary || '')}</td><td class="num">${money(balanceOf(o))}</td>
-          <td class="right nowrap"><button class="btn sm primary" data-ho>Hand over</button> <button class="btn sm" data-mv>Move to tomorrow</button> <button class="btn sm danger" data-ns>No-show</button></td></tr>`).join('')}
-        </tbody></table>` : '<p>Everything due has been handed over or moved.</p>'}
+          <td class="right nowrap"><button class="btn sm primary" data-ho>Complete order</button> <button class="btn sm" data-mv>Move to tomorrow</button> <button class="btn sm danger" data-ns>No-show</button></td></tr>`).join('')}
+        </tbody></table>` : '<p>Everything due has been completed or moved.</p>'}
       ${sh.quotes_due ? `<p class="small muted">${sh.quotes_due} unconfirmed quote${sh.quotes_due > 1 ? 's were' : ' was'} due; quotes don't block the close.</p>` : ''}
     </div>
 
@@ -5499,7 +5500,8 @@ views.cakeorder = async (main, [editId] = []) => {
     });
     const tax = round2([...gst.values()].reduce((s, v) => s + v, 0));
     const pack = Math.max(0, round2(val('co-pack')));
-    return { cake, deco: round2(sub - cake), sub, disc, gst, tax, incl, pack, total: round2(sub - disc + (incl ? 0 : tax) + pack) };
+    const exact = round2(sub - disc + (incl ? 0 : tax) + pack), total = Math.round(exact);   // R28
+    return { cake, deco: round2(sub - cake), sub, disc, gst, tax, incl, pack, roundOff: round2(total - exact), total };
   };
 
   const paintFlav = () => {
@@ -5537,12 +5539,13 @@ views.cakeorder = async (main, [editId] = []) => {
       ${t.disc ? `<div class="line"><span>Discount</span><span>−${money(t.disc)}</span></div>` : ''}
       ${[...t.gst].filter(([, v]) => v).map(([r, v]) => `<div class="line small"><span>${t.incl ? 'Incl. GST' : 'GST'} ${r}%</span><span>${money(v)}</span></div>`).join('')}
       ${t.pack ? `<div class="line"><span>Delivery &amp; packing</span><span>${money(t.pack)}</span></div>` : ''}
+      ${Math.abs(t.roundOff) >= 0.005 ? `<div class="line small"><span>Round off</span><span>${t.roundOff > 0 ? '+' : '−'}${money(Math.abs(t.roundOff))}</span></div>` : ''}
       <div class="total">${money(t.total)}</div>`;
     const pct = Number(S.settings.deposit_required_pct) || 0;
     if (order) { $('#co-bal', main).innerHTML = `<div class="line"><span>Balance due</span><strong>${money(Math.max(0, t.total - order.paid))}</strong></div>`; return; }
     const adv = Math.max(0, Number(val('co-adv')) || 0);
     $('#co-bal', main).innerHTML = `<div class="line"><span>Balance at pickup</span><strong>${money(Math.max(0, t.total - adv))}</strong></div>
-      <div class="small muted">The guest pays the advance at the cashier. The order goes to the kitchen once it is paid${pct && t.total ? ` (at least ${pct}%: ${money(round2(t.total * pct / 100))})` : ''}.</div>`;
+      <div class="small muted">The guest pays the advance at the cashier. The order goes to the kitchen once it is paid${pct && t.total ? ` (at least ${pct}%: ${money(Math.ceil(round2(t.total * pct / 100)))})` : ''}.</div>`;
   };
   const paintRows = () => {
     // Update amounts in place so typing in a quantity keeps its focus.
@@ -5667,7 +5670,7 @@ views.cakeorder = async (main, [editId] = []) => {
     const t = totals();
     let pin;
     const pct = Number(S.settings.deposit_required_pct) || 0;
-    const need = round2(t.total * pct / 100);
+    const need = Math.ceil(round2(t.total * pct / 100));
     if (!order && pct && b.advance < need - 0.001) {
       const r = await shortAdvance(need, pct);
       if (!r) return;
@@ -5696,7 +5699,7 @@ const CK_TABS = [['today', "Today's order"], ['future', 'Future order'], ['delay
 const CK_STAGES = [['all', 'All'], ['pending', 'Pending'], ['inprocess', 'In process'], ['prepared', 'Prepared']];
 const ckAddons = o => o.addons.map(a => `${a.name} × ${fmtQty(a.qty)}${a.unit ? ` ${a.unit}` : ''}`).join(', ');
 const ckDelivery = o => `${o.fulfillment === 'delivery' ? '🚚 Delivery' : '🛍 Take away'} ${esc(fmtDate(o.pickup_date))} ${esc(fmtHM(o.pickup_window))}`;
-const ckBadge = o => (o.status === 'fulfilled' ? '<span class="badge fulfilled">Handed over</span>' : o.status === 'ready' ? '<span class="badge ready">Prepared</span>'
+const ckBadge = o => (o.status === 'fulfilled' ? '<span class="badge fulfilled">Completed</span>' : o.status === 'ready' ? '<span class="badge ready">Prepared</span>'
   : o.chef ? `<span class="badge stage-inprocess">👩‍🍳 ${esc(o.chef)}</span>` : '<span class="badge stage-punched">Pending</span>');
 const ckPrepPhoto = o => (o.prepared_photo ? `<div class="small muted" style="margin-top:8px">Finished cake${o.chef ? `, ${esc(o.chef)}` : ''}, ${esc(fmtWhen(o.ready_at.slice(0, 16)))}</div>
   <div class="photos"><a href="${esc(o.prepared_photo)}" target="_blank" rel="noopener" class="photo"><img src="${esc(o.prepared_photo)}" alt="Finished cake"></a></div>` : '');
