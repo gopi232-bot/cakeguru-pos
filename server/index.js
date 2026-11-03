@@ -2358,6 +2358,7 @@ function loadOrder(id) {
   o.payments = db.prepare('SELECT * FROM payments WHERE order_id = ? ORDER BY id').all(id);
   o.payment_requests = db.prepare('SELECT * FROM payment_requests WHERE order_id = ? ORDER BY id DESC').all(id);
   o.kots = db.prepare('SELECT * FROM kots WHERE order_id = ? ORDER BY id').all(id).map(kotRow);
+  o.kitchen_has = o.type === 'sale' && sentToKitchen(id, { tabs: true }).size > 0;   // R43
   return o;
 }
 
@@ -2830,6 +2831,8 @@ app.patch('/api/orders/:id', h(req => {
       cancelOrder(o, requestContext().approver || req.user?.name, reason);
       if (requestContext().approver) overrideNotes.push('Cancellation approved');
     } else if (status === 'cancelled' && o.status !== 'cancelled') {
+      const kitchen = o.type === 'sale' ? [...sentToKitchen(o.id, { tabs: true }).values()] : [];   // R43
+      if (kitchen.length) need(typeof req.body.kitchen_made === 'boolean', 'Say whether the kitchen already made it');
       if (o.cashier_pending) need(cleanText(req.body.cancel_reason, 200), 'Say why it is cancelled');   // R35
       const refund = req.body.refund;
       if (refund && Number(refund.amount) > 0) {
@@ -2841,7 +2844,9 @@ app.patch('/api/orders/:id', h(req => {
         refundStoredValue(o, refund.method, amt, req.body.taken_by);
         db.prepare('UPDATE orders SET paid = paid - ? WHERE id = ?').run(amt, o.id);
       }
-      cancelOrder(o, requestContext().approver || req.body.taken_by || req.user?.name, req.body.cancel_reason);
+      const cancelledBy = requestContext().approver || req.body.taken_by || req.user?.name;
+      cancelOrder(o, cancelledBy, req.body.cancel_reason, req.body.kitchen_made === true ? kitchen : []);
+      if (kitchen.length) audit(o.id, 'kitchen_made', { item: req.body.kitchen_made ? 'Already made: ingredients recorded as wastage' : 'Not made: ingredients back in stock', by: cancelledBy });
       if (requestContext().approver) overrideNotes.push(`Cancellation approved`);
     }
   }
@@ -2869,7 +2874,7 @@ app.patch('/api/orders/:id', h(req => {
   return loadOrder(o.id);
 }));
 
-function cancelOrder(o, by = null, reason = null) {
+function cancelOrder(o, by = null, reason = null, made = []) {
   tx(() => {
     need(o.bill_kind !== 'return', "A return can't be cancelled");
     need(!db.prepare("SELECT 1 FROM orders WHERE return_of = ? AND status != 'cancelled'").get(o.id), 'Items on this bill were returned; it can no longer be cancelled');
@@ -2877,6 +2882,7 @@ function cancelOrder(o, by = null, reason = null) {
       .run(by || null, cleanText(reason, 200) || null, o.id);
     if (o.bill_prints > 0 || o.kots?.length) audit(o.id, 'cancel', { old: o.total, now: 0, reason: cleanText(reason, 200) || null, by });
     if (o.type === 'sale' || o.status === 'fulfilled') consumeRecipes(o.items, { orderId: o.id, outlet: o.outlet_id || 1, by, sign: -1, note: 'Bill cancelled' });
+    consumeRecipes(made, { orderId: o.id, outlet: o.outlet_id || 1, by, kind: 'waste', note: 'Made, then bill cancelled' });   // R43
     // Walk-in stock goes back on the shelf; loyalty points are reversed both ways.
     if (o.type === 'sale') for (const c of componentLines(o.items)) moveStock(c.product_id, c.qty, 'refund', { orderId: o.id, outlet: o.outlet_id || 1 });
     if (o.customer_id && (o.points_used || o.points_earned)) {
@@ -2889,10 +2895,10 @@ function cancelOrder(o, by = null, reason = null) {
 }
 
 // R37: what the kitchen has for a walk-in bill, per product: its KOTs less its cancel KOTs.
-function sentToKitchen(orderId) {
+function sentToKitchen(orderId, { tabs = false } = {}) {
   const idOf = new Map(db.prepare('SELECT name, product_id FROM order_items WHERE order_id = ?').all(orderId).map(i => [i.name, i.product_id]));
   const sent = new Map();
-  for (const k of db.prepare('SELECT kind, items FROM kots WHERE order_id = ? AND tab_id IS NULL').all(orderId)) for (const i of JSON.parse(k.items)) {
+  for (const k of db.prepare(`SELECT kind, items FROM kots WHERE order_id = ?${tabs ? '' : ' AND tab_id IS NULL'}`).all(orderId)) for (const i of JSON.parse(k.items)) {
     const product_id = idOf.get(i.name);
     if (!product_id) continue;
     const had = sent.get(product_id) || { product_id, name: i.name, qty: 0 };
@@ -3474,15 +3480,15 @@ const recipeOf = where => {
 const productRecipe = pid => recipeOf(`product_id = ${Number(pid)}`);
 const materialRecipe = mid => recipeOf(`material_id = ${Number(mid)}`);
 // Use up recipes for sold or baked items. tracked: true for stocked items (at baking), false for made-to-order ones (at sale).
-// sign −1 puts the materials back (a cancelled bill).
-function consumeRecipes(lines, { orderId = null, outlet = requestContext().outletId, by = null, sign = 1, tracked = false, note = null } = {}) {
+// sign −1 puts the materials back (a cancelled bill). kind 'waste' records them as wasted (R43).
+function consumeRecipes(lines, { orderId = null, outlet = requestContext().outletId, by = null, sign = 1, tracked = false, note = null, kind = 'consume' } = {}) {
   for (const c of componentLines(lines)) {
     const p = db.prepare('SELECT name, track_stock FROM products WHERE id = ?').get(c.product_id);
     if (!p || !!p.track_stock !== tracked) continue;
     const r = productRecipe(c.product_id);
     if (!r) continue;
     for (const i of r.items) {
-      moveMaterial(i.material_id, outlet, -sign * i.qty * c.qty / (r.yield_qty || 1), 'consume',
+      moveMaterial(i.material_id, outlet, -sign * i.qty * c.qty / (r.yield_qty || 1), kind,
         { orderId, by, refType: orderId ? 'order' : 'production', refId: c.product_id, note: note ? `${note}: ${p.name}` : p.name });
     }
   }

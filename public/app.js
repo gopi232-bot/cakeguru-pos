@@ -1613,6 +1613,7 @@ async function openOrder(id, after) {
       title: `Cancel ${what}`,
       body: `<div class="form"><label class="field full">Why is it cancelled? *<input id="cx-reason" maxlength="200" placeholder="e.g. Customer changed mind, wrong item billed"></label></div>
         ${!o.tab_id && o.kots?.some(k => k.kind === 'new') ? '<p class="small muted">The kitchen already has this bill, so a supervisor approves and the kitchen gets a cancel KOT.</p>' : ''}
+        ${o.kitchen_has ? `<div class="form"><label class="field full">Had the kitchen already made it? *<select id="cx-made"><option value="">Choose</option><option value="yes" ${o.kots.some(k => k.kind === 'new' && k.done_at) ? 'selected' : ''}>Yes, it was made: its ingredients count as wastage</option><option value="no">No, not made: its ingredients go back to stock</option></select></label></div>` : ''}
         ${cakePaid ? (started
           ? `<p>The kitchen has started and ${money(o.paid)} was paid. How much goes back?</p><div class="form"><label class="field">Goes back<input id="cx-due" type="number" min="0" max="${o.paid}" step="0.01"></label></div><p class="small muted">The cashier pays it out.</p>`
           : `<p>The kitchen has not started, so the whole advance of <strong>${money(o.paid)}</strong> goes back. The cashier pays it out.</p>`)
@@ -1628,8 +1629,10 @@ async function openOrder(id, after) {
       const method = paid && !cakePaid ? $('#cx-method', c.el).value : '';
       const cancel_reason = $('#cx-reason', c.el).value.trim();
       if (!cancel_reason) { toast('Say why it is cancelled', true); return $('#cx-reason', c.el).focus(); }
+      const made = $('#cx-made', c.el)?.value;
+      if (o.kitchen_has && !made) { toast('Say whether the kitchen already made it', true); return $('#cx-made', c.el).focus(); }
       try {
-        await patch({ status: 'cancelled', cancel_reason, refund: method ? { method, amount: Number($('#cx-amt', c.el).value) } : null, refund_amount: $('#cx-due', c.el)?.value });
+        await patch({ status: 'cancelled', cancel_reason, kitchen_made: o.kitchen_has ? made === 'yes' : undefined, refund: method ? { method, amount: Number($('#cx-amt', c.el).value) } : null, refund_amount: $('#cx-due', c.el)?.value });
         const now = await api(`/orders/${o.id}`).catch(() => null);
         printKots((now?.kots || []).filter(k => k.kind === 'cancel' && !o.kots?.some(x => x.id === k.id)));   // R37
         c.close(); toast(cakePaid ? 'Cancelled · the refund is on the cashier’s list' : method ? `Cancelled · refund ${money(Number($('#cx-amt', c.el).value))} ${method.toUpperCase()}` : 'Cancelled'); refresh();
@@ -6074,7 +6077,7 @@ function feedbackModal(o) {
     try { await api(`/orders/${o.id}/feedback`, { method: 'POST', body: { rating, comment: $('#fb-c', m.el).value } }); m.close(); toast('Thanks — feedback saved'); } catch (e) { fail(e); }
   };
 }
-const AUDIT_NAME = { print: 'Printed', reprint: 'Reprinted', cancel: 'Cancelled after print / KOT', payment_method: 'Payment method changed', payment_added: 'Payment added after print',
+const AUDIT_NAME = { kitchen_made: 'Kitchen made it?', print: 'Printed', reprint: 'Reprinted', cancel: 'Cancelled after print / KOT', payment_method: 'Payment method changed', payment_added: 'Payment added after print',
   item_void: 'Item taken off after KOT', table_void: 'Table cancelled', waive: 'Waived off', return: 'Sales return' };
 async function auditModal(o) {
   let rows;

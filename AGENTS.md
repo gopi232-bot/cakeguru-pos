@@ -4,7 +4,7 @@
 
 Short version of what matters most:
 
-- One app, no rewrite. Make changes in this codebase. Do not add PostgreSQL, a second server or a framework.
+- Two apps, POS and dashboard, on one codebase, server and database. No rewrite. Make changes in this codebase. Do not add PostgreSQL, a second server or a framework.
 - Never delete `data/cakeguru.db`, and do not use reset, clean or discard to recover from a problem.
 - Scripts that import `server/db.js` open the **live** database unless `DB_PATH` is set. `npm start` and `npm run dev` do too.
 - Do not run `npm run demo:reset`. The demo holds the owner's test data. Try changes on a copy (`HANDOVER.md` section 4).

@@ -17,7 +17,7 @@ Decision (2 Nov 2026, owner's note): there are **two applications**. The **POS**
 |---|---|---|---|
 | Biller | POS | Makes estimates and cake orders, holds and resumes bills, sets final cake weight at pickup | Takes money (R2), gives discounts (R8) |
 | Cashier | POS | Collects payments and advances, returns excess advance, X report; changes a payment mode, returns an estimate to the biller or voids it (R35, R36); accepts due bills; reads the shop's cashier reports (R39). Sees only money on their home screen | Changes items or prices on a bill; settles a due bill (R39) |
-| Supervisor (shop) | POS | Sees Kitchen reports (R26). Receives and counts kitchen stock, asks for stock (R58), records wastage, day-end stock count. Approves at the counter with their PIN: discount codes (R8), a cake without advance (R16), cancellation refunds (R34), cancelling an unpaid bill (R35) | Collects money, types in an arbitrary discount |
+| Supervisor (shop) | POS | Sees Kitchen reports (R26). Receives and counts kitchen stock, asks for stock (R58), records wastage, day-end stock count. Approves at the counter with their PIN: discount codes (R8), a cake without advance (R16), cancellation refunds (R34), cancelling an issued bill (R37, R43). An estimate is not an issued bill: the cashier voids it with no PIN (R35) | Collects money, types in an arbitrary discount |
 | Icing team | POS | Chooses the chef, makes cakes, adds the finished photo and marks them prepared (R25), sees Kitchen reports (R26) | Sees prices or the guest's phone |
 | Finance manager | Dashboard | Refunds, approves day close, supplier payments, assigns rush-hour cashiers (R38), settles due bills (R39) | Bills |
 | Production manager | Dashboard | Raises indents for raw materials, records finished goods, transfers them to outlets | Raises purchase orders |
@@ -57,7 +57,7 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 - R20 **(you said)** When the finished cake comes back, the biller opens the order, enters the actual weight and adds any add-ons used. **Nothing else changes**: flavour, rate per kg, design, message, customer, dates and payments stay.
 - R21 **(confirmed)** The booked rate per kg is kept even if the price list changed after booking. Add-ons added at pickup use today's price.
 - R22 **(confirmed)** Per-kg add-ons (e.g. fondant covering) follow the final weight.
-- R23 **(you said)** The final invoice is generated at pickup; the cashier collects the balance.
+- R23 **(you said; wording corrected 3 Nov 2026 to match R27)** Settlement gives the final bill, which is not a tax invoice. The tax invoice is made when the order is completed, normally when the cashier collects the balance. R27 covers an advance that already covers the bill, and deliveries.
 - R24 **(you said)** If the advance is more than the final bill, the cashier returns the difference, recorded.
 - R27 **(you said)** Once the kitchen marks a cake prepared it comes to sales for **Settlement**: the biller enters the final weight and add-ons and sees the final bill, then it moves to the cashier for the balance. A cake cannot be settled before it is prepared, or handed over or sent to the cashier before it is settled. When the balance is collected, the tax invoice is made and a pickup is handed over. If the advance already covers the bill, it finishes at settlement; if it is more, it finishes when the cashier gives back the difference. A delivery stays ready for the rider, who can also collect the balance.
 - R28 **(you said)** Every bill is rounded to the nearest rupee: walk-in bills, cake orders, wholesale orders and sales returns, and each shows its round-off line. A minimum advance is rounded up to the rupee. Supplier purchase bills stay exactly as the supplier wrote them.
@@ -79,6 +79,7 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 - R40 **(you said)** At day-end the supervisor enters a physical count for every stock-tracked item; the day cannot close without it.
 - R41 **(confirmed)** The count adjusts stock to the counted quantity and records the difference as a stock movement.
 - R42 **(confirmed)** Live-kitchen and made-to-order items (ice cream, pizza, beverages, custom cakes) are not stock-tracked.
+- R43 **(you said, 3 Nov 2026)** When a paid bill the kitchen already has is cancelled, the person cancelling must say whether the kitchen had already made it. If yes, its ingredients stay used and show as wastage. If no, they go back to stock.
 
 ### Production module (dashboard, from the owner's note of 2 Nov 2026)
 - R50 **(you said)** The purchase manager maintains raw-material stock and raises purchase orders (indents) for raw materials.
@@ -204,3 +205,10 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
   - A partial return is rounded on its own, and never comes to more than is left on the bill.
   - An estimate still open from before this change may ask to be returned to the biller, because its total no longer matches.
   - The screens and slips now say Complete order and Completed in place of hand over. These rules still say handed over for the same step.
+- 3 Nov 2026: review of the rules and handover. Wording only: an estimate is kept apart from an issued bill in Part 1, and R23 now matches R27. "Two applications" stays the owner's decision: two apps on one codebase, server and database.
+- 3 Nov 2026: made items on a cancelled bill (R43), replacing "making that wastage is not built yet" in the 2 Nov cashier entry. Choices made while building, for the owner to overrule:
+  - The answer is for the whole bill. If only some of its items were made, Yes counts all its kitchen items as wastage.
+  - If the kitchen has marked a KOT done, Yes is already chosen, and the person can still change it.
+  - Table bills are asked too, because their items have reached the kitchen.
+  - Ingredients of items that never reached the kitchen always go back to stock. Cake orders follow R34 as before.
+  - The wastage shows in the Material wastage report, and the answer shows in the bill's history.

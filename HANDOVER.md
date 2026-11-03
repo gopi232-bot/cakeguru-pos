@@ -1,6 +1,6 @@
 # BakeWise POS: developer handover
 
-Written 3 Nov 2026 for whoever continues this app, including OpenAI Codex. It describes the code at commit `e0b274d`.
+Written 3 Nov 2026 for whoever continues this app, including OpenAI Codex. Anything dated, such as the test count and section 11, is a snapshot from that day. Check the current state with `git log` and `npm test`.
 
 If this document and the code disagree on a fact, check the code and correct this document. For what the app *should* do, see section 2.
 
@@ -13,7 +13,7 @@ A point of sale and back office for a bakery, used for walk-in bills, custom cak
 - **Plan:** prove it at the owner's shop, Cake Guru, then sell it to other mid-size bakeries.
 - **Product name:** BakeWise. "Cake Guru" still appears in the repo name, package name and some text. "Sunrise Bakes" is the made-up demo bakery.
 - **The test for any decision:** would it work for a second bakery? Where bakeries may differ, make it a setting and don't hard-code a shop's name.
-- **There is one app and there will be no rewrite.** Make every change in this codebase. A separate PostgreSQL "workflow" app was built, disliked by the owner and deleted on 1 Nov 2026. Do not bring back PostgreSQL, a second server, a framework rebuild or a separate dashboard host.
+- **There are two apps, POS and dashboard, on one codebase, one server and one database, and there will be no rewrite.** Make every change in this codebase. A separate PostgreSQL "workflow" app was built, disliked by the owner and deleted on 1 Nov 2026. Do not bring back PostgreSQL, a second server, a framework rebuild or a separate dashboard host.
 
 ## 2. Which document to believe
 
@@ -83,7 +83,7 @@ npm run check
 npm test
 ```
 
-Last result, 3 Nov 2026: 22 modules checked, **96 tests, 96 pass, 0 todo**. CI (`.github/workflows/verify.yml`) runs check, test and `npm audit --audit-level=high`.
+Last result, 3 Nov 2026: 22 modules checked, **97 tests, 97 pass, 0 todo**. CI (`.github/workflows/verify.yml`) runs check, test and `npm audit --audit-level=high`.
 
 **Clock-dependent failures can happen.** Some tests and flows depend on today's date and the time of day. Seeded holidays matter too: Diwali closure is 8 Nov 2026, so tests must not pick dates landing on a closure. Check whether a failure comes from the clock before changing code.
 
@@ -138,7 +138,7 @@ In PowerShell, set the variables first: `$env:DB_PATH='tmp/trial/demo-copy.sqlit
 | `docs/business-rules.md` | The rules |
 | `data/` | Live and demo databases, uploads, backups, sign-in files. Not in git |
 
-### Two apps, one server
+### Two apps, one codebase, one server, one database
 
 | | POS (`/`) | Dashboard (`/dashboard`) |
 |---|---|---|
@@ -186,7 +186,7 @@ The full table is in `docs/business-rules.md` Part 1. In short:
 
 **A new column:** add an `addColumn('table', 'column', 'TYPE ...')` line in `server/db.js`. It runs at startup and skips columns that exist. Never edit or drop existing data in a migration without the owner's approval and a backup.
 
-**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v40-rupee-bills` now, so use `cg-v41-short-name` next.
+**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v41-kitchen-wastage` now, so use `cg-v42-short-name` next.
 
 ## 8. How a change gets finished
 
@@ -227,6 +227,7 @@ The full table is in `docs/business-rules.md` Part 1. In short:
 
 ### Money
 - **Business-day guard:** money moves only inside an open business day. If an older day is not closed, payment returns 409 and says a manager must finish its End of Day first. **This is correct behaviour, not a bug.**
+- **Cancelled bills (R43):** when a paid bill the kitchen has is cancelled, the person must say whether it was already made. Yes: the ingredients stay used and show as wastage. No: they go back to stock. `sentToKitchen(id, { tabs: true })` includes table KOTs, and `kitchen_made` in the `PATCH /api/orders/:id` body carries the answer.
 - **Rounding (R28):** every bill rounds to the rupee with a round-off line, through `toRupee(exact)`, which returns `{ total, round_off }`. This covers `createOrder`, cake modify, settlement, returns (capped to what is left on the bill) and wholesale edits. A minimum advance rounds up with `Math.ceil`. **Supplier purchases are not rounded.** Bills made before this keep their paise.
 - **Advances are not sales** (R30, R31). A sale counts on the day its invoice is made. X and Z reports show total sales, money taken and the difference.
 - **Due bills (R39):** the cashier only accepts them and takes no money. Finance settles them on the dashboard. That money is in no drawer, X or Z report, or End of Day.
@@ -250,7 +251,7 @@ Do not rename these unless asked. Renaming database values would break existing 
 
 **Git**
 - Local branch `master`, GitHub branch `main` (`gopi232-bot/cakeguru-pos`). Push form, only when asked: `git push origin master:main`.
-- **Local `master` is 12 commits ahead of GitHub `main`. Nothing recent is pushed.** A tool that works from GitHub sees old code without the new workflow until the owner pushes.
+- A tool that works from GitHub sees only what has been pushed. To see how far local is ahead, run `git fetch origin` and then `git rev-list --count origin/main..master`.
 - A tool in this folder can also reach `data/`, including the live database, so section 3 matters most there.
 
 **Live till (:3000)**
@@ -281,10 +282,10 @@ Do not rename these unless asked. Renaming database values would break existing 
 - A real phone camera for the Prepared photo.
 - Choosing among several chefs on screen. The demo has only one kitchen login.
 - Bake Ahoy's printed sheets were not opened, so our kitchen sheets follow its labels, not its layout.
+- The R43 question on a bundle whose parts go to the kitchen.
 
 **Left out on purpose**
 - Kitchen reports have no Print At choice and no Excel download.
-- Wastage for a paid kitchen item that was cancelled after being made is not recorded. Its ingredients go back into stock.
 
 **Known to be out of date**
 - `README.md` and `docs/manuals/*` need rewriting for the new roles and flows. Don't do this unprompted. The owner has not asked for it yet.

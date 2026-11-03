@@ -739,7 +739,7 @@ test('R37 no KOT on an estimate, however it ends; one on payment', async () => {
 });
 test('R37 cancelling a paid bill the kitchen has needs a supervisor, and sends a cancel KOT', async () => {
   const bill = await paidBill({ items: scoops(1) });
-  const body = { status: 'cancelled', cancel_reason: 'Wrong customer' };
+  const body = { status: 'cancelled', cancel_reason: 'Wrong customer', kitchen_made: false };
   assert.equal((await (await as(KAVYA)).call('PATCH', `/api/orders/${bill.id}`, body)).status, 403);
   await (await as(SUNIL)).ok('PATCH', `/api/orders/${bill.id}`, body);
   assert.deepEqual(kotsOf(bill.id), [{ kind: 'new', qty: 1, voided: true }, { kind: 'cancel', qty: 1, voided: false }]);
@@ -1057,6 +1057,46 @@ test('R40 the day cannot close without a physical count of every stock-tracked i
 });
 test('R40 the supervisor does the day-end count', async () => {
   for (const pin of [KAVYA, RAVI]) assert.equal((await (await as(pin)).call('POST', '/api/day/eod/prepare', {})).status, 403, pin);
+});
+test('R43 a cancelled paid bill: what the kitchen made is wastage, what it did not make goes back', async () => {
+  const milk = Number(db.prepare("INSERT INTO materials (name, unit, cost) VALUES ('Test milk', 'l', 50)").run().lastInsertRowid);
+  const scoop = scoops(1)[0].product_id, sunil = await as(SUNIL);
+  await (await as(PREM)).ok('PUT', '/api/inv/recipes', { product_id: scoop, items: [{ material_id: milk, qty: 0.5 }] });
+  const stock = () => db.prepare('SELECT COALESCE(SUM(qty), 0) AS q FROM material_stock WHERE material_id = ?').get(milk).q;
+  const wasted = () => db.prepare("SELECT COALESCE(SUM(qty), 0) AS q FROM material_moves WHERE material_id = ? AND kind = 'waste'").get(milk).q;
+  const cancel = (id, made) => sunil.call('PATCH', `/api/orders/${id}`, { status: 'cancelled', cancel_reason: 'Customer left', kitchen_made: made });
+
+  const notMade = await paidBill({ items: scoops(2) });
+  assert.equal(stock(), -1);
+  assert.equal((await sunil.ok('GET', `/api/orders/${notMade.id}`)).kitchen_has, true);
+  assert.equal((await cancel(notMade.id)).status, 400, 'the answer is compulsory');
+  assert.equal(stock(), -1);
+  assert.equal((await cancel(notMade.id, false)).status, 200);
+  assert.equal(stock(), 0, 'not made: the ingredients go back');
+  assert.equal(wasted(), 0);
+
+  const made = await paidBill({ items: scoops(2) });
+  assert.equal((await cancel(made.id, true)).status, 200);
+  assert.equal(stock(), -1, 'made: the ingredients stay used');
+  assert.equal(wasted(), -1);
+  const report = await (await as(OWNER)).ok('GET', `/api/report?kind=inv_wastage&from=${inDays(0)}&to=${inDays(0)}`);
+  assert.ok(report.tables[1].rows.some(r => r.name === 'Test milk' && r.qty === 1 && r.value === 50 && /bill cancelled/i.test(r.reason)));
+  const said = db.prepare("SELECT order_id, item FROM order_audit WHERE action = 'kitchen_made' AND order_id IN (?, ?) ORDER BY id").all(notMade.id, made.id);
+  assert.deepEqual(said.map(a => a.item.split(':')[0]), ['Not made', 'Already made']);
+
+  const ravi = await as(RAVI);
+  const tab = await ravi.ok('POST', '/api/tabs', { label: 'R43' });
+  await ravi.ok('POST', `/api/tabs/${tab.id}/items`, { items: scoops(1) });
+  const tabBill = await ravi.ok('POST', `/api/tabs/${tab.id}/bill`, { to_cashier: true });
+  assert.equal(tabBill.kitchen_has, true, 'a table bill has reached the kitchen too');
+  assert.equal((await cancel(tabBill.id)).status, 400);
+  assert.equal((await cancel(tabBill.id, false)).status, 200);
+
+  const shelf = await paidBill();   // no kitchen item: nothing to ask
+  assert.equal((await sunil.ok('GET', `/api/orders/${shelf.id}`)).kitchen_has, false);
+  assert.equal((await sunil.call('PATCH', `/api/orders/${shelf.id}`, { status: 'cancelled', cancel_reason: 'Wrong item' })).status, 200);
+
+  db.prepare('DELETE FROM recipes WHERE product_id = ?').run(scoop);
 });
 test('R41 the count sets stock to what was counted, and records the difference', async () => {
   const kavya = await as(SUNIL);
