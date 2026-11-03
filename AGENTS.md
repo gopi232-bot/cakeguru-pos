@@ -1,0 +1,14 @@
+# Instructions for coding agents
+
+**Read `HANDOVER.md` first, all of it, before changing anything.** Then read `docs/business-rules.md` Parts 1 and 2, the source of truth for how the app behaves.
+
+Short version of what matters most:
+
+- One app, no rewrite. Make changes in this codebase. Do not add PostgreSQL, a second server or a framework.
+- Never delete `data/cakeguru.db`, and do not use reset, clean or discard to recover from a problem.
+- Scripts that import `server/db.js` open the **live** database unless `DB_PATH` is set. `npm start` and `npm run dev` do too.
+- Do not run `npm run demo:reset`. The demo holds the owner's test data. Try changes on a copy (`HANDOVER.md` section 4).
+- Never write passwords, PINs or keys into code, documents, logs or chat, and do not open the sign-in files in `data/`.
+- Commit or push only when the owner asks.
+- Before finishing: run `npm run check` and `npm test`, bump `VERSION` in `public/sw.js` if client files changed, and update the rules and tests for any behaviour change.
+- The owner is a bakery owner, not a programmer. Explain things in plain words.
