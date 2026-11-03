@@ -91,6 +91,7 @@ test('Z report shows advances apart from sales and still counts their cash in th
     assert.ok(!(await call('GET', '/api/today')).awaiting.some(a => a.id === booked.id));
     await call('POST', '/api/auth/pin', { pin: '1111' });   // back to the biller for the pickup
     db.prepare('UPDATE cake_flavours SET price = 1500 WHERE id = ?').run(flav);   // a later price change must not reprice the booked cake
+    db.prepare("UPDATE orders SET status = 'ready', ready_at = datetime('now','localtime') WHERE id = ?").run(booked.id);   // the kitchen has prepared it (R27)
     const settled = await call('POST', `/api/cake-orders/${booked.id}/settle`, { weights: [2.3], addons: [{ addon_id: topper, qty: 1 }] });
     const cakeLine = settled.items.find(i => i.details?.kind === 'cake');
     assert.equal(cakeLine.unit_price, 2300);

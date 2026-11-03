@@ -1190,7 +1190,7 @@ function receiptHtml(o) {
     ${st.legal_name ? `<div class="c bill-legal">${esc(st.legal_name)}</div>` : ''}
     <div class="c small">${esc(st.address || '')}${st.phone ? `<br>Ph: ${esc(st.phone)}` : ''}${st.fssai ? `<br>FSSAI: ${esc(st.fssai)}` : ''}${st.gstin ? `<br>GST: ${esc(st.gstin)}` : ''}</div>
     <div class="bill-meta"><div class="bill-inv">Inv No: ${esc(billNo(o))}</div>
-      <div class="row-lr"><span>Source: ${source}</span><span>${esc(billDateTime(o.created_at))}</span></div>
+      <div class="row-lr"><span>Source: ${source}</span><span>${esc(billDateTime(o.type !== 'sale' && o.fulfilled_at ? o.fulfilled_at : o.created_at))}</span></div>
       <div class="row-lr"><span>${o.taken_by ? `By: ${esc(o.taken_by)}` : ''}</span><span class="bill-pay">Pay Mode: ${esc(payMode(o))}</span></div></div>
     <div class="c bill-kind">${esc(billKind(o))}</div>
     ${o.customer_name || o.bill_name ? `<div>Customer: ${esc(o.customer_name || o.bill_name)} ${esc(o.customer_phone || o.bill_phone || '')}</div>` : ''}
@@ -1337,61 +1337,119 @@ async function collectBill(o) {
 }
 
 // ---------- Cake settlement ----------
-// When the finished cake comes back from the kitchen: its actual weight per flavour, and add-ons put on in the kitchen.
-// Nothing else on the order changes; the booked rate per kg stays and payments stay.
+// R27: the kitchen has prepared the cake. Its actual weight per flavour and the add-ons put on in the kitchen make the
+// final bill, which goes to the cashier. Nothing else changes; the booked rate per kg stays and payments stay.
+const settlementSlipHtml = o => `<div class="receipt bill page">
+    <div class="bill-name">${esc(S.settings.bakery_name)}</div>
+    <div class="bill-seal bill-seal-est">FINAL BILL</div>
+    <div class="c"><strong>NOT A TAX INVOICE</strong><br>Pay at the cashier. The cake is handed over against the invoice with the seal.</div>
+    <div class="bill-meta"><div class="bill-inv">Cake order #${o.id}</div><div class="row-lr"><span>${o.cake_settled_by ? `By: ${esc(o.cake_settled_by)}` : ''}</span><span>${esc(billDateTime(o.cake_settled_at))}</span></div></div>
+    ${o.customer_name ? `<div>Customer: ${esc(o.customer_name)}</div>` : ''}
+    <table class="bill-items"><thead><tr><th>Item</th><th class="right">Qty</th><th class="right">Amount</th></tr></thead><tbody>
+      ${o.items.map(i => `<tr><td>${esc(i.name)}${i.details?.kind === 'cake' ? `<div class="small">${esc(i.details.flavours.map(f => `${fmtQty(f.qty)} ${f.uom} ${f.name}`).join(', '))}</div>` : ''}</td><td class="right">${qtyCell(i.qty)}</td><td class="right">${money2(i.line_total)}</td></tr>`).join('')}
+    </tbody></table>
+    <table class="bill-totals"><tbody>
+      ${estimateRow('Sub Total', money2(o.subtotal))}
+      ${o.discount ? estimateRow(esc(discLabel(o)), `-${money2(o.discount)}`) : ''}
+      ${o.tax ? estimateRow(o.tax_inclusive ? 'Includes GST' : 'GST', money2(o.tax)) : ''}
+      ${o.delivery_charge ? estimateRow('Delivery', money2(o.delivery_charge)) : ''}
+      ${estimateRow('<strong>Final bill</strong>', `<strong>${money2(o.total)}</strong>`)}
+      ${estimateRow('Advance paid', `-${money2(o.paid)}`)}
+    </tbody></table>
+    <div class="bill-due">${o.refund_due > 0.009 ? `To give back: ${money2(o.refund_due)}` : `To pay: ${money2(Math.max(0, o.total - o.paid))}`}</div></div>`;
+function settlementDone(o) {
+  if (o.status === 'fulfilled') { toast(`Nothing left to pay. Order #${o.id} is handed over`); printOrders([o.id], 'receipt'); return; }
+  const left = balanceOf(o);
+  const m = modal({
+    title: `Final bill ${money(o.total)} · #${o.id}`,
+    body: o.refund_due > 0.009 ? `<p>The advance is more than the final bill. The cashier gives back <strong>${money(o.refund_due)}</strong>.</p>`
+      : left > 0.009 ? `<p>Sent to the cashier to collect <strong>${money(left)}</strong>. Please give the customer this slip.</p><p class="small muted">The tax invoice comes when the cashier collects the payment.</p>`
+        : '<p>Nothing left to pay. The rider takes this delivery from Dispatch.</p>',
+    foot: '<button class="btn" id="sd-print">🖨 Print again</button><button class="btn primary" data-close>Done</button>',
+  });
+  $('#sd-print', m.el).onclick = () => printHtml(settlementSlipHtml(o));
+  printHtml(settlementSlipHtml(o));
+}
 async function settleCake(o) {
   const cake = o.items.find(i => i.details?.kind === 'cake' && i.details.flavours);
   let menu; try { menu = await api('/cake-menu'); } catch (e) { fail(e); return false; }
   const d = cake.details, added = [];
   const kept = o.items.filter(i => i.details?.kind === 'cake_addon');
   return new Promise(resolve => {
-    let done = false;
-    const m = modal({ title: `Final weight & add-ons · #${o.id}`, wide: true, onClose: () => { if (!done) resolve(false); },
-      body: `<p class="small muted">Only the weight and new add-ons change. Rates, design, guest, dates and payments stay as booked.</p>
+    let done = false, timer = null, seq = 0;
+    const m = modal({ title: `Settlement · #${o.id} · ${o.customer_name || ''}`, wide: true, onClose: () => { clearTimeout(timer); if (!done) resolve(false); },
+      body: `${o.prepared_photo ? `<div class="photos"><a href="${esc(o.prepared_photo)}" target="_blank" rel="noopener" class="photo"><img src="${esc(o.prepared_photo)}" alt="Finished cake"></a></div>` : ''}
+        <p class="small muted">Only the weight and new add-ons change. Rates, design, guest, dates and payments stay as booked.</p>
         <table class="table"><tr><th>Flavour</th><th>Booked</th><th style="width:130px">Final</th><th class="num">Rate</th><th class="num">Amount</th></tr>
-        ${d.flavours.map((f, i) => `<tr><td>${esc(f.name)}</td><td>${f.qty} ${esc(f.uom)}</td><td><input type="number" min="0.001" step="0.001" inputmode="decimal" data-w="${i}" value="${f.qty}"></td><td class="num">${money(f.price)}</td><td class="num" data-amt="${i}">${money(f.qty * f.price)}</td></tr>`).join('')}</table>
-        ${d.booked_weight != null && d.booked_weight !== d.weight ? `<p class="small muted">Booked at ${d.booked_weight} ${esc(d.flavours[0]?.uom || 'kg')}; already settled once.</p>` : ''}
-        <h3>Add-ons</h3>${kept.length ? `<ul class="small">${kept.map(i => `<li>${esc(i.name)} × ${i.qty}${i.details.charge === 'per_unit' ? ' (follows the weight)' : ''} · ${money(i.line_total)}</li>`).join('')}</ul>` : '<p class="small muted">None booked.</p>'}
+        ${d.flavours.map((f, i) => `<tr><td>${esc(f.name)}</td><td>${fmtQty(d.booked_weight != null && d.flavours.length === 1 ? d.booked_weight : f.qty)} ${esc(f.uom)}</td><td><input type="number" min="0.001" step="0.001" inputmode="decimal" data-w="${i}" value="${f.qty}" aria-label="Final quantity of ${esc(f.name)}"></td><td class="num">${money(f.price)}</td><td class="num" data-amt="${i}"></td></tr>`).join('')}</table>
+        <h3>Add-ons</h3>${kept.length ? `<ul class="small">${kept.map(i => `<li>${esc(i.name)} × ${fmtQty(i.qty)}${i.details.charge === 'per_unit' ? ' (follows the weight)' : ''} · ${money(i.line_total)}</li>`).join('')}</ul>` : '<p class="small muted">None yet.</p>'}
         <div id="st-added"></div>
-        <div class="row"><select id="st-addon" class="grow"><option value="">Add an add-on used in the kitchen…</option>${menu.addons.map(a => `<option value="${a.id}">${esc(a.name)} · ${a.charge === 'dynamic' ? 'price at order' : `${money(a.price)}${a.charge === 'per_unit' ? ` / ${esc(a.unit || 'unit')}` : ''}`}</option>`).join('')}</select></div>
-        ${o.paid > 0 && !has('bill.collect') ? '<p class="small muted">If the advance is more than the final bill, the cashier returns the difference.</p>' : ''}
+        <div class="row"><select id="st-addon" class="grow"><option value="">Add an add-on used in the kitchen…</option>${menu.addons.map(a => `<option value="${a.id}">${esc(a.name)} · ${a.charge === 'dynamic' ? 'price at order' : `${money(a.price)}${a.charge === 'per_unit' ? ` per ${esc(a.unit || 'kg')}` : ''}`}</option>`).join('')}</select></div>
         ${o.paid > 0 && has('bill.collect') ? `<label class="field">If the advance is more than the final bill, return the difference by<select id="st-refund">${[['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card'], ['bank', 'Bank']].map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>` : ''}
-        <p id="st-sum"></p>`,
-      foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="st-save">Update bill</button>' });
+        <div class="spacer"></div><h3>Final bill</h3><div id="st-sum" class="small muted">Working it out…</div>`,
+      foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="st-save" disabled>Send to cashier</button>' });
     const weights = () => $$('[data-w]', m.el).map(x => Number(x.value));
-    const paint = () => {
-      const w = weights();
-      w.forEach((q, i) => { $(`[data-amt="${i}"]`, m.el).textContent = money(q * d.flavours[i].price); });
-      $('#st-added', m.el).innerHTML = added.map((a, i) => `<div class="row" data-ai="${i}"><span class="grow">${esc(a.name)}</span>
-        ${a.charge === 'per_unit' ? `<span class="small muted">× final weight</span>` : `<input type="number" min="1" step="1" style="width:80px" data-aq value="${a.qty}">`}
-        ${a.charge === 'dynamic' ? `<input type="number" min="0" step="1" style="width:100px" placeholder="Price" data-ap value="${a.price || ''}">` : `<span>${money(a.price)}</span>`}
-        <button class="btn sm danger" data-arm>×</button></div>`).join('');
-      const total = w.reduce((t, q, i) => t + q * d.flavours[i].price, 0);
-      $('#st-sum', m.el).innerHTML = `Cake now <strong>${money(total)}</strong> (was ${money(cake.line_total)}). The bill, tax and balance are worked out again when you update.`;
+    const body = () => ({ weights: weights(), taken_by: staff(),
+      addons: added.map(a => ({ addon_id: a.addon_id, qty: a.charge === 'per_unit' ? undefined : a.qty, price: a.charge === 'dynamic' ? a.price : undefined })) });
+    // The server works out the bill, so what the biller sees is what the cashier gets.
+    const preview = async () => {
+      const mine = ++seq, save = $('#st-save', m.el), sum = $('#st-sum', m.el);
+      save.disabled = true;
+      try {
+        const p = await api(`/cake-orders/${o.id}/settle`, { method: 'POST', body: { ...body(), preview: true } });
+        if (mine !== seq) return;
+        const row = (l, v, cls = '') => `<tr class="${cls}"><td>${l}</td><td class="num">${v}</td></tr>`;
+        sum.className = '';
+        sum.innerHTML = `<table class="table">${row('Sub total', money(p.subtotal))}${p.discount ? row('Discount', `−${money(p.discount)}`) : ''}${p.tax ? row(p.tax_inclusive ? 'Includes GST' : 'GST', money(p.tax)) : ''}${p.delivery_charge ? row('Delivery', money(p.delivery_charge)) : ''}
+          <tr><td><strong>Final bill</strong></td><td class="num"><strong>${money(p.total)}</strong></td></tr>${row('Advance paid', `−${money(p.paid)}`)}
+          <tr><td><strong>${p.refund > 0.009 ? 'Cashier gives back' : 'Cashier collects'}</strong></td><td class="num"><strong>${money(p.refund > 0.009 ? p.refund : p.balance)}</strong></td></tr></table>`;
+        save.textContent = p.balance > 0.009 ? `Send ${money(p.balance)} to cashier` : p.refund > 0.009 ? (has('bill.collect') ? 'Give back and finish' : 'Send to cashier') : 'Finish';
+        save.disabled = false;
+      } catch (e) {
+        if (mine !== seq) return;
+        sum.className = 'small warn-text'; sum.textContent = e.message;
+      }
     };
+    const paint = () => {
+      weights().forEach((q, i) => { $(`[data-amt="${i}"]`, m.el).textContent = money(q * d.flavours[i].price); });
+      $('#st-added', m.el).innerHTML = added.map((a, i) => `<div class="row" data-ai="${i}"><span class="grow">${esc(a.name)}</span>
+        ${a.charge === 'per_unit' ? `<span class="small muted">× final weight</span>` : `<input type="number" min="1" step="1" style="width:80px" data-aq value="${a.qty}" aria-label="Quantity of ${esc(a.name)}">`}
+        ${a.charge === 'dynamic' ? `<input type="number" min="0" step="1" style="width:100px" placeholder="Price" data-ap value="${a.price || ''}" aria-label="Price of ${esc(a.name)}">` : `<span>${money(a.price)}</span>`}
+        <button class="btn sm danger" data-arm aria-label="Remove ${esc(a.name)}">×</button></div>`).join('');
+      preview();
+    };
+    const later = () => { clearTimeout(timer); timer = setTimeout(preview, 300); };
     m.el.addEventListener('input', e => {
       const row = e.target.closest('[data-ai]');
-      if (row) { const a = added[Number(row.dataset.ai)]; if (e.target.matches('[data-aq]')) a.qty = Number(e.target.value); if (e.target.matches('[data-ap]')) a.price = Number(e.target.value); return; }
-      if (e.target.matches('[data-w]')) paint();
+      if (row) { const a = added[Number(row.dataset.ai)]; if (e.target.matches('[data-aq]')) a.qty = Number(e.target.value); if (e.target.matches('[data-ap]')) a.price = Number(e.target.value); return later(); }
+      if (e.target.matches('[data-w]')) { weights().forEach((q, i) => { $(`[data-amt="${i}"]`, m.el).textContent = money(q * d.flavours[i].price); }); later(); }
     });
     m.el.addEventListener('click', e => { const rm = e.target.closest('[data-arm]'); if (rm) { added.splice(Number(rm.closest('[data-ai]').dataset.ai), 1); paint(); } });
     $('#st-addon', m.el).onchange = e => {
       const a = menu.addons.find(x => x.id === Number(e.target.value)); e.target.value = '';
-      if (a) { added.push({ addon_id: a.id, name: a.name, charge: a.charge, price: a.charge === 'dynamic' ? 0 : a.price, qty: 1 }); paint(); }
+      if (a) { added.push({ addon_id: a.addon_id ?? a.id, name: a.name, charge: a.charge, price: a.charge === 'dynamic' ? 0 : a.price, qty: 1 }); paint(); }
     };
     $('#st-save', m.el).onclick = async () => {
       try {
-        const after = await api(`/cake-orders/${o.id}/settle`, { method: 'POST', body: {
-          weights: weights(), refund_method: $('#st-refund', m.el)?.value, taken_by: staff(),
-          addons: added.map(a => ({ addon_id: a.addon_id, qty: a.charge === 'per_unit' ? undefined : a.qty, price: a.charge === 'dynamic' ? a.price : undefined })) } });
-        const bal = balanceOf(after);
-        toast(after.refund_due > 0.009 ? `Bill updated: ${money(after.total)}. The cashier returns ${money(after.refund_due)}` : bal > 0.009 ? `Bill updated: ${money(after.total)}. Balance to collect ${money(bal)}` : `Bill updated: ${money(after.total)}. Nothing more to collect`);
+        const after = await api(`/cake-orders/${o.id}/settle`, { method: 'POST', body: { ...body(), refund_method: $('#st-refund', m.el)?.value } });
         done = true; m.close(); resolve(true);
+        settlementDone(after);
       } catch (e) { fail(e); }
     };
     paint();
   });
 }
+// R27: what the kitchen has prepared and the biller has not settled yet.
+const cakesReadyCard = d => (d.cakes_ready?.length ? `<div class="spacer"></div><div class="card"><h2>🎂 Cakes ready for settlement (${d.cakes_ready.length})</h2>
+  <p class="small muted">From the kitchen. Enter the final weight and add-ons to make the final bill for the cashier.</p>
+  <div class="await-grid">${d.cakes_ready.map(o => `<div class="await-tile">
+    <div class="row"><strong class="grow">#${o.id}</strong><span class="small muted">Advance ${money(o.paid)}</span></div>
+    <div class="await-who">${esc(o.customer_name || '')}</div>
+    <div class="small muted await-items">${esc(o.summary || '')}</div>
+    <div class="small muted">${o.fulfillment === 'delivery' ? '🚚 Delivery' : '🛍 Pickup'} ${esc(fmtDate(o.pickup_date))} ${esc(fmtHM(o.pickup_window))}</div>
+    ${o.prepared_photo ? `<div class="photos"><a href="${esc(o.prepared_photo)}" target="_blank" rel="noopener" class="photo"><img src="${esc(o.prepared_photo)}" alt="Finished cake"></a></div>` : ''}
+    <div class="row await-acts"><button class="btn sm primary grow" data-cake-settle="${o.id}">⚖️ Settlement</button></div>
+  </div>`).join('')}</div></div>` : '');
 
 // ---------- Order detail ----------
 async function openOrder(id, after) {
@@ -1478,9 +1536,9 @@ async function openOrder(id, after) {
       ${o.stage && ['quote', 'open'].includes(o.status) && can('approve') && !DASH ? '<button class="btn" id="od-modify">✏️ Modify</button>' : ''}
       ${o.type === 'wholesale' ? '<button class="btn" id="od-invoice">🧾 Invoice</button>' : ''}
       ${o.status === 'open' && !o.stage ? '<button class="btn" id="od-ready">Mark ready</button>' : ''}
-      ${o.status === 'ready' ? '<button class="btn" id="od-reopen">Back to open</button>' : ''}
-      ${live && o.stage && o.items.some(i => i.details?.kind === 'cake' && i.details.flavours) ? '<button class="btn" id="od-settle">⚖️ Final weight &amp; add-ons</button>' : ''}
-      ${live ? '<button class="btn primary" id="od-fulfil">Hand over</button>' : ''}`,
+      ${o.status === 'ready' && !o.cake_settled_at ? '<button class="btn" id="od-reopen">Back to open</button>' : ''}
+      ${o.status === 'ready' && o.stage && o.items.some(i => i.details?.kind === 'cake' && i.details.flavours) ? `<button class="btn ${o.cake_settled_at ? '' : 'primary'}" id="od-settle">⚖️ ${o.cake_settled_at ? 'Settle again' : 'Settlement'}</button>` : ''}
+      ${live && (!o.stage || (o.cake_settled_at && bal <= 0.009)) ? '<button class="btn primary" id="od-fulfil">Hand over</button>' : ''}`,
   });
   const refresh = () => { m.close(); after?.(); openOrder(id, after); };
   const patch = body => api(`/orders/${o.id}`, { method: 'PATCH', body: { ...body, taken_by: staff() } });
@@ -1754,6 +1812,7 @@ views.today = async main => {
       <div class="card kpi"><div class="v">${money(dueTotal)}</div><div class="l">Balance to collect</div></div>
     </div>
     ${refundsCard(d)}
+    ${cakesReadyCard(d)}
     ${awaitingCard(d)}
     <div class="spacer"></div>
     <div class="toolbar">
@@ -1772,8 +1831,9 @@ views.today = async main => {
         </div>
         <div class="pk-badges">${badge(o.status)} ${payBadge(o)}${o.storage_spot ? `<div class="small">📍 ${esc(o.storage_spot)}</div>` : ''}</div>
         <div class="pk-acts">
-          ${o.status === 'open' ? `<button class="btn" data-act="ready">Ready</button>` : ''}
-          ${o.status !== 'fulfilled' ? `<button class="btn primary" data-act="handover">Hand over</button>` : '<span class="muted small">Done ✓</span>'}
+          ${o.stage && o.status === 'open' ? '<span class="muted small">In the kitchen</span>' : o.stage && o.status === 'ready' && !o.cake_settled_at ? '<button class="btn primary" data-act="settle">⚖️ Settlement</button>'
+            : o.stage && o.status === 'ready' && balanceOf(o) > 0.009 ? '<span class="muted small">At the cashier</span>' : `${o.status === 'open' ? '<button class="btn" data-act="ready">Ready</button>' : ''}
+          ${o.status !== 'fulfilled' ? '<button class="btn primary" data-act="handover">Hand over</button>' : '<span class="muted small">Done ✓</span>'}`}
         </div>
       </div>`).join('') : `<div class="empty card">${d.orders.length ? 'Nothing matches the filter.' : 'No orders due on this day.'}</div>`}
     </div>
@@ -1784,6 +1844,8 @@ views.today = async main => {
   main.onclick = async e => {
     const rf = e.target.closest('[data-refund-pay]');
     if (rf) return refundOut(d.refunds_due.find(x => x.id === Number(rf.closest('[data-refund]').dataset.refund)), go);
+    const cs = e.target.closest('[data-cake-settle]');
+    if (cs) { try { if (await settleCake(await api(`/orders/${cs.dataset.cakeSettle}`))) go(); } catch (er) { fail(er); } return; }
     const b = e.target.closest('button, .pickup');
     if (!b) return;
     if (b.dataset.day !== undefined) { todayState.date = b.dataset.day === '0' ? todayStr() : addDays(todayState.date, Number(b.dataset.day)); return go(); }
@@ -1803,6 +1865,7 @@ views.today = async main => {
     const o = d.orders.find(x => x.id === Number(card.dataset.id));
     if (b.dataset.act === 'ready') { if (await markReady(o)) go(); return; }
     if (b.dataset.act === 'handover') { if (await handOver(o)) go(); return; }
+    if (b.dataset.act === 'settle') { try { if (await settleCake(await api(`/orders/${o.id}`))) go(); } catch (er) { fail(er); } return; }
     openOrder(o.id, go);
   };
   $('#td-date').onchange = e => { todayState.date = e.target.value || todayStr(); go(); };

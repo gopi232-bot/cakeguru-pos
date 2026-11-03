@@ -2160,12 +2160,14 @@ app.put('/api/cake-orders/:id', h(req => {
   return loadOrder(o.id);
 }));
 
-// Settlement at pickup: the finished cake's actual weight and any add-ons put on in the kitchen. Only these change:
+// R27: once the kitchen has prepared it, the biller settles the cake and the final bill goes to the cashier.
+// Settlement: the finished cake's actual weight and any add-ons put on in the kitchen. Only these change:
 // each flavour keeps its booked rate, per-unit add-ons that followed the weight follow it again, existing add-ons,
 // design, guest, dates and payments stay. If the advance is now more than the bill, the difference goes back.
 app.post('/api/cake-orders/:id/settle', h(req => {
   const o = loadOrder(req.params.id);
-  need(o.stage && ['open', 'ready'].includes(o.status), 'Only a cake order that has not been handed over can be settled');
+  need(o.stage && o.status !== 'fulfilled', 'Only a cake order that has not been handed over can be settled');
+  need(o.status === 'ready', 'The kitchen has not marked this cake prepared yet');
   const b = req.body || {};
   const rows = db.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id').all(o.id).map(i => ({ ...i, details: i.details ? JSON.parse(i.details) : null }));
   const cake = rows.find(i => i.details?.kind === 'cake' && Array.isArray(i.details.flavours));
@@ -2195,7 +2197,6 @@ app.post('/api/cake-orders/:id/settle', h(req => {
     lines.push({ product_id: null, name: x.name, qty, unit_price: price, details: { kind: 'cake_addon', addon_id: x.id, charge: x.charge, unit: x.unit, gst_rate: x.gst_rate, added_at_settlement: true } });
     changes.push(`added ${x.name}${qty !== 1 ? ` × ${qty}` : ''}`);
   }
-  need(changes.length || weight !== oldWeight, 'Nothing to change: enter the final weight or add an add-on');
   const priced = lines.map(l => ({ ...l, line_total: round2(l.qty * l.unit_price), details: JSON.stringify(l.details) }));
   const subtotal = round2(priced.reduce((t, l) => t + l.line_total, 0));
   const discount = o.bill_kind === 'comp' ? subtotal : Math.min(subtotal, o.discount_flat != null ? o.discount_flat : round2(subtotal * (o.discount_pct || 0) / 100));
@@ -2203,6 +2204,7 @@ app.post('/api/cake-orders/:id/settle', h(req => {
   const taxed = lineTaxes(priced, discount, !!cust?.tax_exempt, o.tax_inclusive === 1);
   const total = round2(subtotal - discount + (o.tax_inclusive === 1 ? 0 : taxed.tax) + (Number(o.delivery_charge) || 0));
   const excess = round2(o.paid - total);
+  if (b.preview) return { subtotal, discount, tax: taxed.tax, tax_inclusive: o.tax_inclusive === 1, delivery_charge: Number(o.delivery_charge) || 0, total, paid: o.paid, balance: Math.max(0, round2(total - o.paid)), refund: Math.max(0, excess) };
   // R24: the cashier returns it. A cashier settling says how; otherwise it waits on the cashier's list.
   if (excess > 0.009 && b.refund_method) need(['cash', 'card', 'upi', 'bank', 'other'].includes(b.refund_method), 'Choose how it goes back to the guest');
   const by = req.user?.name || b.taken_by || null;
@@ -2215,10 +2217,19 @@ app.post('/api/cake-orders/:id/settle', h(req => {
       db.prepare("INSERT INTO payments (order_id, amount, method, taken_by, note) VALUES (?, ?, ?, ?, 'Refund: advance above final bill')").run(o.id, -excess, b.refund_method, by);
       db.prepare('UPDATE orders SET paid = paid - ?, refund_due = 0 WHERE id = ?').run(excess, o.id);
     } else db.prepare('UPDATE orders SET refund_due = ? WHERE id = ?').run(Math.max(0, excess), o.id);
-    audit(o.id, 'settle', { item: changes.join('; ') || `weight ${oldWeight} → ${weight}`, old: o.total, now: total, by });
+    db.prepare("UPDATE orders SET cake_settled_at = datetime('now','localtime'), cake_settled_by = ?, cashier_pending = ? WHERE id = ?").run(by, total - o.paid > 0.009 ? 1 : 0, o.id);
+    audit(o.id, 'settle', { item: changes.join('; ') || `weight ${oldWeight} kept`, old: o.total, now: total, by });
   });
+  finishCake(o.id, by);
   return loadOrder(o.id);
 }));
+
+// R27: a settled pickup cake with nothing left to collect or give back is done: handed over, with its tax invoice.
+// A delivery stays ready for the rider.
+function finishCake(id, by) {
+  const o = loadOrder(id);
+  if (o.stage && o.cake_settled_at && o.status === 'ready' && o.fulfillment !== 'delivery' && o.total - o.paid <= 0.009 && !(o.refund_due > 0.009)) fulfilOrder(o, { taken_by: by });
+}
 
 // Kitchen board: what to make and by when, without prices, phone numbers or the guest's own instructions.
 function kitchenCard(o) {
@@ -2320,7 +2331,7 @@ app.get('/api/dispatch', h(() => db.prepare(`SELECT o.id, o.outlet_id, o.pickup_
     o.storage_spot, o.total - o.paid AS balance, c.name AS customer_name, c.phone AS customer_phone,
     (SELECT GROUP_CONCAT(CASE WHEN qty = CAST(qty AS INTEGER) THEN CAST(qty AS INTEGER) ELSE qty END || '× ' || name, ', ') FROM order_items WHERE order_id = o.id) AS summary
   FROM orders o LEFT JOIN customers c ON c.id = o.customer_id
-  WHERE o.status = 'ready' AND o.fulfillment = 'delivery' AND o.type = 'order' ORDER BY o.pickup_date, o.pickup_window, o.id`).all()
+  WHERE o.status = 'ready' AND o.fulfillment = 'delivery' AND o.type = 'order' AND (o.stage IS NULL OR o.cake_settled_at IS NOT NULL) ORDER BY o.pickup_date, o.pickup_window, o.id`).all()
   .map(o => ({ ...o, balance: round2(o.balance), outlet: outletById(o.outlet_id)?.name }))));
 app.post('/api/dispatch/:id/delivered', h(req => {
   const o = loadOrder(req.params.id);
@@ -2644,15 +2655,17 @@ app.get('/api/today', h(req => {
   // Cake orders booked here and waiting for the cashier to collect the advance before they go to the kitchen.
   // Also bills and orders a biller sent to the cashier (R2): only this shop's (R3), until paid (a sale) or confirmed (an order).
   const awaiting = db.prepare(`${orderListSql} WHERE o.outlet_id = ? AND o.status != 'cancelled' AND ((o.status = 'quote' AND o.stage IS NOT NULL)
-      OR (o.cashier_pending = 1 AND o.total - o.paid > 0.009))
+      OR (o.cashier_pending = 1 AND o.total - o.paid > 0.009 AND (o.stage IS NULL OR o.cake_settled_at IS NOT NULL)))
     ORDER BY o.id DESC LIMIT 50`).all(requestContext().outletId);
   const estimates = db.prepare("SELECT * FROM estimates WHERE outlet_id = ? AND status = 'open' ORDER BY id DESC LIMIT 100").all(requestContext().outletId).map(estimateView);
+  // R27: prepared by the kitchen, waiting for the biller's settlement.
+  const cakes_ready = db.prepare(`${orderListSql} WHERE o.outlet_id = ? AND o.stage IS NOT NULL AND o.status = 'ready' AND o.cake_settled_at IS NULL ORDER BY o.pickup_date, o.pickup_window, o.id`).all(requestContext().outletId).filter(o => o.custom_count);
   const refunds_due = collects(req) ? db.prepare(`${orderListSql} WHERE o.outlet_id = ? AND o.refund_due > 0.009 ORDER BY o.id DESC LIMIT 50`).all(requestContext().outletId) : [];
   // The cashier's own record of the day, so a wrong payment mode can be found and corrected (R36).
   const payments_today = collects(req) ? db.prepare(`SELECT p.id, p.order_id, p.amount, p.method, p.created_at, p.taken_by, p.note, o.invoice_no, o.type, COALESCE(c.name, o.bill_name) AS customer
     FROM payments p JOIN orders o ON o.id = p.order_id LEFT JOIN customers c ON c.id = o.customer_id
     WHERE o.outlet_id = ? AND date(p.created_at) = ? AND p.finance_settled = 0 ORDER BY p.id DESC LIMIT 100`).all(requestContext().outletId, date) : [];
-  return { date, orders, sales, taken, awaiting, estimates, refunds_due, payments_today };
+  return { date, orders, sales, taken, awaiting, estimates, cakes_ready, refunds_due, payments_today };
 }));
 
 app.get('/api/orders/:id', h(req => ({ ...loadOrder(req.params.id),
@@ -2795,6 +2808,7 @@ app.patch('/api/orders/:id', h(req => {
     need(status !== 'quote' || o.status === 'quote', "A confirmed order can't go back to a quote");
     need(!(o.status === 'quote' && status === 'ready'), 'Confirm the quote first');
     need(!(o.stage && status === 'ready' && o.status !== 'ready'), 'The kitchen marks a cake prepared, with its photo');   // R25
+    need(!(o.cake_settled_at && status === 'open'), 'This cake is already settled');   // R27
     if (o.status === 'quote' && status === 'open') {
       const pct = Number(getSettings().deposit_required_pct) || 0;
       if (o.paid < round2(o.total * pct / 100) - 0.001) {
@@ -2910,6 +2924,7 @@ app.post('/api/orders/:id/refund-out', h(req => {
       o.status === 'cancelled' ? 'Refund: cake order cancelled' : 'Refund: advance above final bill');
     db.prepare('UPDATE orders SET paid = paid - ?, refund_due = 0 WHERE id = ?').run(o.refund_due, o.id);
   });
+  finishCake(o.id, req.user.name);
   return loadOrder(o.id);
 }));
 app.post('/api/orders/:id/payments', h(req => {
@@ -2934,6 +2949,7 @@ app.post('/api/orders/:id/payments', h(req => {
     notify(o.id, 'paid', { ref: `pay${last}`, amount: sum });
     confirmIfDeposited(o.id);
   });
+  finishCake(o.id, req.body.taken_by);
   return loadOrder(o.id);
 }));
 
@@ -2948,6 +2964,7 @@ function confirmIfDeposited(orderId) {
 app.post('/api/orders/:id/to-cashier', h(req => {
   const o = loadOrder(req.params.id);
   need(['open', 'ready'].includes(o.status), `Order is already ${o.status}`);
+  need(!o.stage || o.cake_settled_at, 'Do the settlement first: it sends the final bill to the cashier');   // R27
   need(o.total - o.paid > 0.009, 'Nothing is left to pay');
   db.prepare('UPDATE orders SET cashier_pending = 1 WHERE id = ?').run(o.id);
   return loadOrder(o.id);
@@ -2957,6 +2974,7 @@ app.post('/api/orders/:id/to-cashier', h(req => {
 app.post('/api/orders/:id/fulfill', h(req => fulfilOrder(loadOrder(req.params.id), req.body)));
 function fulfilOrder(o, body) {
   need(['open', 'ready'].includes(o.status), `Order is already ${o.status}`);
+  need(!o.stage || o.cake_settled_at, 'Do the settlement first: enter the final weight and add-ons');   // R27
   const payments = cleanPayments(body.payments);
   need(o.bill_kind !== 'due' || !payments.length, DUE_MSG);
   const sum = round2(payments.reduce((s, p) => s + p.amount, 0));
@@ -7671,7 +7689,7 @@ app.post('/api/day/eod/prepare', h(req => {
   need(!held, `${held} held bill${held > 1 ? 's are' : ' is'} still open: resume or delete ${held > 1 ? 'them' : 'it'} first`);   // R6
   const estimates = db.prepare("SELECT COUNT(*) AS n FROM estimates WHERE status = 'open' AND outlet_id = ?").get(requestContext().outletId).n;
   need(!estimates, `${estimates} estimate${estimates > 1 ? 's are' : ' is'} still waiting at the cashier: collect or void ${estimates > 1 ? 'them' : 'it'} first`);   // R35
-  const unpaid = db.prepare("SELECT COUNT(*) AS n FROM orders WHERE cashier_pending = 1 AND status != 'cancelled' AND total - paid > 0.009").get().n;
+  const unpaid = db.prepare("SELECT COUNT(*) AS n FROM orders WHERE cashier_pending = 1 AND status != 'cancelled' AND total - paid > 0.009 AND (stage IS NULL OR cake_settled_at IS NOT NULL)").get().n;
   need(!unpaid, `${unpaid} bill${unpaid > 1 ? 's are' : ' is'} unpaid at the cashier: collect or cancel ${unpaid > 1 ? 'them' : 'it'} first`);   // R35
   need(!sheet.drawer_open, 'Count and close the cash drawer first');
   const b = req.body || {};

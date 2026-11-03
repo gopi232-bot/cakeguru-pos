@@ -59,6 +59,7 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 - R22 **(confirmed)** Per-kg add-ons (e.g. fondant covering) follow the final weight.
 - R23 **(you said)** The final invoice is generated at pickup; the cashier collects the balance.
 - R24 **(you said)** If the advance is more than the final bill, the cashier returns the difference, recorded.
+- R27 **(you said)** Once the kitchen marks a cake prepared it comes to sales for **Settlement**: the biller enters the final weight and add-ons and sees the final bill, then it moves to the cashier for the balance. A cake cannot be settled before it is prepared, or handed over or sent to the cashier before it is settled. When the balance is collected, the tax invoice is made and a pickup is handed over. If the advance already covers the bill, it finishes at settlement; if it is more, it finishes when the cashier gives back the difference. A delivery stays ready for the rider, who can also collect the balance.
 
 ### Money and reports
 - R30 **(you said)** A sale counts as a sale only on the day its invoice is generated.
@@ -191,3 +192,8 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
   - Owner asked for a report section without naming the reports; the four were chosen to match the kitchen board. Change them freely.
   - They cover all outlets by default, like the kitchen board. Late means past the kitchen deadline (R18), not the delivery time.
   - View only, with no Excel download: that stays under the separate download right.
+- 2 Nov 2026: Settlement (R27). Choices made while building:
+  - Prepared cakes wait on the biller's Today screen under Cakes ready for settlement, and on the order itself.
+  - The biller gets a slip marked FINAL BILL, NOT A TAX INVOICE, like the estimate. The tax invoice prints when the cashier collects.
+  - The cake counts as sold when the balance is collected, so it needs no separate Hand over press. Hand over stays for a settled delivery with nothing to pay.
+  - Settlement can be done again until the bill is paid. Back to open is gone once a cake is settled.

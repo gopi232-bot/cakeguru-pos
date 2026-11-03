@@ -338,6 +338,14 @@ const nishaId = () => db.prepare("SELECT id FROM users WHERE name LIKE 'Nisha%'"
 const cakePhoto = '/uploads/00000000-0000-4000-8000-000000000025.jpg';
 const board = async (q = '') => (await as(NISHA)).ok('GET', `/api/cake-kitchen/board${q}`);
 const inTab = (b, tab, id) => b[tab].some(c => c.id === id);
+// A confirmed cake the kitchen has finished: what sales settles (R27).
+const preparedCake = async (extra = {}) => {
+  const id = await confirmed(extra);
+  const nisha = await as(NISHA);
+  await nisha.ok('POST', `/api/cake-kitchen/${id}/assign`, { chef_id: nishaId() });
+  await nisha.ok('POST', `/api/cake-kitchen/${id}/prepared`, { photo: cakePhoto });
+  return id;
+};
 test('R25 the kitchen chooses the chef and starts the cake; only a kitchen person can be the chef', async () => {
   const id = await confirmed({ date: when });
   const nisha = await as(NISHA);
@@ -439,7 +447,7 @@ test('R26 a biller or cashier does not get the kitchen reports, and the icing te
 
 // ---------- Cake pickup ----------
 test('R20 settling changes only the weight and add-ons', async () => {
-  const id = await confirmed();
+  const id = await preparedCake();
   const before = db.prepare('SELECT customer_id, pickup_date, pickup_window, paid FROM orders WHERE id = ?').get(id);
   const after = await (await as(RAVI)).ok('POST', `/api/cake-orders/${id}/settle`, { weights: [2.3] });
   const line = after.items.find(i => i.details?.kind === 'cake');
@@ -449,7 +457,7 @@ test('R20 settling changes only the weight and add-ons', async () => {
   assert.deepEqual(db.prepare('SELECT customer_id, pickup_date, pickup_window, paid FROM orders WHERE id = ?').get(id), before);
 });
 test('R21 the booked rate stays after a price change; a new add-on uses today\'s price', async () => {
-  const id = await confirmed();
+  const id = await preparedCake();
   db.prepare('UPDATE cake_flavours SET price = 1500 WHERE id = ?').run(flavour);
   db.prepare('UPDATE cake_addons SET price = 200 WHERE id = ?').run(topper);
   const after = await (await as(RAVI)).ok('POST', `/api/cake-orders/${id}/settle`, { weights: [2], addons: [{ addon_id: topper, qty: 1 }] });
@@ -459,23 +467,82 @@ test('R21 the booked rate stays after a price change; a new add-on uses today\'s
   assert.equal(after.items.find(i => i.name === 'Test topper').unit_price, 200);
 });
 test('R22 per-kg add-ons follow the final weight', async () => {
-  const id = await confirmed({ addons: [{ addon_id: fondant }] });
+  const id = await preparedCake({ addons: [{ addon_id: fondant }] });
   const after = await (await as(RAVI)).ok('POST', `/api/cake-orders/${id}/settle`, { weights: [2.5] });
   assert.equal(after.items.find(i => i.name === 'Test fondant').qty, 2.5);
 });
-test('R23 the final invoice comes at pickup, and the cashier collects the balance', async () => {
-  const id = await confirmed();
+test('R23 R27 settlement sends the final bill to the cashier; collecting it makes the invoice and hands over', async () => {
+  const id = await preparedCake();
   const ravi = await as(RAVI);
+  assert.ok((await ravi.ok('GET', '/api/today')).cakes_ready.some(c => c.id === id), 'waits for settlement');
+  assert.ok(!(await waiting()).some(a => a.id === id), 'not at the cashier yet');
+  const settled = await ravi.ok('POST', `/api/cake-orders/${id}/settle`, { weights: [2], addons: [{ addon_id: topper, qty: 1 }] });
+  assert.ok(settled.cake_settled_at);
+  assert.equal(settled.cake_settled_by, 'Ravi');
+  assert.ok(!(await ravi.ok('GET', '/api/today')).cakes_ready.some(c => c.id === id));
   assert.ok(!db.prepare('SELECT invoice_no FROM orders WHERE id = ?').get(id).invoice_no);
-  await ravi.ok('POST', `/api/orders/${id}/to-cashier`);
   const row = (await waiting()).find(a => a.id === id);
   assert.ok(row);
-  await collect(id, round(row.total - row.paid), 'upi');
-  assert.equal((await ravi.ok('POST', `/api/orders/${id}/fulfill`, {})).status, 'fulfilled');
-  assert.ok(db.prepare('SELECT invoice_no FROM orders WHERE id = ?').get(id).invoice_no);
+  await collect(id, round(row.total - row.paid - 1), 'upi');
+  assert.equal(db.prepare('SELECT status FROM orders WHERE id = ?').get(id).status, 'ready', 'part paid stays at the cashier');
+  const paid = await collect(id, 1, 'cash');
+  assert.equal(paid.status, 'fulfilled');
+  assert.ok(paid.invoice_no);
+  assert.ok(!(await waiting()).some(a => a.id === id));
+});
+test('R27 a cake is settled only after the kitchen prepares it, and leaves only after settlement', async () => {
+  const id = await confirmed();
+  const ravi = await as(RAVI);
+  assert.equal((await ravi.call('POST', `/api/cake-orders/${id}/settle`, { weights: [2] })).status, 400, 'not prepared');
+  const nisha = await as(NISHA);
+  await nisha.ok('POST', `/api/cake-kitchen/${id}/assign`, { chef_id: nishaId() });
+  await nisha.ok('POST', `/api/cake-kitchen/${id}/prepared`, { photo: cakePhoto });
+  assert.equal((await ravi.call('POST', `/api/orders/${id}/to-cashier`)).status, 400, 'cashier before settlement');
+  assert.equal((await ravi.call('POST', `/api/orders/${id}/fulfill`, { override_pin: OWNER })).status, 400, 'hand over before settlement');
+  await ravi.ok('POST', `/api/cake-orders/${id}/settle`, { weights: [2] });
+  assert.equal(db.prepare('SELECT cashier_pending FROM orders WHERE id = ?').get(id).cashier_pending, 1, 'the same weight still settles');
+  assert.equal((await ravi.call('PATCH', `/api/orders/${id}`, { status: 'open' })).status, 400, 'cannot go back after settlement');
+});
+test('R27 a cake sent to the cashier before settlement stays off the cashier list until it is settled', async () => {
+  const id = await preparedCake();
+  db.prepare('UPDATE orders SET cashier_pending = 1 WHERE id = ?').run(id);
+  assert.ok(!(await waiting()).some(a => a.id === id));
+  assert.ok((await (await as(RAVI)).ok('GET', '/api/today')).cakes_ready.some(c => c.id === id));
+  await (await as(RAVI)).ok('POST', `/api/cake-orders/${id}/settle`, { weights: [2] });
+  assert.ok((await waiting()).some(a => a.id === id));
+});
+test('R27 the final bill can be seen before it is sent, and seeing it changes nothing', async () => {
+  const id = await preparedCake();
+  const before = JSON.stringify(db.prepare('SELECT total, paid, cake_settled_at, cashier_pending FROM orders WHERE id = ?').get(id));
+  const p = await (await as(RAVI)).ok('POST', `/api/cake-orders/${id}/settle`, { weights: [2.5], preview: true });
+  assert.ok(p.total > 0 && p.balance === round(p.total - p.paid));
+  assert.equal(JSON.stringify(db.prepare('SELECT total, paid, cake_settled_at, cashier_pending FROM orders WHERE id = ?').get(id)), before);
+  const real = await (await as(RAVI)).ok('POST', `/api/cake-orders/${id}/settle`, { weights: [2.5] });
+  assert.equal(real.total, p.total, 'the bill is what was shown');
+});
+test('R27 an advance that covers the bill finishes at settlement; a bigger one when the cashier gives back', async () => {
+  const exact = await preparedCake();
+  const bill = (await (await as(RAVI)).ok('POST', `/api/cake-orders/${exact}/settle`, { weights: [2], preview: true })).balance;
+  await collect(exact, bill);
+  const done = await (await as(RAVI)).ok('POST', `/api/cake-orders/${exact}/settle`, { weights: [2] });
+  assert.equal(done.status, 'fulfilled');
+  assert.ok(done.invoice_no);
+  const over = await preparedCake();
+  const waits = await (await as(RAVI)).ok('POST', `/api/cake-orders/${over}/settle`, { weights: [0.5] });
+  assert.equal(waits.status, 'ready');
+  assert.ok(waits.refund_due > 0);
+  assert.equal((await (await as(KAVYA)).ok('POST', `/api/orders/${over}/refund-out`, { method: 'cash' })).status, 'fulfilled');
+});
+test('R27 a settled delivery stays ready for the rider; an unsettled one is not on Dispatch', async () => {
+  const id = await preparedCake({ fulfillment: 'delivery', delivery_address: '5 Rider Road', recipient_name: 'Asha Rao', recipient_phone: '9000000099' });
+  const owner = await as(OWNER);
+  assert.ok(!(await owner.ok('GET', '/api/dispatch')).some(d => d.id === id));
+  const settled = await (await as(RAVI)).ok('POST', `/api/cake-orders/${id}/settle`, { weights: [2] });
+  assert.ok((await owner.ok('GET', '/api/dispatch')).some(d => d.id === id));
+  assert.equal((await collect(id, round(settled.total - settled.paid))).status, 'ready');
 });
 test('R24 an advance above the final bill goes back, recorded', async () => {
-  const id = await confirmed();
+  const id = await preparedCake();
   const waits = await (await as(RAVI)).ok('POST', `/api/cake-orders/${id}/settle`, { weights: [0.5] });
   assert.ok(waits.refund_due > 0 && waits.paid === 1000);
   assert.ok((await (await as(KAVYA)).ok('GET', '/api/today')).refunds_due.some(r => r.id === id));
@@ -486,7 +553,7 @@ test('R24 an advance above the final bill goes back, recorded', async () => {
   assert.ok(db.prepare("SELECT 1 FROM payments WHERE order_id = ? AND amount < 0 AND note LIKE 'Refund%'").get(id));
 });
 test('R24 the cashier returns the difference, not the biller', async () => {
-  const id = await confirmed();
+  const id = await preparedCake();
   const ravi = await as(RAVI);
   assert.equal((await ravi.call('POST', `/api/cake-orders/${id}/settle`, { weights: [0.5], refund_method: 'cash' })).status, 403);
   await ravi.ok('POST', `/api/cake-orders/${id}/settle`, { weights: [0.5] });
@@ -519,7 +586,7 @@ test('R32 expected cash includes cash advances', async () => {
   assert.equal(round((await zReport()).cash.expected - start.cash.expected), o.advance_due);
 });
 test('R32 expected cash excludes advance refunds paid out', async () => {
-  const id = await confirmed();
+  const id = await preparedCake();
   const start = await zReport();
   await (await as(RAVI)).ok('POST', `/api/cake-orders/${id}/settle`, { weights: [0.5] });
   assert.equal((await zReport()).cash.expected, start.cash.expected);   // nothing has left the drawer yet
