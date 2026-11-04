@@ -287,7 +287,7 @@ async function showLock(message = '') {
       toast(`Hello, ${S.user.name}${S.user.clock.state === 'out' ? ' — remember to clock in' : ''}`);
     } catch (e) {
       pin = ''; dots();
-      msg(e.data?.code === 'CLOCK_ONLY' ? `${e.message} — use ⏱ Clock in / out` : e.message, true);
+      msg(e.data?.code === 'CLOCK_ONLY' ? (lockInfo.time_clock !== false ? `${e.message} — use ⏱ Clock in / out` : 'This person has no role yet. Ask the owner to give them one.') : e.message, true);
     }
   };
   const clockPanel = async (action) => {
@@ -2356,7 +2356,7 @@ function paintCart() {
         <button class="btn sm ${cart.discount.code ? 'primary' : ''}" data-act="disc">🏷 ${cart.discount.code ? `${esc(cart.discount.code)}: −${money(t.manual)}` : 'Discount'}</button>
         ${!isOrder ? `<button class="btn sm" data-act="due" ${hasItems ? '' : 'disabled'}>🧾 Due bill</button>
           <button class="btn sm" data-act="comp" ${hasItems ? '' : 'disabled'}>🎁 Complimentary</button>
-          <button class="btn sm ${extrasText() ? 'primary' : ''}" data-act="extras">👪 ${esc(extrasText() || 'Pax · waiter · tip · online')}</button>` : ''}
+          ${S.settings.feature_bill_extras === '1' ? `<button class="btn sm ${extrasText() ? 'primary' : ''}" data-act="extras">👪 ${esc(extrasText() || 'Pax · waiter · tip · online')}</button>` : ''}` : ''}
         ${maxRewards ? `<button class="btn sm ${cart.rewards ? 'primary' : ''}" data-act="reward">★ ${cart.rewards ? `Using ${cart.rewards} reward${cart.rewards > 1 ? 's' : ''}` : `Use reward (−${money(L.rewardValue)})`}</button>` : ''}
       </div>
       <div class="totals">
@@ -4683,7 +4683,8 @@ views.settings = async main => {
         <div class="form" style="margin-top:12px"><strong class="full">Features for this bakery</strong>
           <label class="check full"><input type="checkbox" name="feature_tables" ${s.feature_tables !== '0' ? 'checked' : ''}> Dine-in tables</label>
           <label class="check full"><input type="checkbox" name="feature_bundles" ${s.feature_bundles !== '0' ? 'checked' : ''}> Bundles</label>
-          <label class="check full"><input type="checkbox" name="feature_timeclock" ${s.feature_timeclock !== '0' ? 'checked' : ''}> Time clock</label></div>
+          <label class="check full"><input type="checkbox" name="feature_timeclock" ${s.feature_timeclock !== '0' ? 'checked' : ''}> Time clock</label>
+          <label class="check full"><input type="checkbox" name="feature_bill_extras" ${s.feature_bill_extras === '1' ? 'checked' : ''}> Pax, waiter, tip and online order details on a sale</label></div>
         <div class="form" style="margin-top:12px"><label class="check full"><input type="checkbox" name="kot_auto_print" ${s.kot_auto_print !== '0' ? 'checked' : ''}> At the cashier desk: print KOTs along with the tax invoice</label></div>
         <p class="small muted">Each paid bill makes one KOT per kitchen section, with only that section's items and no prices. KOT numbers start at 1 every business day. Tables make a new KOT for each round of new items.</p>
         <p class="small muted">KOTs always show on the KOTs screen in the kitchen. A kitchen section can also have its own network printer: set its address under Kitchen counters.</p>
@@ -4846,7 +4847,7 @@ views.settings = async main => {
     body.trust_local_network = body.trust_local_network ? '1' : '0';
     body.eod_maker_checker = body.eod_maker_checker ? '1' : '0';
     body.kot_auto_print = body.kot_auto_print ? '1' : '0';
-    for (const f of ['feature_tables', 'feature_bundles', 'feature_timeclock']) body[f] = body[f] ? '1' : '0';
+    for (const f of ['feature_tables', 'feature_bundles', 'feature_timeclock', 'feature_bill_extras']) body[f] = body[f] ? '1' : '0';
     body.wa_events = $$('[data-wa]:checked', main).map(i => i.dataset.wa).join(',');
     if (bk?.extra_dir_from_env) delete body.backup_dir;
     try { await api('/settings', { method: 'PUT', body }); await loadBase(); toast('Settings saved'); } catch (e) { fail(e); }

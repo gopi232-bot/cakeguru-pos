@@ -1642,3 +1642,12 @@ test('R79 the live kitchen accepts and finishes KOTs, and does nothing else', as
   assert.ok((await (await as(OWNER)).ok('GET', '/api/report?kind=kot_time&range=today')).tables.at(-1).rows.some(r => r.accepted_by === 'Mani' && r.done_by === 'Mani'));
   assert.equal((await (await as(SUNIL)).call('GET', '/api/report?kind=kot_time&range=today')).status, 403, 'the supervisor still does not have this report');
 });
+
+test('R81 the Pax button has its own setting, and the time clock button goes with its setting', async () => {
+  const owner = await as(OWNER);
+  await owner.ok('PUT', '/api/settings', { feature_bill_extras: '1', feature_timeclock: '0' });
+  assert.equal((await owner.ok('GET', '/api/settings')).feature_bill_extras, '1');
+  assert.equal((await (await fetch(`${base}/api/auth/info`)).json()).time_clock, false);
+  await owner.ok('PUT', '/api/settings', { feature_bill_extras: '0', feature_timeclock: '1' });
+  assert.equal((await (await fetch(`${base}/api/auth/info`)).json()).time_clock, true);
+});

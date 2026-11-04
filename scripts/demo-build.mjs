@@ -58,6 +58,7 @@ db.prepare("UPDATE products SET kind = 'sized', food_type = 'Veg' WHERE id = ?")
 [['Extra cheese', 50], ['Olives', 30]].forEach(([name, price], i) => db.prepare('INSERT INTO product_addons (product_id, name, price, sort) VALUES (?, ?, ?, ?)').run(margherita, name, price, i));
 db.prepare("INSERT INTO kitchen_counters (name, categories, sort) VALUES ('Ice cream counter', ?, 1), ('Pizza oven', ?, 2)").run(JSON.stringify(['Ice cream']), JSON.stringify(['Pizza']));
 set('kot_auto_print', '1');
+set('feature_timeclock', '0');   // R81
 
 // Custom cake form: flavours priced per kg (eggless costs more), add-ons and a design album to pick from.
 const flavours = [['Vanilla', 650], ['Pineapple', 700], ['Butterscotch', 750], ['Black Forest', 750], ['White Forest', 800], ['Chocolate Truffle', 900],
@@ -205,8 +206,7 @@ db.close();
 
 // The login card: a text file and a printable page with the same content.
 const tills = [['Meera', 'Supervisor', '2222', 'PIN approvals at the counter, asks for and counts stock, wastage, day-end count'],
-  ['Ravi', 'Biller', '1111', 'Bills and cake orders, sends them to the cashier; sees KOTs'], ['Kavya', 'Cashier', '5555', 'Collects bills and cake advances (home screen), drawer, Start/End of Day'], ['Sam', 'Biller (wholesale)', '3333', 'Billing and wholesale orders'], ['Arjun', 'Time clock only', '4444', 'Clocks in and out; cannot bill'],
-  ['Nisha', 'Icing team', '6666', 'Cake kitchen: starts cakes with a chef, takes the photo and marks them prepared'],
+  ['Ravi', 'Biller', '1111', 'Bills and cake orders, sends them to the cashier; sees KOTs'], ['Kavya', 'Cashier', '5555', 'Collects bills and cake advances (home screen), drawer, Start/End of Day'], ['Sam', 'Biller (wholesale)', '3333', 'Billing and wholesale orders'], ['Nisha', 'Icing team', '6666', 'Cake kitchen: starts cakes with a chef, takes the photo and marks them prepared'],
   ['Mani', 'Live kitchen', liveKitchenPin, 'KOTs only: accepts each KOT, marks it finished, sees KOT reports']];
 const live = liveItems.map(([code, name, category, price]) => [code, name, category, price]);
 const card = `BakeWise POS demo: Sunrise Bakes (a made-up bakery)

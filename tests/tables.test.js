@@ -80,3 +80,8 @@ test('R80 an order with an advance prints an advance receipt, not a bill', () =>
   for (const words of ['Inv No', 'Amount Due', 'billSeal']) assert.ok(!layout.includes(words), words);
   assert.match(app, /function receiptHtml\(o\) \{\s+if \(isAdvanceReceipt\(o\)\) return advanceReceiptHtml\(o\);/);
 });
+
+test('R81 the Pax button only shows when a bakery has turned it on', () => {
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(app, /S\.settings\.feature_bill_extras === '1' \? `<button[^`]*data-act="extras"/);
+});

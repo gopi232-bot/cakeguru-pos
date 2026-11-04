@@ -163,6 +163,8 @@ These apply as `docs/multi-site-sync-plan.md` is built. Until then the app works
 
 ### Features per bakery
 - R60 **(you said, 2 Nov 2026)** Dine-in tables, bundles and the time clock stay. Each bakery switches them on or off in Settings.
+- R81 **(you said, 4 Nov 2026)** The owner does not want the Pax · waiter · tip · online button or the Clock in / out button at the counter. The first is off for every bakery unless turned on under Settings, Features for this bakery. The time clock is switched off in the demo with its existing setting (R60), and is to be switched off at Cake Guru's live till when it moves to the new code.
+  - While the first is off, a sale cannot be marked as a Swiggy, Zomato or other online order, and tips, guest counts and waiters are not recorded. Their reports stay, and show nothing new.
 
 ---
 
@@ -298,6 +300,7 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
 - 4 Nov 2026: owner approved `docs/multi-site-sync-plan.md` and its six decisions (R70–R75), with the words in R69. Each site runs on its own computer, as seen on Petpooja at Cake Guru's two branches, with one cloud copy per bakery. This replaces the earlier "one server" rule for hosting. Still one codebase, one product, and no PostgreSQL. Nothing is built yet.
 - 4 Nov 2026: owner asked for paging at ten rows, Print / PDF, CSV and column filters on every table (R76). Built once in `public/tables.js`, not screen by screen.
 - 4 Nov 2026: owner overruled the "download reports" right: everyone who can see a table can export it as PDF or CSV (R76). The right is removed from the staff screen. This also ends the earlier choice that the cashier's reports were view only: a cashier, the cake kitchen and every other role can now export what they can see.
+- 4 Nov 2026: owner removed the Pax · waiter · tip · online and Clock in / out buttons (R81). Choice made while building: both can be turned back on in Settings, for other bakeries.
 - 4 Nov 2026: owner asked for an advance receipt in place of the invoice-style print on an order with an advance (R80). Choice made while building: an order that has been settled keeps its existing print, and an order with no money paid keeps the advance payment slip (R12).
 - 4 Nov 2026: owner asked for a live kitchen user who only sees KOTs and related reports, and only accepts and finishes KOTs (R79). Choices made while building: an Accept step before Finished, no Undo, billers see KOTs with no buttons, a new priceless Cancel KOTs report.
 - 4 Nov 2026: owner moved the bill to the centre and the products to the right on New Sale / Order (R77). Then moved the search box above the bill, and asked for smaller item tiles.
