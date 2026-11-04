@@ -241,7 +241,7 @@ CREATE TABLE IF NOT EXISTS credits (
   created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
--- Staff. roles: comma list of admin, manager, biller, wholesale, kitchen, dispatcher (empty = time clock only).
+-- Staff. roles: comma list of admin, manager, biller, wholesale, kitchen, live_kitchen, dispatcher (empty = time clock only).
 -- rights: JSON of the rights an admin ticked or unticked for this person, on top of their roles.
 -- pin_key is an HMAC of the PIN, so PINs are unique and sign-in is a single lookup.
 CREATE TABLE IF NOT EXISTS users (
@@ -1232,6 +1232,8 @@ addColumn('customers', 'wallet_balance', 'REAL NOT NULL DEFAULT 0');
 // KOT process time: when the counter marked it done.
 addColumn('kots', 'done_at', 'TEXT');
 addColumn('kots', 'done_by', 'TEXT');
+addColumn('kots', 'accepted_at', 'TEXT');   // R79
+addColumn('kots', 'accepted_by', 'TEXT');
 // Discount offers that apply by themselves (with a minimum bill), and buy-X-get-Y on one product.
 for (const [c, def] of [['auto', 'INTEGER NOT NULL DEFAULT 0'], ['min_bill', 'REAL'], ['product_id', 'INTEGER'], ['buy_qty', 'INTEGER'], ['get_qty', 'INTEGER']]) addColumn('discount_codes', c, def);
 db.exec(`

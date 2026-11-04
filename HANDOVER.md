@@ -159,6 +159,7 @@ The full table is in `docs/business-rules.md` Part 1. In short:
 | Cashier (`cashier`) | POS | Collects money, accepts due bills. Home screen shows money only. Cannot change items or settle a due bill |
 | Supervisor (`supervisor`) | POS | Counts stock, gives shop approvals by PIN, sees Kitchen reports. Does not collect money |
 | Icing team (`kitchen`) | POS | Works cakes up to Prepared, sees Kitchen reports. Never sees prices or phones |
+| Live kitchen (`live_kitchen`) | POS | Accepts and finishes KOTs, sees KOT reports for its own shop. Nothing else (R79). Staff who mark KOTs on the live till need this role when it moves to the new code |
 | Finance (`finance`) | Dashboard | Refunds, day-close approval, supplier payments, due-bill settlement, rush-hour cashiers |
 | Production manager (`production_manager`) | Dashboard | Material indents, finished goods, transfers to outlets |
 | Purchase manager (`purchase_manager`) | Dashboard | Raw materials, purchase orders, receiving. Does not see the bake list, finished goods, recipes or finished-goods stock reports (R68) |
@@ -189,7 +190,7 @@ The full table is in `docs/business-rules.md` Part 1. In short:
 
 **The menu format:** `server/assets/menu-upload-format.xlsx` is saved by real Excel so that it keeps its drop-downs and Check column. The upload reads the first sheet by its column headings (`MENU_SHEET` in `server/index.js`). Change both together.
 
-**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v47-export-all` now, so use `cg-v48-short-name` next.
+**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v49-live-kitchen` now, so use `cg-v50-short-name` next.
 
 ## 8. How a change gets finished
 

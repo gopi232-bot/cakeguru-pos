@@ -153,24 +153,27 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
 
 /* ---------- POS ---------- */
-/* R77: the menu is on the left, the bill in the centre, the products on the right. */
+/* R77: the menu is on the left, the search box and bill in the centre, the products on the right. */
 .pos { display: grid; grid-template-columns: minmax(400px, 1fr) minmax(340px, 1fr); gap: 18px; height: 100%; }
-.pos-products { display: flex; flex-direction: column; min-height: 0; gap: 12px; }
-.products-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); grid-auto-rows: max-content; gap: 10px; overflow: auto; padding-bottom: 10px; align-content: start; }
+.pos-bill { display: flex; flex-direction: column; min-height: 0; gap: 6px; }
+.pos-bill .cart { flex: 1; }
+.pos-bill #pos-q { flex: none; padding-top: 6px; padding-bottom: 6px; }
+.pos-products { display: flex; flex-direction: column; min-height: 0; gap: 10px; }
+.products-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); grid-auto-rows: max-content; gap: 8px; overflow: auto; padding-bottom: 10px; align-content: start; }
 .product-tile {
-  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 12px;
-  text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 6px; min-height: 96px; box-shadow: var(--shadow);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 7px 9px;
+  text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-width: 0; box-shadow: var(--shadow); font-size: .86rem; line-height: 1.25;
 }
 .product-tile:hover { border-color: var(--brand); }
 .product-tile:active { transform: scale(.98); }
-.product-tile .name { font-weight: 600; overflow-wrap: anywhere; }
+.product-tile .name { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .product-tile .price { color: var(--brand); font-weight: 700; margin-top: auto; }
-.product-tile .stock { font-size: .78rem; color: var(--muted); }
+.product-tile .stock { font-size: .72rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .product-tile .stock.low { color: var(--bad); }
 .product-tile.out { opacity: .55; }
 
 .cart { display: flex; flex-direction: column; min-height: 0; padding: 0; }
-.cart-head { padding: 10px 16px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; align-items: center; }
+.cart-head { padding: 7px 16px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; align-items: center; }
 .cart-head .seg button { padding: 7px 4px; font-size: .88rem; }
 .cart-head .row { gap: 6px; flex-wrap: nowrap; }
 .cart-head input, .cart-head select { min-width: 0; padding-top: 7px; padding-bottom: 7px; }
@@ -185,7 +188,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .qty button { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; font-weight: 700; }
 .qty span { min-width: 26px; text-align: center; font-variant-numeric: tabular-nums; }
 /* Buttons beside the totals, so the bill keeps its five or six rows on a short screen (R77). */
-.cart-foot { border-top: 1px solid var(--line); padding: 10px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; align-items: start; }
+.cart-foot { border-top: 1px solid var(--line); padding: 7px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; align-items: start; }
 .cart-foot > .row.small { gap: 6px; }
 .cart-foot > .row:last-child { grid-column: 1 / -1; flex-wrap: nowrap; gap: 6px; }
 .cart-foot > .row:last-child .btn { padding: 9px 10px; white-space: nowrap; }
@@ -195,7 +198,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 1100px) {
   .pos { grid-template-columns: 1fr; height: auto; }
-  .pos { height: auto; }
+  /* Stacked: search, then products, then the bill. */
+  .pos-bill { display: contents; }
+  .pos-bill #pos-q { order: -2; }
   .pos-products { order: -1; }
   .products-grid { max-height: 50vh; }
   .cart-lines { flex: none; max-height: 340px; }
@@ -664,6 +669,7 @@ tr.stats-row td { color: var(--muted); font-style: italic; }
 .kot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
 .kot-card { display: flex; flex-direction: column; gap: 6px; border-left: 4px solid var(--accent, #c8102e); }
 .kot-card.late { border-left-color: #d97706; background: color-mix(in srgb, #d97706 8%, transparent); }
+.kot-card.accepted { border-left-color: #2563eb; }
 .kot-card.done { opacity: .6; border-left-color: #16a34a; }
 .kot-card.cancel { border-left-color: #b91c1c; background: color-mix(in srgb, #b91c1c 8%, transparent); }
 .kot-items { margin: 4px 0; padding-left: 18px; }

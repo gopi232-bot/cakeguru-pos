@@ -13,7 +13,7 @@ process.env.DB_PATH = join(folder, 'rules.sqlite');
 const { app } = await import('../server/index.js');
 const { db } = await import('../server/db.js');
 
-const OWNER = '1234', MEERA = '2222', RAVI = '1111', KAVYA = '5555', NISHA = '6666', SUNIL = '8101', FARAH = '8102', PREM = '8103', PARVATI = '8104';
+const OWNER = '1234', MEERA = '2222', RAVI = '1111', KAVYA = '5555', NISHA = '6666', SUNIL = '8101', FARAH = '8102', PREM = '8103', PARVATI = '8104', MANI = '8105';
 const round = v => Math.round(v * 100) / 100;
 const inDays = n => { const d = new Date(Date.now() + n * 86400000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const when = inDays(3);
@@ -67,7 +67,7 @@ before(async () => {
   product = db.prepare("SELECT id, name, price FROM products WHERE active = 1 AND price > 0 AND kind = 'standard' AND track_stock = 1 LIMIT 1").get();
   raviId = db.prepare("SELECT id FROM users WHERE name = 'Ravi'").get().id;
   const owner = await as(OWNER);
-  for (const [name, roles, pin] of [['Sunil', ['supervisor'], SUNIL], ['Farah', ['finance'], FARAH], ['Prem', ['production_manager'], PREM], ['Parvati', ['purchase_manager'], PARVATI]]) {
+  for (const [name, roles, pin] of [['Sunil', ['supervisor'], SUNIL], ['Farah', ['finance'], FARAH], ['Prem', ['production_manager'], PREM], ['Parvati', ['purchase_manager'], PARVATI], ['Mani', ['live_kitchen'], MANI]]) {
     await owner.ok('POST', '/api/staff', { name, roles, pin, active: 1 });
   }
 });
@@ -101,6 +101,7 @@ test('Part 1: the shop floor uses the POS only, the back office the dashboard', 
   };
   for (const pin of [RAVI, KAVYA, NISHA, SUNIL]) assert.equal(await dash(pin), false, pin);
   for (const pin of [OWNER, FARAH, PREM, PARVATI]) assert.equal(await dash(pin), true, pin);
+  assert.equal(await dash(MANI), false, 'R79: the live kitchen uses the POS only');
 });
 
 // ---------- Billing ----------
@@ -1610,4 +1611,34 @@ test('R76 anyone who can see a report can download it', async () => {
   const res = await fetch(`${base}/api/report.xlsx?kind=inv_stock`, { headers: { cookie: parvati.cookie } });
   assert.equal(res.status, 200);
   assert.equal((await fetch(`${base}/api/report.xlsx?kind=stock`, { headers: { cookie: parvati.cookie } })).status, 403, 'a report they cannot see stays closed');
+});
+
+test('R79 the live kitchen accepts and finishes KOTs, and does nothing else', async () => {
+  const ice = db.prepare('SELECT id FROM products WHERE code = 9001').get().id;
+  const est = await (await as(RAVI)).ok('POST', '/api/orders', sale({ to_cashier: true, items: [{ product_id: ice, name: 'Test scoop', qty: 1, unit_price: 80 }] }));
+  const bill = await collectEstimate(est);
+  const mani = await as(MANI), ravi = await as(RAVI), nisha = await as(NISHA);
+  const kot = (await mani.ok('GET', '/api/kots')).find(k => k.order_id === bill.id);
+  assert.ok(kot, 'the live kitchen sees the KOT');
+  assert.ok((await ravi.ok('GET', '/api/kots')).some(k => k.id === kot.id), 'the biller can still see it');
+  for (const who of [ravi, nisha]) for (const step of ['accept', 'done']) assert.equal((await who.call('POST', `/api/kots/${kot.id}/${step}`)).status, 403, step);
+  assert.ok((await mani.call('POST', `/api/kots/${kot.id}/done`)).status >= 400, 'accept comes first');
+  const accepted = await mani.ok('POST', `/api/kots/${kot.id}/accept`);
+  assert.equal(accepted.accepted_by, 'Mani');
+  assert.equal(accepted.done_at, null);
+  const finished = await mani.ok('POST', `/api/kots/${kot.id}/done`);
+  assert.equal(finished.done_by, 'Mani');
+  assert.ok((await mani.ok('POST', `/api/kots/${kot.id}/done`)).done_at, 'tapping again does not undo it');
+  for (const path of ['/api/products', '/api/orders', '/api/customers', '/api/tabs', '/api/dashboard', '/api/kitchen/cakes', '/api/drawer', '/api/report?kind=sales', '/api/report?kind=kot_cancels', '/api/report?kind=ck_orders', '/api/report?kind=cash_day']) {
+    const res = await mani.call('GET', path);
+    assert.ok(res.status === 403 || res.status === 404, `${path} gave ${res.status}`);
+  }
+  assert.equal((await mani.call('POST', '/api/orders', sale({ items: [{ product_id: ice, name: 'Test scoop', qty: 1, unit_price: 80 }] }))).status, 403);
+  for (const kind of ['kot_time', 'kot_slips']) {
+    const model = await mani.ok('GET', `/api/report?kind=${kind}&range=today&outlet=999`);
+    assert.equal(String(model.params.outlet), String(db.prepare('SELECT home_outlet FROM users WHERE name = ?').get('Mani').home_outlet || 1), 'its own shop, whatever is asked');
+    assert.doesNotMatch(JSON.stringify(model.tables), /price|amount|money/i);
+  }
+  assert.ok((await (await as(OWNER)).ok('GET', '/api/report?kind=kot_time&range=today')).tables.at(-1).rows.some(r => r.accepted_by === 'Mani' && r.done_by === 'Mani'));
+  assert.equal((await (await as(SUNIL)).call('GET', '/api/report?kind=kot_time&range=today')).status, 403, 'the supervisor still does not have this report');
 });

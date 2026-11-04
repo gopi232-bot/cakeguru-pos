@@ -190,7 +190,7 @@ function showRequest(o, pr) {
 }
 
 // ---------- Staff sign-in, lock screen & time clock ----------
-const ROLE_LABEL = { biller: 'Biller', cashier: 'Cashier', supervisor: 'Supervisor', kitchen: 'Icing team', dispatcher: 'Dispatcher', wholesale: 'Wholesale', admin: 'Admin', finance: 'Finance manager',
+const ROLE_LABEL = { biller: 'Biller', cashier: 'Cashier', supervisor: 'Supervisor', kitchen: 'Icing team', live_kitchen: 'Live kitchen', dispatcher: 'Dispatcher', wholesale: 'Wholesale', admin: 'Admin', finance: 'Finance manager',
   production_manager: 'Production manager', purchase_manager: 'Purchase manager', manager: 'Manager (shop and back office)' };
 const can = perm => !!S.user && (Array.isArray(perm) ? perm.some(can) : perm === 'any' || S.user.perms.includes(perm));
 // R60: tables, bundles and the time clock can be switched off per bakery.
@@ -512,7 +512,7 @@ function changeMyPin() {
 // ---------- Data loading ----------
 async function loadBase() {
   let o;
-  // Kitchen staff and dispatchers don't get the menu, prices or departments.
+  // Kitchen staff, the live kitchen and dispatchers don't get the menu, prices or departments.
   const sells = !S.user || can(['sell', 'wholesale', 'back_view']);
   [S.settings, S.products, S.cake, S.departments, o] = await Promise.all([api('/settings'), sells ? api('/products') : [],
     sells ? api('/cake-config') : { templates: [], selections: [] }, sells ? api('/departments') : [], api('/outlets')]);
@@ -544,7 +544,8 @@ const NAV = [
   { view: 'pos', icon: '🛒', label: 'New Sale / Order', perm: 'sell', app: 'pos', at: 'shop', billing: true },
   { view: 'cakeorder', icon: '🎂', label: 'Cake order', perm: 'sell', app: 'pos', at: 'shop', billing: true },
   { view: 'cakekitchen', icon: '🧁', label: 'Cake kitchen', perm: 'kitchen', app: 'pos' },
-  { view: 'kots', icon: '🍳', label: 'KOTs', perm: ['sell', 'kitchen'], app: 'pos', notCashier: true },
+  { view: 'kots', icon: '🍳', label: 'KOTs', perm: ['sell', 'kot'], app: 'pos', notCashier: true },
+  { view: 'kotreports', icon: '⏱', label: 'KOT reports', perm: 'kot', app: 'pos' },
   { view: 'dispatch', icon: '🛵', label: 'Dispatch', perm: 'dispatch', app: 'pos' },
   { view: 'orders', icon: '📋', label: 'Orders', perm: ['sell', 'oversee'], app: 'both', notCashier: true },
   { view: 'stock', icon: '📦', label: 'Stock', perm: 'approve', app: 'pos' },
@@ -582,7 +583,7 @@ const POS_NAV_GROUPS = [
   { id: 'orders', icon: '📋', label: 'Orders', views: ['cakeorder', 'orders', 'customers', 'giftcards'] },
   { id: 'kitchen', icon: '👩‍🍳', label: 'Kitchen', views: ['cakekitchen', 'kots', 'dispatch'] },
   { id: 'stock', icon: '📦', label: 'Stock & expenses', views: ['stock', 'indents', 'expenses'] },
-  { id: 'cashrep', icon: '📈', label: 'Reports', views: ['cashreports', 'kitchenreports'] },
+  { id: 'cashrep', icon: '📈', label: 'Reports', views: ['cashreports', 'kitchenreports', 'kotreports'] },
 ];
 const DASH_NAV_GROUPS = [
   { id: 'sales', icon: '🧾', label: 'Sales', views: ['orders', 'customers', 'giftcards', 'expenses', 'duebills', 'wholesale'] },
@@ -1965,10 +1966,12 @@ views.pos = async main => {
   const cats = ['All', ...new Set(S.products.map(p => p.category))];
   const noBilling = !has('bill.sale') && !has('bill.tables') && !has('bill.orders');
   main.innerHTML = `<div class="pos">
-    <div class="card cart" id="pos-cart"></div>
+    <div class="pos-bill">
+      <input id="pos-q" placeholder="Code or name, e.g. 101 ↵" value="${esc(posQ)}" autocomplete="off">
+      <div class="card cart" id="pos-cart"></div>
+    </div>
     <div class="pos-products">
       ${noBilling ? `<div class="card notice">${can('admin') ? 'Admins don’t record sales.' : 'You don’t have billing rights.'} You can look things up here; a biller signs in to bill.</div>` : ''}
-      <div class="row"><input id="pos-q" class="grow" placeholder="Code or name, e.g. 101 ↵" value="${esc(posQ)}" autocomplete="off"></div>
       <div class="tabs" id="pos-cats">${cats.map(c => `<button class="tab ${c === posCat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}</div>
       <div class="products-grid" id="pos-grid"></div>
     </div>
@@ -1984,12 +1987,12 @@ views.pos = async main => {
     // The custom cake builder sits with the cakes: under All and Party Cakes, or when a search matches it.
     const cakeTile = q ? 'custom cake'.includes(q) : posCat === 'All' || /party cakes?/i.test(posCat);
     $('#pos-grid').innerHTML = (cakeTile ? `<button class="product-tile cake-tile" data-cake>
-        <span class="name">🎂 Custom cake</span><span class="stock">Flavour, weight, design, delivery…</span><span class="price">New order</span></button>` : '') +
+        <span class="name">🎂 Custom cake</span><span class="stock" title="Flavour, weight, design, delivery">Flavour, weight, design, delivery…</span><span class="price">New order</span></button>` : '') +
       list.map(p => {
         if (p.kind === 'bundle') {
           const rule = p.bundle?.groups?.map(g => g.name).join(' + ') || '';
           return `<button class="product-tile bundle-tile" data-pid="${p.id}">
-            <span class="name">${p.code != null ? `<span class="pcode">${p.code}</span> ` : ''}🧺 ${esc(p.name)}</span><span class="stock">${esc(rule)}</span>
+            <span class="name">${p.code != null ? `<span class="pcode">${p.code}</span> ` : ''}🧺 ${esc(p.name)}</span><span class="stock" title="${esc(rule)}">${esc(rule)}</span>
             <span class="price">${p.bundle?.price_mode === 'fixed' ? money(p.price) : 'Choose'}</span></button>`;
         }
         if (p.variations?.length) return `<button class="product-tile" data-pid="${p.id}">
@@ -1998,7 +2001,7 @@ views.pos = async main => {
         const low = p.track_stock && p.stock <= p.low_stock;
         return `<button class="product-tile ${p.track_stock && p.stock <= 0 ? 'out' : ''}" data-pid="${p.id}">
           <span class="name">${p.code != null ? `<span class="pcode">${p.code}</span> ` : ''}${foodDot(p)}${esc(p.name)}</span>
-          ${p.track_stock ? `<span class="stock ${low ? 'low' : ''}">${p.stock} in stock${p.expired_qty > 0 ? ` · ⚠ ${p.expired_qty} expired` : p.expiring_today > 0 ? ` · ${p.expiring_today} exp. today` : ''}</span>` : '<span class="stock">Made to order</span>'}
+          ${p.track_stock ? `<span class="stock ${low ? 'low' : ''}" title="${p.stock} in stock">${p.expired_qty > 0 ? `${p.stock} · ⚠ ${p.expired_qty} expired` : p.expiring_today > 0 ? `${p.stock} · ${p.expiring_today} exp. today` : `${p.stock} in stock`}</span>` : '<span class="stock">Made to order</span>'}
           ${p.addons?.length ? '<span class="stock">+ add-ons</span>' : ''}<span class="price">${money(p.price)}${p.by_weight ? '/kg' : ''}</span></button>`;
       }).join('');
   };
@@ -6295,26 +6298,56 @@ function walletTopUp(c) {
 let kotTimer = null;
 views.kots = async main => {
   const ks = await api('/kots');
+  const works = can('kot');   // R79: only the live kitchen acts on a KOT; others can see where it has got to
   const open = ks.filter(k => !k.done_at), done = ks.filter(k => k.done_at).slice(0, 20);
   const age = k => Math.max(0, Math.round((Date.now() - new Date(k.created_at.replace(' ', 'T')).getTime()) / 60000));
   const cancel = k => k.kind === 'cancel';
-  const card = k => `<div class="card kot-card ${k.done_at ? 'done' : cancel(k) ? 'cancel' : age(k) >= 15 ? 'late' : ''}" data-kot="${k.id}">
-    <div class="row"><strong class="grow">${cancel(k) ? 'CANCEL ' : ''}KOT ${k.kot_no} · ${esc(k.counter_name)}</strong><span class="small muted">${k.done_at ? `done ${esc(fmtHM(k.done_at.slice(11, 16)))}` : `${age(k)} min`}</span></div>
+  const action = k => !works || k.done_at ? ''
+    : cancel(k) ? `<button class="btn primary block" data-done="${k.id}">✓ Seen</button>`
+    : k.accepted_at ? `<button class="btn primary block" data-done="${k.id}">✓ Finished</button>`
+    : `<button class="btn primary block" data-accept="${k.id}">✓ Accept</button>`;
+  const status = k => cancel(k) ? '' : k.done_at ? `Finished${k.done_by ? ` by ${esc(k.done_by)}` : ''}`
+    : k.accepted_at ? `<strong>In the kitchen</strong>${k.accepted_by ? `: accepted by ${esc(k.accepted_by)} at ${esc(fmtHM(k.accepted_at.slice(11, 16)))}` : ''}`
+    : '<strong>New</strong>: waiting for the kitchen to accept';
+  const card = k => `<div class="card kot-card ${k.done_at ? 'done' : cancel(k) ? 'cancel' : age(k) >= 15 ? 'late' : k.accepted_at ? 'accepted' : ''}" data-kot="${k.id}">
+    <div class="row"><strong class="grow">${cancel(k) ? 'CANCEL ' : ''}KOT ${k.kot_no} · ${esc(k.counter_name)}</strong><span class="small muted">${k.done_at ? `finished ${esc(fmtHM(k.done_at.slice(11, 16)))}` : `${age(k)} min`}</span></div>
     <div class="small muted">${k.table_label ? `🍽 Table ${esc(k.table_label)}` : 'Counter sale'}${k.taken_by ? ` · ${esc(k.taken_by)}` : ''}</div>
     <ul class="kot-items">${k.items.map(i => `<li><strong>${fmtQty(i.qty)} ×</strong> ${esc(itemLabel(i))}${i.note ? `<div class="small">↳ ${esc(i.note)}</div>` : ''}</li>`).join('')}</ul>
     ${cancel(k) && !k.done_at ? '<div class="small"><strong>Do not make these</strong></div>' : ''}
     ${k.print_error ? `<div class="small err-text">⚠ Kitchen printer: ${esc(k.print_error)}</div>` : ''}
-    <button class="btn ${k.done_at ? '' : 'primary'} block" data-done="${k.id}">${k.done_at ? 'Undo' : cancel(k) ? '✓ Seen' : '✓ Done'}</button></div>`;
-  main.innerHTML = `<div class="toolbar"><h1>KOTs</h1><span class="grow small muted">Mark each KOT done when it leaves the counter: the KOT process time report uses it.</span><button class="btn" id="kt-ref">↻ Refresh</button></div>
+    ${status(k) ? `<div class="small">${status(k)}</div>` : ''}
+    ${action(k)}</div>`;
+  main.innerHTML = `<div class="toolbar"><h1>KOTs</h1><span class="grow small muted">${works ? 'Accept a KOT when you start it, and mark it finished when it leaves the counter.' : 'The live kitchen accepts and finishes each KOT. You can see here where it has got to.'}</span><button class="btn" id="kt-ref">↻ Refresh</button></div>
     ${open.length ? `<div class="kot-grid">${open.map(card).join('')}</div>` : '<div class="empty card">Nothing waiting 👍</div>'}
-    ${done.length ? `<h3 style="margin-top:16px">Done today</h3><div class="kot-grid">${done.map(card).join('')}</div>` : ''}`;
+    ${done.length ? `<h3 style="margin-top:16px">Finished today</h3><div class="kot-grid">${done.map(card).join('')}</div>` : ''}`;
   main.onclick = async e => {
-    const b = e.target.closest('[data-done]');
-    if (b) { try { await api(`/kots/${b.dataset.done}/done`, { method: 'POST' }); views.kots(main); } catch (er) { fail(er); } }
+    const b = e.target.closest('[data-accept], [data-done]');
+    if (b) { try { await api(`/kots/${b.dataset.accept || b.dataset.done}/${b.dataset.accept ? 'accept' : 'done'}`, { method: 'POST' }); views.kots(main); } catch (er) { fail(er); } }
   };
   $('#kt-ref').onclick = () => views.kots(main);
   clearInterval(kotTimer);
   kotTimer = setInterval(() => { if (currentView === 'kots' && document.body.contains(main) && !document.querySelector('.modal-bg')) views.kots(main).catch(() => {}); else if (currentView !== 'kots') clearInterval(kotTimer); }, 20000);
+};
+
+// R79: the live kitchen's reports, for its own shop, with no prices.
+const KOT_REPORT_TABS = [['kot_time', '⏱ KOT process time'], ['kot_slips', '🚫 Cancel KOTs']];
+let kotRep = { kind: 'kot_time', range: 'today', from: '', to: '' };
+views.kotreports = async main => {
+  const s = kotRep;
+  const params = { kind: s.kind, range: s.range, ...(s.range === 'custom' ? { from: s.from || todayStr(), to: s.to || s.from || todayStr() } : {}) };
+  let model = null, err = null;
+  await api(`/report?${new URLSearchParams(params)}`).then(m => { model = m; }).catch(e => { err = e.message; });
+  main.innerHTML = `<div class="toolbar"><h1>⏱ KOT reports</h1></div>
+    <div class="row">${KOT_REPORT_TABS.map(([k, l]) => `<button class="btn ${k === s.kind ? 'primary' : ''}" data-rep="${k}">${l}</button>`).join('')}</div><div class="spacer"></div>
+    <div class="card"><div class="form">
+      <label class="field">Date<select id="kq-range">${CASH_RANGES.map(([v, l]) => `<option value="${esc(v)}" ${s.range === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+      ${s.range === 'custom' ? `<label class="field">From<input type="date" id="kq-from" value="${esc(s.from || todayStr())}"></label><label class="field">To<input type="date" id="kq-to" value="${esc(s.to || s.from || todayStr())}"></label>` : ''}
+    </div></div><div class="spacer"></div>
+    ${err ? `<div class="empty card">⚠️ ${esc(err)}</div>` : `<div class="toolbar"><h2 class="grow" style="margin:0">${esc(model.title)} <span class="muted small">· ${esc(model.period.label)}</span></h2><button class="btn" id="kq-print">🖨 Print</button></div>${reportBodyHtml(model, { plain: true })}`}`;
+  const set = (k, v) => { kotRep = { ...kotRep, [k]: v }; views.kotreports(main); };
+  [['#kq-range', 'range'], ['#kq-from', 'from'], ['#kq-to', 'to']].forEach(([id, k]) => $(id)?.addEventListener('change', e => set(k, e.target.value)));
+  $('#kq-print')?.addEventListener('click', () => printHtml(reportPrintHtml(model)));
+  main.onclick = e => { const b = e.target.closest('[data-rep]'); if (b) set('kind', b.dataset.rep); };
 };
 
 // ---------- View: Rush-hour cashiers (R38) ----------

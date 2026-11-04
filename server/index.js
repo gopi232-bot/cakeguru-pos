@@ -90,24 +90,25 @@ const h = fn => (req, res) => {
 // ---------- Staff, sessions & permissions ----------
 // Roles stack: admin > manager > biller; "wholesale" is the wholesale order-taker role. Admins don't record sales.
 // R2: the biller builds bills and takes no money; the cashier collects. One person may hold both roles (R1).
-// Kitchen staff see only the cakes in the kitchen; dispatchers only the deliveries that are ready.
+// Kitchen staff see only the cakes in the kitchen; the live kitchen only its KOTs (R79); dispatchers only the deliveries that are ready.
 const ROLE_PERMS = {
   // The admin sees the production module but changes nothing in it, apart from approving purchase orders (R57).
-  admin: ['admin', 'manage', 'wholesale', 'sell', 'kitchen', 'dispatch', 'approve', 'oversee', 'back_view', 'po_approve'],
+  admin: ['admin', 'manage', 'wholesale', 'sell', 'kitchen', 'kot', 'dispatch', 'approve', 'oversee', 'back_view', 'po_approve'],
   // One person doing the shop's and the back office's work, for bakeries that don't split it.
-  manager: ['manage', 'wholesale', 'sell', 'kitchen', 'dispatch', 'approve', 'oversee', 'back_view', 'finance', 'purchase', 'production', 'materials'],
+  manager: ['manage', 'wholesale', 'sell', 'kitchen', 'kot', 'dispatch', 'approve', 'oversee', 'back_view', 'finance', 'purchase', 'production', 'materials'],
   supervisor: ['sell', 'approve'],
   biller: ['sell'],
   cashier: ['sell'],
   wholesale: ['wholesale'],
   kitchen: ['kitchen'],
+  live_kitchen: ['kot'],
   dispatcher: ['dispatch'],
   finance: ['oversee', 'back_view', 'finance'],
   production_manager: ['back_view', 'production', 'materials'],
   purchase_manager: ['back_view', 'purchase', 'materials'],
 };
 const ROLES = Object.keys(ROLE_PERMS);
-const PERM_LABEL = { admin: 'Admins', manage: 'Managers', wholesale: 'Wholesale staff', sell: 'Till staff', kitchen: 'Icing team', dispatch: 'Dispatchers', any: 'Signed-in staff',
+const PERM_LABEL = { admin: 'Admins', manage: 'Managers', wholesale: 'Wholesale staff', sell: 'Till staff', kitchen: 'Icing team', kot: 'Live kitchen', dispatch: 'Dispatchers', any: 'Signed-in staff',
   approve: 'Supervisors', oversee: 'Finance and the owner', back_view: 'Back office staff', finance: 'Finance', purchase: 'The purchase manager', production: 'The production manager', materials: 'Production and purchasing', po_approve: 'The owner' };
 const rolesOf = u => [...new Set(String(u?.roles || '').split(',').filter(r => ROLES.includes(r)))];
 const permsOf = u => new Set(rolesOf(u).flatMap(r => ROLE_PERMS[r]));
@@ -146,7 +147,7 @@ const ROLE_RIGHTS = {
   // R8: a biller's bill with a code needs a supervisor's PIN.
   biller: groupKeys('Billing', 'Discounts').filter(k => !CASHIER_ONLY.includes(k) && k !== 'disc.code'),
   cashier: [...CASHIER_ONLY, 'bill.reprint', 'bill.reject', 'bill.paymod', 'rep.cash', ...groupKeys('Cash & day')],
-  wholesale: [], kitchen: ['rep.kitchen'], dispatcher: [],
+  wholesale: [], kitchen: ['rep.kitchen'], live_kitchen: [], dispatcher: [],
   finance: [...groupKeys('Reports'), 'bill.return', 'bill.waive', 'bill.paymod', 'bill.reprint', 'inv.purchase'],
   production_manager: ['inv.recipes', 'inv.stock', 'rep.stock', 'rep.inventory'],
   purchase_manager: ['inv.recipes', 'inv.stock', 'inv.purchase', 'rep.inventory'],
@@ -205,7 +206,7 @@ function requiredRights(req) {
   else if (is('POST', /^\/orders\/\d+\/printed$/) && (db.prepare('SELECT bill_prints FROM orders WHERE id = ?').get(Number(p.split('/')[2]))?.bill_prints || 0) > 0) r.push('bill.reprint');
   else if (is('POST', /^\/drawer\/(open|move|close)$/)) r.push('drawer.use');
   else if (is('POST', /^\/day\/start$/)) r.push('day.start');
-  else if (is('GET', /^\/report(\.xlsx)?$/) && REPORT_GROUP[req.query.kind]) { r.push(`rep.${REPORT_GROUP[req.query.kind]}`); }
+  else if (is('GET', /^\/report(\.xlsx)?$/) && REPORT_GROUP[req.query.kind] && !kotReport(req)) { r.push(`rep.${REPORT_GROUP[req.query.kind]}`); }
   else if (m !== 'GET' && /^\/(products|bundles)(\/\d+)?$/.test(p)) r.push('prod.edit');
   else if (is('POST', /^\/orders\/\d+\/return$/)) r.push('bill.return');
   else if (is('POST', /^\/orders\/\d+\/waive$/)) r.push('bill.waive');
@@ -324,6 +325,10 @@ const outletById = id => db.prepare('SELECT * FROM outlets WHERE id = ?').get(Nu
 const activeOutlet = id => { const o = id && outletById(id); return o?.active ? o.id : null; };
 const wholesaleOutlet = () => activeOutlet(getSettings().wholesale_outlet_id) || 1;
 
+// R79: the KOT reports the live kitchen sees. Neither carries a price.
+const KOT_REPORTS = ['kot_time', 'kot_slips'];
+const kotReport = req => KOT_REPORTS.includes(req.query.kind) && can(req.user, 'kot');
+
 function requiredPerm(req) {
   const m = req.method, p = req.path, b = req.body || {};
   const is = (method, re) => (method === '*' || method === m) && re.test(p);
@@ -336,6 +341,7 @@ function requiredPerm(req) {
   if (is('POST', /^\/indents\/\d+\/dispatch$/) || is('POST', /^\/kitchen\/send$/)) return 'production';
   if (/^\/(indents|kitchen)(\/|$)/.test(p)) return m === 'GET' ? 'sell' : 'approve';
   if (/^\/outlets(\/|$)/.test(p)) return /\/(menu|prices|copy-menu)$/.test(p) ? 'manage' : (m === 'GET' ? 'manage' : 'admin');
+  if (is('GET', /^\/report(\.xlsx)?$/) && kotReport(req)) return 'kot';
   if (is('GET', /^\/report(\.xlsx)?$/) && REPORT_GROUP[req.query.kind] === 'kitchen') return can(req.user, 'kitchen') ? 'kitchen' : 'approve';   // R26
   if (is('GET', /^\/report(\.xlsx)?$/)) return req.query.kind === 'delivery' || REPORT_GROUP[req.query.kind] === 'cash' ? 'sell' : 'back_view';
   if (/^\/drawer(\/|$)/.test(p)) return 'sell';
@@ -369,7 +375,8 @@ function requiredPerm(req) {
   if (/^\/held-carts(\/|$)/.test(p) || /^\/estimates\//.test(p)) return 'sell';
   if (/^\/(rush-cashiers|due-bills)(\/|$)/.test(p)) return 'finance';
   if (is('POST', /^\/orders$/)) return b.type === 'wholesale' ? 'wholesale' : 'sell';
-  if (/^\/kots(\/|$)/.test(p)) return m === 'GET' ? 'any' : 'kitchen';
+  // R79: everyone at the till can watch KOTs; only the live kitchen acts on them.
+  if (/^\/kots(\/|$)/.test(p)) return m === 'GET' && !can(req.user, 'kot') ? 'any' : 'kot';
   if (is('POST', /^\/offers\/check$/)) return 'sell';
   // R33: refunds on issued invoices are finance's.
   if (is('POST', /^\/orders\/\d+\/(return|waive)$/)) return 'oversee';
@@ -442,6 +449,7 @@ app.use('/api', (req, res, next) => {
   req.user = u;
   requestContext().outletId = activeOutlet(u.session_outlet) || activeOutlet(u.home_outlet) || 1;
   requestContext().counter = appName === 'dash' ? 'Dashboard' : deviceOf(req)?.name || 'Till';
+  requestContext().ownShop = !can(u, 'back_view');
   // Everything is recorded under whoever is signed in; the client can't claim someone else.
   if (req.body && typeof req.body === 'object' && !Array.isArray(req.body) && req.method !== 'GET') req.body.taken_by = u.name;
   const perm = requiredPerm(req);
@@ -3483,18 +3491,30 @@ app.delete('/api/expenses/:id', h(req => {
   return { ok: true };
 }));
 
-// ---------- KOT board: counters mark tickets done (KOT process time) ----------
+// ---------- KOT board: the live kitchen accepts a ticket, then finishes it (R79, KOT process time) ----------
+const kotToWork = req => {
+  const k = db.prepare('SELECT * FROM kots WHERE id = ? AND outlet_id = ?').get(req.params.id, requestContext().outletId);
+  need(k, 'KOT not found');
+  need(!k.voided_at, 'This KOT was cancelled');
+  return k;
+};
 app.get('/api/kots', h(req => {
   const date = businessDateOf(requestContext().outletId);
   // Today's cancel slips show too, so a kitchen working from the screen hears about them. A voided ticket leaves the board.
   return db.prepare(`SELECT * FROM kots WHERE outlet_id = ? AND voided_at IS NULL AND ((kind = 'new' AND (business_date = ? OR done_at IS NULL)) OR (kind = 'cancel' AND business_date = ?)) ${req.query.counter ? 'AND counter_id = ?' : ''}
     ORDER BY done_at IS NOT NULL, id DESC LIMIT 200`).all(...[requestContext().outletId, date, date, ...(req.query.counter ? [Number(req.query.counter)] : [])]).map(kotRow);
 }));
+app.post('/api/kots/:id/accept', h(req => {
+  const k = kotToWork(req);
+  need(k.kind === 'new', 'A cancel KOT only needs to be seen');
+  db.prepare("UPDATE kots SET accepted_at = datetime('now','localtime'), accepted_by = ? WHERE id = ? AND accepted_at IS NULL").run(req.user.name, k.id);
+  return kotRow(db.prepare('SELECT * FROM kots WHERE id = ?').get(k.id));
+}));
 app.post('/api/kots/:id/done', h(req => {
-  const k = db.prepare('SELECT * FROM kots WHERE id = ?').get(req.params.id);
-  need(k, 'KOT not found');
-  db.prepare("UPDATE kots SET done_at = CASE WHEN done_at IS NULL THEN datetime('now','localtime') ELSE NULL END, done_by = CASE WHEN done_at IS NULL THEN ? ELSE NULL END WHERE id = ?")
-    .run(req.user.name, k.id);
+  const k = kotToWork(req);
+  need(k.kind === 'cancel' || k.accepted_at, 'Accept this KOT first');
+  // Finished stays finished: nobody can take it back (R79).
+  db.prepare("UPDATE kots SET done_at = datetime('now','localtime'), done_by = ? WHERE id = ? AND done_at IS NULL").run(req.user.name, k.id);
   return kotRow(db.prepare('SELECT * FROM kots WHERE id = ?').get(k.id));
 }));
 
@@ -4334,6 +4354,9 @@ function counterMap() {
   return map;
 }
 const kotRow = k => ({ ...k, items: JSON.parse(k.items) });
+const cancelSlips = (p, range) => db.prepare(`SELECT created_at, kot_no, counter_name, table_label, taken_by, items FROM kots WHERE kind = 'cancel' AND business_date BETWEEN ? AND ? ${outletSql(p, 'outlet_id')} ORDER BY id`).all(range.from, range.to)
+  .flatMap(k => JSON.parse(k.items || '[]').map(i => ({ at: k.created_at, kot: k.kot_no, counter: k.counter_name, table: k.table_label || '', name: i.name, qty: i.qty, by: k.taken_by || '' })));
+const CANCEL_SLIP_COLS = () => [col('at', 'When', 'datetime'), ncol('kot', 'Cancel KOT no.', 'int'), col('counter', 'Counter'), col('table', 'Table'), col('name', 'Item'), col('qty', 'Qty', 'num'), col('by', 'By')];
 const businessDateOf = outlet => db.prepare('SELECT date FROM business_days WHERE outlet_id = ? ORDER BY id DESC LIMIT 1').get(outlet)?.date || today();
 
 // One KOT per counter for the kitchen items among `lines`; other items are left out. KOT numbers start at 1
@@ -5735,7 +5758,7 @@ const REPORTS = {
   cash_dues: 'Due bills', cash_payments: 'Payments', cash_day: 'Day collection', cash_drawers: 'Drawer history',
   ck_orders: 'Cake orders', ck_flavours: 'Flavour wise', ck_chefs: 'Chef wise', ck_delayed: 'Delayed cakes',
   cancelled: 'Cancelled bills', due_received: 'Due payments received', advance: 'Advance orders', timing: 'Time slot sales', loyalty: 'Loyalty points',
-  discounts: 'Discounted bills & coupons', cakes: 'Cake flavours, sizes & add-ons', estimates: 'Estimates not billed', kot_cancels: 'Items cancelled after KOT', reprints: 'Reprinted bills',
+  discounts: 'Discounted bills & coupons', cakes: 'Cake flavours, sizes & add-ons', estimates: 'Estimates not billed', kot_cancels: 'Items cancelled after KOT', kot_slips: 'Cancel KOTs', reprints: 'Reprinted bills',
   kitchen_time: 'Cake kitchen times',
   counters: 'Billing counter wise', returns: 'Sales returns', expenses: 'Expenses & withdrawals', groups: 'Group / brand / tag wise', localities: 'Locality wise',
   feedback: 'Customer feedback', offers: 'Automatic & buy-get offers', irn: 'GSTIN invoices & e-invoice (IRN)', audit: 'Changes after print (audit)',
@@ -6925,13 +6948,18 @@ const builders = {
     const rows = db.prepare(`SELECT ti.*, t.label AS table_label, t.outlet_id, t.opened_by, COALESCE(o.invoice_no, '') AS bill FROM tab_items ti JOIN tabs t ON t.id = ti.tab_id LEFT JOIN orders o ON o.id = t.order_id
       WHERE ti.void = 1 AND date(ti.added_at) BETWEEN ? AND ? ${outletSql(p, 't.outlet_id')} ORDER BY ti.added_at`).all(range.from, range.to)
       .map(r => ({ at: r.added_at, table: r.table_label, bill: r.bill, name: r.name, qty: r.qty, price: r.unit_price, amount: round2(r.qty * r.unit_price), added_by: r.added_by || '', void_by: r.void_by || '', reason: r.void_reason || '' }));
-    const kots = db.prepare(`SELECT created_at, kot_no, counter_name, table_label, taken_by, items FROM kots WHERE kind = 'cancel' AND business_date BETWEEN ? AND ? ${outletSql(p, 'outlet_id')} ORDER BY id`).all(range.from, range.to)
-      .flatMap(k => JSON.parse(k.items || '[]').map(i => ({ at: k.created_at, kot: k.kot_no, counter: k.counter_name, table: k.table_label || '', name: i.name, qty: i.qty, by: k.taken_by || '' })));
+    const kots = cancelSlips(p, range);
     const c1 = [col('at', 'Sent', 'datetime'), col('table', 'Table'), col('bill', 'Bill no.'), col('name', 'Item'), col('qty', 'Qty', 'num'), ncol('price', 'Price', 'money'), col('amount', 'Amount', 'money'),
       col('added_by', 'Ordered by'), col('void_by', 'Cancelled by'), col('reason', 'Reason')];
-    const c2 = [col('at', 'When', 'datetime'), ncol('kot', 'Cancel KOT no.', 'int'), col('counter', 'Counter'), col('table', 'Table'), col('name', 'Item'), col('qty', 'Qty', 'num'), col('by', 'By')];
+    const c2 = CANCEL_SLIP_COLS();
     return { kpis: [{ label: 'Items cancelled', value: sum(rows, 'qty'), fmt: 'num' }, { label: 'Value', value: sum(rows, 'amount'), fmt: 'money' }],
       tables: [{ title: 'Items cancelled after KOT', columns: c1, rows, totals: autoTotals(c1, rows) }, { title: 'Cancel KOTs printed', columns: c2, rows: kots, totals: autoTotals(c2, kots) }] };
+  },
+
+  // R79: the same slips for the live kitchen, with no prices.
+  kot_slips(p, range) {
+    const rows = cancelSlips(p, range), columns = CANCEL_SLIP_COLS();
+    return { kpis: [{ label: 'Cancel KOT lines', value: rows.length, fmt: 'int' }, { label: 'Qty cancelled', value: sum(rows, 'qty'), fmt: 'num' }], tables: [{ title: 'Cancel KOTs printed', columns, rows, totals: autoTotals(columns, rows) }] };
   },
 
   // Bills printed more than once.
@@ -7229,7 +7257,7 @@ const builders = {
   kot_time(p, range) {
     const ks = db.prepare(`SELECT * FROM kots WHERE kind = 'new' AND business_date BETWEEN ? AND ? ${outletSql(p, 'outlet_id')} ORDER BY id`).all(range.from, range.to)
       .map(k => ({ kot: k.kot_no, day: k.business_date, counter: k.counter_name, table: k.table_label || '', items: JSON.parse(k.items).map(i => `${fmtQtyS(Number(i.qty))} × ${i.name}`).join(', '),
-        sent: k.created_at, done: k.done_at || '', minutes: k.done_at ? Math.round(minutesBetween(k.created_at, k.done_at)) : null, by: k.taken_by || '', done_by: k.done_by || '' }));
+        sent: k.created_at, accepted: k.accepted_at || '', done: k.done_at || '', minutes: k.done_at ? Math.round(minutesBetween(k.created_at, k.done_at)) : null, by: k.taken_by || '', accepted_by: k.accepted_by || '', done_by: k.done_by || '' }));
     const done = ks.filter(k => k.minutes != null);
     const per = [...groupBy(done, k => k.counter)].map(([counter, rs]) => ({ counter, kots: rs.length, avg: round2(rs.reduce((a, r) => a + r.minutes, 0) / rs.length), max: Math.max(...rs.map(r => r.minutes)) }));
     const items = new Map();
@@ -7238,14 +7266,14 @@ const builders = {
       for (const i of JSON.parse(k.items)) { const r = items.get(i.name) || { name: i.name, kots: 0, total: 0 }; r.kots++; r.total += m; items.set(i.name, r); }
     }
     const irows = [...items.values()].map(r => ({ name: r.name, kots: r.kots, avg: round2(r.total / r.kots) })).sort((a, b) => b.avg - a.avg);
-    const cols = [col('kot', 'KOT'), col('day', 'Date', 'date'), col('counter', 'Counter'), col('table', 'Table'), col('items', 'Items'), col('sent', 'Sent', 'datetime'), col('done', 'Done', 'datetime'),
-      ncol('minutes', 'Minutes', 'num'), col('by', 'Sent by'), col('done_by', 'Done by')];
-    return { kpis: [{ label: 'KOTs done', value: done.length, fmt: 'int' }, { label: 'Not marked done', value: ks.length - done.length, fmt: 'int' },
+    const cols = [col('kot', 'KOT'), col('day', 'Date', 'date'), col('counter', 'Counter'), col('table', 'Table'), col('items', 'Items'), col('sent', 'Sent', 'datetime'), col('accepted', 'Accepted', 'datetime'), col('done', 'Finished', 'datetime'),
+      ncol('minutes', 'Minutes', 'num'), col('by', 'Sent by'), col('accepted_by', 'Accepted by'), col('done_by', 'Finished by')];
+    return { kpis: [{ label: 'KOTs finished', value: done.length, fmt: 'int' }, { label: 'Not finished', value: ks.length - done.length, fmt: 'int' },
       { label: 'Average minutes', value: done.length ? round2(done.reduce((a, r) => a + r.minutes, 0) / done.length) : 0, fmt: 'num' }],
       tables: [{ title: 'By counter', columns: [col('counter', 'Counter'), col('kots', 'KOTs', 'int'), ncol('avg', 'Average minutes', 'num'), ncol('max', 'Longest', 'num')], rows: per },
         { title: 'Item wise process time', columns: [col('name', 'Item'), col('kots', 'KOTs', 'int'), ncol('avg', 'Average minutes', 'num')], rows: irows },
         { title: 'KOTs', columns: cols, rows: ks }],
-      notes: ['The kitchen marks a KOT done on the KOTs screen of the POS.'] };
+      notes: ['The live kitchen accepts and finishes each KOT on the KOTs screen of the POS. Minutes run from when the KOT was sent until it was finished.'] };
   },
 
   // ----- Step 4: inventory -----
@@ -7557,10 +7585,11 @@ function buildReport(kind, params = {}) {
   if (kind === 'wastage' || kind === 'stock') p.basis = 'business';
   if (kind === 'gstr1') p.basis = 'fulfilment';
   if (kind === 'due_received') p.basis = p.by === 'invoice' ? 'entry' : 'payment';
-  if (kind === 'kot_cancels') p.basis = 'business';
+  if (kind === 'kot_cancels' || kind === 'kot_slips') p.basis = 'business';
   if (kind === 'kitchen_time') p.basis = 'fulfilment';
   if (REPORT_GROUP[kind] === 'kitchen') p.basis = 'pickup';
   if (REPORT_GROUP[kind] === 'cash') { p.outlet = String(requestContext().outletId); p.basis = 'payment'; }
+  if (KOT_REPORTS.includes(kind) && requestContext()?.ownShop) p.outlet = String(requestContext().outletId);
   const range = resolveRange(p);
   const model = builders[kind](p, range);
   return finishTables({

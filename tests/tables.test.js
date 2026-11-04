@@ -64,9 +64,10 @@ test('R76 every table offers Print, Export PDF and Export CSV to anyone who can 
   assert.doesNotMatch(read('app.js'), /rep\.export/);
 });
 
-test('R77 the bill sits in the centre and the products on the right', () => {
+test('R77 the search box sits above the bill in the centre, and the products on the right', () => {
   const read = f => readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
-  const app = read('app.js'), bill = app.indexOf('id="pos-cart"'), products = app.indexOf('class="pos-products"');
+  const app = read('app.js'), search = app.indexOf('id="pos-q"'), bill = app.indexOf('id="pos-cart"'), products = app.indexOf('class="pos-products"');
+  assert.ok(search > 0 && bill > search, 'the search box comes before the bill');
   assert.ok(bill > 0 && products > bill, 'the bill comes before the products');
   assert.match(read('app.css'), /\.cart-lines \{[^}]*overflow-y: scroll/);
 });

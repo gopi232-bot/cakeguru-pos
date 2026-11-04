@@ -4,6 +4,7 @@
 import { mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { randomInt } from 'node:crypto';
 
 const folder = fileURLToPath(new URL('../data/demo/', import.meta.url));
 const dbFile = folder + 'bakewise-demo.sqlite';
@@ -47,9 +48,14 @@ const shops = [1, jnId];
 
 // Live kitchen: made-to-order ice cream and pizza. Each has its own counter, so one bill prints one KOT per counter.
 const liveItems = [[501, 'Vanilla scoop', 'Ice cream', 80], [502, 'Belgian chocolate scoop', 'Ice cream', 110], [503, 'Mango sundae', 'Ice cream', 160], [504, 'Brownie with ice cream', 'Ice cream', 180],
-  [601, 'Margherita pizza', 'Pizza', 249], [602, 'Paneer tikka pizza', 'Pizza', 299], [603, 'Veg supreme pizza', 'Pizza', 329], [604, 'Cheese garlic bread', 'Pizza', 149]];
+  [601, 'Margherita pizza', 'Pizza', 199], [602, 'Paneer tikka pizza', 'Pizza', 299], [603, 'Veg supreme pizza', 'Pizza', 329], [604, 'Cheese garlic bread', 'Pizza', 149]];
 for (const [code, name, category, price] of liveItems)
   db.prepare("INSERT INTO products (code, name, category, price, track_stock, stock, online_enabled, gst_rate, hsn) VALUES (?, ?, ?, ?, 0, 0, 0, 5, ?)").run(code, name, category, price, category === 'Pizza' ? '1905' : '2105');
+// One pizza shows the sizes and add-ons pop-up on the till (R78).
+const margherita = db.prepare('SELECT id FROM products WHERE code = 601').get().id;
+db.prepare("UPDATE products SET kind = 'sized', food_type = 'Veg' WHERE id = ?").run(margherita);
+[['Small', 199], ['Medium', 249], ['Large', 349]].forEach(([name, price], i) => db.prepare('INSERT INTO product_variations (product_id, name, price, sort) VALUES (?, ?, ?, ?)').run(margherita, name, price, i));
+[['Extra cheese', 50], ['Olives', 30]].forEach(([name, price], i) => db.prepare('INSERT INTO product_addons (product_id, name, price, sort) VALUES (?, ?, ?, ?)').run(margherita, name, price, i));
 db.prepare("INSERT INTO kitchen_counters (name, categories, sort) VALUES ('Ice cream counter', ?, 1), ('Pizza oven', ?, 2)").run(JSON.stringify(['Ice cream']), JSON.stringify(['Pizza']));
 set('kot_auto_print', '1');
 
@@ -189,13 +195,19 @@ const rawLine = db.prepare('INSERT INTO material_indent_items (indent_id, materi
 rawLine.run(rawIndent, mat['Sugar'], 10); rawLine.run(rawIndent, mat['Fresh cream'], 3);
 const slot = Number(db.prepare("INSERT INTO dispatch_slots (kitchen_id, name, cutoff_time, cutoff_days) VALUES (?, 'Morning run', '23:59', 0)").run(kitchenId).lastInsertRowid);
 const shopIndent = Number(db.prepare("INSERT INTO indents (outlet_id, kitchen_id, slot_id, date, status, created_by, submitted_by, submitted_at) VALUES (1, ?, ?, ?, 'submitted', 'Meera', 'Meera', datetime('now','localtime'))").run(kitchenId, slot, day(1)).lastInsertRowid);
+// The live kitchen's PIN is made up on each build and only ever appears on the login card (R79).
+let liveKitchenPin;
+do { liveKitchenPin = String(randomInt(1000, 10000)); } while (db.prepare('SELECT 1 FROM users WHERE pin_key = ?').get(pinKey(liveKitchenPin)));
+addStaff.run('Mani', 'live_kitchen', pinKey(liveKitchenPin), db.prepare("SELECT id FROM outlets WHERE kind <> 'kitchen' ORDER BY id LIMIT 1").get().id);
+
 for (const r of db.prepare('SELECT id FROM products WHERE track_stock = 1 AND active = 1 ORDER BY id LIMIT 3').all()) db.prepare('INSERT INTO indent_items (indent_id, product_id, qty_requested) VALUES (?, ?, 6)').run(shopIndent, r.id);
 db.close();
 
 // The login card: a text file and a printable page with the same content.
 const tills = [['Meera', 'Supervisor', '2222', 'PIN approvals at the counter, asks for and counts stock, wastage, day-end count'],
-  ['Ravi', 'Biller', '1111', 'Bills and cake orders, sends them to the cashier; KOTs'], ['Kavya', 'Cashier', '5555', 'Collects bills and cake advances (home screen), drawer, Start/End of Day'], ['Sam', 'Biller (wholesale)', '3333', 'Billing and wholesale orders'], ['Arjun', 'Time clock only', '4444', 'Clocks in and out; cannot bill'],
-  ['Nisha', 'Icing team', '6666', 'Cake kitchen: starts cakes with a chef, takes the photo and marks them prepared']];
+  ['Ravi', 'Biller', '1111', 'Bills and cake orders, sends them to the cashier; sees KOTs'], ['Kavya', 'Cashier', '5555', 'Collects bills and cake advances (home screen), drawer, Start/End of Day'], ['Sam', 'Biller (wholesale)', '3333', 'Billing and wholesale orders'], ['Arjun', 'Time clock only', '4444', 'Clocks in and out; cannot bill'],
+  ['Nisha', 'Icing team', '6666', 'Cake kitchen: starts cakes with a chef, takes the photo and marks them prepared'],
+  ['Mani', 'Live kitchen', liveKitchenPin, 'KOTs only: accepts each KOT, marks it finished, sees KOT reports']];
 const live = liveItems.map(([code, name, category, price]) => [code, name, category, price]);
 const card = `BakeWise POS demo: Sunrise Bakes (a made-up bakery)
 Rebuilt ${new Date().toLocaleString('en-IN')}. Run "npm run demo:reset" or "Reset demo.cmd" before each demo.
