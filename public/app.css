@@ -634,6 +634,13 @@ tr.totals-row td { font-weight: 800; border-top: 2px solid var(--ink); }
 .bill .bill-seal { text-align: center; font-size: 22px; font-weight: 800; letter-spacing: 2px; border: 3px double #000; margin: 8px auto; padding: 4px 10px; width: fit-content; }
 .bill .bill-seal-est { font-size: 18px; letter-spacing: 1px; }
 .bill .bill-kot { font-size: 18px; font-weight: 700; margin: 6px 0; }
+/* R80: the advance receipt. Big title and amount; the details are small. */
+.adv-receipt .adv-title { text-align: center; font-size: 24px; font-weight: 800; line-height: 1.15; border: 3px double #000; margin: 8px 0 6px; padding: 6px 4px; }
+.adv-receipt .adv-label { text-align: center; font-size: 14px; font-weight: 700; margin-top: 6px; }
+.adv-receipt .adv-paid { text-align: center; font-size: 28px; font-weight: 800; line-height: 1.2; white-space: nowrap; }
+.adv-receipt .adv-how { font-size: 11px; }
+.adv-receipt .adv-note { text-align: center; font-size: 12px; line-height: 1.3; border-top: 1px dashed #000; border-bottom: 1px dashed #000; margin: 6px 0; padding: 5px 0; }
+.adv-receipt .adv-small, .adv-receipt .adv-small table { font-size: 11px; line-height: 1.3; }
 .bill .bill-foot { margin-top: 8px; }
 
 /* Typed and weighed quantities in the cart */

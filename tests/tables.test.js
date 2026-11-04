@@ -71,3 +71,12 @@ test('R77 the search box sits above the bill in the centre, and the products on 
   assert.ok(bill > 0 && products > bill, 'the bill comes before the products');
   assert.match(read('app.css'), /\.cart-lines \{[^}]*overflow-y: scroll/);
 });
+
+test('R80 an order with an advance prints an advance receipt, not a bill', () => {
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const start = app.indexOf('function advanceReceiptHtml'), layout = app.slice(start, app.indexOf('function receiptHtml'));
+  assert.ok(start > 0);
+  for (const words of ['ADVANCE RECEIPT', 'Advance paid', 'NOT A TAX INVOICE', 'This is an estimate only. The final bill may vary based on the final weight.']) assert.ok(layout.includes(words), words);
+  for (const words of ['Inv No', 'Amount Due', 'billSeal']) assert.ok(!layout.includes(words), words);
+  assert.match(app, /function receiptHtml\(o\) \{\s+if \(isAdvanceReceipt\(o\)\) return advanceReceiptHtml\(o\);/);
+});

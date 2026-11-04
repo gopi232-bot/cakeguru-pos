@@ -190,7 +190,7 @@ The full table is in `docs/business-rules.md` Part 1. In short:
 
 **The menu format:** `server/assets/menu-upload-format.xlsx` is saved by real Excel so that it keeps its drop-downs and Check column. The upload reads the first sheet by its column headings (`MENU_SHEET` in `server/index.js`). Change both together.
 
-**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v49-live-kitchen` now, so use `cg-v50-short-name` next.
+**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v50-advance-receipt` now, so use `cg-v51-short-name` next.
 
 ## 8. How a change gets finished
 

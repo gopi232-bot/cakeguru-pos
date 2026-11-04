@@ -1177,7 +1177,44 @@ const billSeal = o => {
   const seal = o.status === 'cancelled' ? '' : o.bill_kind === 'comp' ? 'COMPLIMENTARY' : balanceOf(o) <= 0.009 ? 'PAID' : o.bill_kind === 'due' ? 'DUE BILL' : '';
   return seal ? `<div class="bill-seal">${seal}</div>${o.accepted_by ? `<div class="c small">Cashier: ${esc(o.accepted_by)}</div>` : ''}` : '';
 };
+// R80: money taken before the final bill. The advance is the big line; everything else is small, and it is plainly not an invoice.
+const isAdvanceReceipt = o => o.type === 'order' && !o.invoice_no && o.paid > 0.009 && !o.cake_settled_at && !['fulfilled', 'cancelled'].includes(o.status);
+function advanceReceiptHtml(o) {
+  const st = S.settings, lastPaid = o.payments.at(-1)?.created_at;
+  return `<div class="receipt bill page adv-receipt">
+    ${o.bill_prints > 0 ? '<div class="c small">Duplicate Copy</div>' : ''}
+    <div class="bill-name">${esc(st.bakery_name)}</div>
+    <div class="adv-title">ADVANCE RECEIPT</div>
+    <div class="adv-label">Advance paid</div>
+    <div class="adv-paid">Rs. ${money2(o.paid)}</div>
+    <div class="c adv-how">Paid by ${esc(payMode(o))}${lastPaid ? ` · ${esc(billDateTime(lastPaid))}` : ''}</div>
+    <div class="adv-note"><strong>NOT A TAX INVOICE</strong><br>This is an estimate only. The final bill may vary based on the final weight.</div>
+    <div class="adv-small">
+      ${st.legal_name ? `<div class="c">${esc(st.legal_name)}</div>` : ''}
+      <div class="c">${esc(st.address || '')}${st.phone ? `<br>Ph: ${esc(st.phone)}` : ''}${st.fssai ? `<br>FSSAI: ${esc(st.fssai)}` : ''}${st.gstin ? `<br>GST: ${esc(st.gstin)}` : ''}</div>
+      <div class="bill-meta"><div class="row-lr"><strong>Order #${o.id}</strong><span>${esc(billKind(o))}</span></div>
+        ${o.taken_by ? `<div>Taken by: ${esc(o.order_taken_by || o.taken_by)}</div>` : ''}
+        ${o.customer_name ? `<div>Customer: ${esc(o.customer_name)} ${esc(o.customer_phone || '')}</div>` : ''}
+        <div>${fulfilLine(o)}</div></div>
+      <table class="bill-items"><thead><tr><th>Item</th><th class="right">Qty</th><th class="right">Amount</th></tr></thead><tbody>
+        ${o.items.map(i => `<tr><td>${esc(itemLabel(i))}</td><td class="right">${qtyCell(i.qty)}</td><td class="right">${money2(i.line_total)}</td></tr>`).join('')}
+      </tbody></table>
+      <table class="bill-totals"><tbody>
+        ${estimateRow('Sub Total', money2(o.subtotal))}
+        ${o.discount ? estimateRow(esc(discLabel(o)), `-${money2(o.discount)}`) : ''}
+        ${o.tax ? estimateRow(o.tax_inclusive ? 'Includes GST' : 'GST', money2(o.tax)) : ''}
+        ${o.delivery_charge ? estimateRow('Delivery &amp; packing', money2(o.delivery_charge)) : ''}
+        ${Math.abs(o.round_off || 0) >= 0.005 ? estimateRow('Round off', `${o.round_off > 0 ? '+' : ''}${money2(o.round_off)}`) : ''}
+        ${estimateRow('<strong>Estimated total</strong>', `<strong>${money2(o.total)}</strong>`)}
+        ${estimateRow('Advance paid', `-${money2(o.paid)}`)}
+        ${estimateRow('<strong>Estimated balance</strong>', `<strong>${money2(Math.max(0, balanceOf(o)))}</strong>`)}
+      </tbody></table>
+      ${st.receipt_footer ? `<div class="c bill-foot">${esc(st.receipt_footer)}</div>` : ''}
+    </div>
+  </div>`;
+}
 function receiptHtml(o) {
+  if (isAdvanceReceipt(o)) return advanceReceiptHtml(o);
   const st = S.settings, row = (l, v, cls = '') => `<tr class="${cls}"><td>${l}</td><td class="rs">: Rs.</td><td class="right">${v}</td></tr>`;
   const gst = gstBreakdown(o).flatMap(([r, v]) => {
     if (st.gst_split === 'igst') return [row(`IGST @${r.toFixed(2)}`, money2(v))];
