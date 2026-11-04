@@ -239,6 +239,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 /* ---------- Reports ---------- */
 .kpi .v { font-size: 1.6rem; font-weight: 800; }
 .kpi .l { color: var(--muted); font-size: .85rem; }
+.my-biz { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; }
+.my-biz-title { flex: 1 1 100%; }
+.my-biz .kpi { flex: 1 1 140px; }
 .grid.g4 { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 .alert-list { list-style: none; margin: 0; padding: 0; }
 .alert-list li { padding: 8px 10px; border-left: 4px solid var(--line); border-radius: 6px; margin-bottom: 6px; background: var(--bg); }

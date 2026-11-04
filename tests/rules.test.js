@@ -13,9 +13,15 @@ process.env.DB_PATH = join(folder, 'rules.sqlite');
 const { app } = await import('../server/index.js');
 const { db } = await import('../server/db.js');
 
-const OWNER = '1234', MEERA = '2222', RAVI = '1111', KAVYA = '5555', NISHA = '6666', SUNIL = '8101', FARAH = '8102', PREM = '8103', PARVATI = '8104', MANI = '8105';
+const OWNER = '1234', MEERA = '2222', RAVI = '1111', KAVYA = '5555', NISHA = '6666', SUNIL = '8101', FARAH = '8102', PREM = '8103', PARVATI = '8104', MANI = '8105', BINA = '8106';
 const round = v => Math.round(v * 100) / 100;
-const inDays = n => { const d = new Date(Date.now() + n * 86400000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+// A date n days ahead, moved on past any seeded closure such as Diwali, so bookings don't fail on the calendar.
+const inDays = n => {
+  for (let i = n; ; i++) {
+    const d = new Date(Date.now() + i * 86400000), iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    if (i < 1 || !db.prepare('SELECT 1 FROM closures WHERE ? BETWEEN start_date AND end_date').get(iso)) return iso;
+  }
+};
 const when = inDays(3);
 
 let server, base, flavour, plainFlavour, fondant, topper, atOrder, product, raviId;
@@ -67,7 +73,7 @@ before(async () => {
   product = db.prepare("SELECT id, name, price FROM products WHERE active = 1 AND price > 0 AND kind = 'standard' AND track_stock = 1 LIMIT 1").get();
   raviId = db.prepare("SELECT id FROM users WHERE name = 'Ravi'").get().id;
   const owner = await as(OWNER);
-  for (const [name, roles, pin] of [['Sunil', ['supervisor'], SUNIL], ['Farah', ['finance'], FARAH], ['Prem', ['production_manager'], PREM], ['Parvati', ['purchase_manager'], PARVATI], ['Mani', ['live_kitchen'], MANI]]) {
+  for (const [name, roles, pin] of [['Sunil', ['supervisor'], SUNIL], ['Farah', ['finance'], FARAH], ['Prem', ['production_manager'], PREM], ['Parvati', ['purchase_manager'], PARVATI], ['Mani', ['live_kitchen'], MANI], ['Bina', ['biller', 'cashier'], BINA]]) {
     await owner.ok('POST', '/api/staff', { name, roles, pin, active: 1 });
   }
 });
@@ -325,7 +331,9 @@ test('R17b one cake can have several flavours, each with its own weight', async 
 test('R18 the kitchen deadline is 1 hour before delivery, and a typed one is ignored', async () => {
   const deadline = id => db.prepare('SELECT kitchen_by FROM orders WHERE id = ?').get(id).kitchen_by;
   assert.equal(deadline((await book({ kitchen_date: when, kitchen_time: '09:00' })).id), `${when} 16:00`);
-  assert.equal(deadline((await book({ time: '00:30' })).id), `${inDays(2)} 23:30`);
+  const dayBefore = new Date(`${when}T00:00:00Z`.replace(' ', 'T'));
+  dayBefore.setUTCDate(dayBefore.getUTCDate() - 1);
+  assert.equal(deadline((await book({ time: '00:30' })).id), `${dayBefore.toISOString().slice(0, 10)} 23:30`);
 });
 test('R19 delivery needs an address; the kitchen never sees phones, the address or prices', async () => {
   assert.equal((await (await as(RAVI)).call('POST', '/api/cake-orders', cake({ fulfillment: 'delivery' }))).status, 400);
@@ -374,7 +382,7 @@ test('R25 a cake is not prepared without being started and without its photo', a
 });
 test('R25 a manager cannot skip the photo by marking a cake ready', async () => {
   const id = await confirmed();
-  assert.equal((await (await as(OWNER)).call('PATCH', `/api/orders/${id}`, { status: 'ready' })).status, 400);
+  assert.equal((await (await as(MEERA)).call('PATCH', `/api/orders/${id}`, { status: 'ready' })).status, 400);
 });
 test('R25 the photo can go into the cake album with a category and minimum order', async () => {
   const id = await confirmed();
@@ -1650,4 +1658,89 @@ test('R81 the Pax button has its own setting, and the time clock button goes wit
   assert.equal((await (await fetch(`${base}/api/auth/info`)).json()).time_clock, false);
   await owner.ok('PUT', '/api/settings', { feature_bill_extras: '0', feature_timeclock: '1' });
   assert.equal((await (await fetch(`${base}/api/auth/info`)).json()).time_clock, true);
+});
+
+test('R82 the owner sets things up and verifies, but records nothing', async () => {
+  const owner = await as(OWNER);
+  const line = { product_id: product.id, name: product.name, qty: 1, unit_price: product.price };
+  for (const [path, body] of [['/api/orders', { type: 'wholesale', items: [line] }], ['/api/orders', sale()], ['/api/cake-orders', {}], ['/api/tabs', { table: 'T1' }], ['/api/expenses', { amount: 1, category: 'x' }],
+    ['/api/drawer/open', { float: 1 }], ['/api/stock/bulk', { kind: 'baked', items: [] }], ['/api/kots/1/accept', {}], ['/api/customers', { name: 'Nope', phone: '9000000000' }], ['/api/day/start', { opening_float: 1 }], ['/api/gift-cards', {}], ['/api/indents', {}]]) {
+    const res = await owner.call('POST', path, body);
+    assert.equal(res.status, 403, path);
+    assert.equal(res.data.code, 'NO_ENTRY', path);
+  }
+  await owner.ok('PUT', '/api/settings', { feature_bundles: '1' });
+  await owner.ok('GET', '/api/orders');
+  await owner.ok('GET', '/api/report?kind=kot_time&range=today');
+  // Their PIN still approves at someone else's till.
+  const before = await (await as(RAVI)).call('POST', '/api/manager-check', { pin: OWNER });
+  assert.notEqual(before.status, 403);
+});
+
+test('R83 a biller who is also the cashier takes the order and collects it', async () => {
+  const bina = await as(BINA);
+  const est = await bina.ok('POST', '/api/orders', sale({ to_cashier: true }));
+  const bill = await bina.ok('POST', `/api/estimates/${est.id}/convert`, { payments: [{ method: 'cash', amount: est.total }] });
+  assert.equal(bill.taken_by === 'Bina' || bill.accepted_by === 'Bina', true);
+  assert.ok(bill.paid >= est.total - 0.009);
+  assert.equal((await (await as(RAVI)).call('POST', `/api/estimates/${(await (await as(RAVI)).ok('POST', '/api/orders', sale({ to_cashier: true }))).id}/convert`, { payments: [{ method: 'cash', amount: 1 }] })).status, 403, 'a biller alone still does not collect');
+});
+
+test('R84 a biller sees only what they brought in, today and this month', async () => {
+  const ravi = await as(RAVI), kavya = await as(KAVYA), farah = await as(FARAH);
+  const mine = () => ravi.ok('GET', '/api/my-business');
+  const start = await mine(), kavyaStart = await kavya.ok('GET', '/api/my-business');
+  const est = await ravi.ok('POST', '/api/orders', sale({ to_cashier: true }));
+  assert.deepEqual(await mine(), start, 'an estimate is not business yet');
+  const bill = await collectEstimate(est);
+  const after = await mine();
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 0.01, `${a} vs ${b}`);
+  near(after.day.total, start.day.total + bill.total);
+  near(after.month.total, start.month.total + bill.total);
+  assert.equal(after.day.bills, start.day.bills + 1);
+  assert.equal(after.month.bills, start.month.bills + 1);
+  assert.deepEqual(await kavya.ok('GET', '/api/my-business'), kavyaStart, 'the cashier who collected gets no credit');
+  const line = db.prepare('SELECT id FROM order_items WHERE order_id = ?').get(bill.id).id;
+  await farah.ok('POST', `/api/orders/${bill.id}/return`, { reason: 'Stale', items: [{ item_id: line, qty: 1 }], refund_method: 'cash' });
+  const back = await mine();
+  near(back.month.total, start.month.total);
+  assert.equal(back.month.bills, after.month.bills, 'a return is not another bill');
+});
+
+test('R85 the bake list is what the shops indented, with no custom cakes', async () => {
+  const meera = await as(SUNIL), prem = await as(PREM), ravi = await as(RAVI);
+  const home = (await meera.ok('GET', '/api/auth/me')).outlet.id;
+  const kitchen = db.prepare("SELECT id FROM outlets WHERE code = 'TK'").get().id;
+  db.prepare('UPDATE outlets SET supplied_by = ? WHERE id = ?').run(kitchen, home);
+  const slot = Number(db.prepare("INSERT INTO dispatch_slots (kitchen_id, name, cutoff_time, cutoff_days) VALUES (?, 'R85 run', '23:59', 0)").run(kitchen).lastInsertRowid);
+  const date = inDays(25);
+  await book({ date });                                                                  // a custom cake due that day
+  const preOrder = await ravi.ok('POST', '/api/orders', sale({ type: 'order', pickup_date: date, customer_id: Number(db.prepare("INSERT INTO customers (name, phone) VALUES ('R85 Guest', '9000000085')").run().lastInsertRowid) })); // a shop's pre-order that day
+  db.prepare("UPDATE orders SET status = 'open' WHERE id = ?").run(preOrder.id);   // an order waiting for its advance is not on any list
+  const list = async () => {
+    await prem.ok('POST', '/api/auth/outlet', { outlet_id: kitchen });
+    const d = await prem.ok('GET', `/api/production?date=${date}`);
+    await prem.ok('POST', '/api/auth/outlet', { outlet_id: home });
+    return d;
+  };
+  const before = await list();
+  assert.equal(before.cakes, undefined, 'no custom cakes');
+  assert.ok(!before.items.some(i => i.product_id === product.id && i.retail), 'a shop pre-order is not added on top');
+  const shopName = db.prepare('SELECT name FROM outlets WHERE id = ?').get(home).name;
+  assert.ok(before.no_indent.includes(shopName), 'names the shop that has not sent one');
+
+  const draft = await meera.ok('POST', '/api/indents', { date, slot_id: slot, submit: false, items: [{ product_id: product.id, qty: 7 }] });
+  assert.ok(!(await list()).items.some(i => i.product_id === product.id && i.indents), 'a draft does not count');
+  await meera.ok('PUT', `/api/indents/${draft.id}`, { date, slot_id: slot, submit: true, items: [{ product_id: product.id, qty: 7 }] });
+  const after = await list(), row = after.items.find(i => i.product_id === product.id);
+  assert.deepEqual([row.indents, row.by_shop[home]], [7, 7]);
+  assert.equal(row.total, row.retail + row.wholesale + row.standing + row.indents);
+  assert.ok(after.shops.some(o => o.id === home));
+  assert.ok(!after.no_indent.includes(shopName));
+
+  db.prepare('UPDATE outlets SET supplied_by = NULL WHERE id = ?').run(home);
+  const alone = await prem.ok('GET', `/api/production?date=${date}`);
+  assert.ok(alone.items.some(i => i.product_id === product.id && i.retail >= 1), 'with no kitchen, its own pre-orders stay');
+  assert.equal(alone.supplies_shops, false);
+  db.prepare('UPDATE outlets SET supplied_by = ? WHERE id = ?').run(kitchen, home);
 });

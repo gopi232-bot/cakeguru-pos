@@ -93,7 +93,7 @@ const h = fn => (req, res) => {
 // Kitchen staff see only the cakes in the kitchen; the live kitchen only its KOTs (R79); dispatchers only the deliveries that are ready.
 const ROLE_PERMS = {
   // The admin sees the production module but changes nothing in it, apart from approving purchase orders (R57).
-  admin: ['admin', 'manage', 'wholesale', 'sell', 'kitchen', 'kot', 'dispatch', 'approve', 'oversee', 'back_view', 'po_approve'],
+  admin: ['admin', 'manage', 'wholesale', 'sell', 'kitchen', 'dispatch', 'approve', 'oversee', 'back_view', 'po_approve'],
   // One person doing the shop's and the back office's work, for bakeries that don't split it.
   manager: ['manage', 'wholesale', 'sell', 'kitchen', 'kot', 'dispatch', 'approve', 'oversee', 'back_view', 'finance', 'purchase', 'production', 'materials'],
   supervisor: ['sell', 'approve'],
@@ -325,6 +325,15 @@ const outletById = id => db.prepare('SELECT * FROM outlets WHERE id = ?').get(Nu
 const activeOutlet = id => { const o = id && outletById(id); return o?.active ? o.id : null; };
 const wholesaleOutlet = () => activeOutlet(getSettings().wholesale_outlet_id) || 1;
 
+// R82: someone who is only the admin sets things up and verifies; recording the day's work is for staff. The admin's PIN can still approve at someone else's till.
+const ENTRY_WRITES = /^\/(orders|cake-orders|cake-kitchen|tabs|held-carts|estimates|drawer|expenses|gift-cards|payments|payment-requests|due-bills|dispatch|kots|stock|kitchen\/send|indents|standing-orders|time-entries|time\/me|wholesale\/\d+\/(credits|payments|standing)|wholesale\/generate|day\/start|day\/eod\/(prepare|orders)|customers\/\d+\/(wallet|loyalty)|products\/\d+\/stock)(\/|$)/;
+function recordsData(req) {
+  const m = req.method, p = req.path, b = req.body || {};
+  if (m === 'GET' || /^\/orders\/\d+\/printed$/.test(p)) return false;
+  if (/^\/customers(\/\d+)?$/.test(p)) return b.type !== 'wholesale' && !Object.keys(ACCOUNT_FIELDS).some(k => k in b);
+  return ENTRY_WRITES.test(p);
+}
+
 // R79: the KOT reports the live kitchen sees. Neither carries a price.
 const KOT_REPORTS = ['kot_time', 'kot_slips'];
 const kotReport = req => KOT_REPORTS.includes(req.query.kind) && can(req.user, 'kot');
@@ -452,6 +461,7 @@ app.use('/api', (req, res, next) => {
   requestContext().ownShop = !can(u, 'back_view');
   // Everything is recorded under whoever is signed in; the client can't claim someone else.
   if (req.body && typeof req.body === 'object' && !Array.isArray(req.body) && req.method !== 'GET') req.body.taken_by = u.name;
+  if (rolesOf(u).join() === 'admin' && recordsData(req)) return res.status(403).json({ error: `${u.name} sets things up and checks the work. Staff record it.`, code: 'NO_ENTRY' });
   const perm = requiredPerm(req);
   // Kitchen staff and dispatchers get their own boards, not the orders, customers and money everyone else can read.
   if (perm === 'any' && !can(u, 'sell') && !can(u, 'wholesale') && !can(u, 'oversee') && !/^\/(auth\/|time\/me$|settings$|outlets$|day$)/.test(req.path)
@@ -2765,6 +2775,18 @@ app.get('/api/orders', h(req => {
 }));
 
 // Home screen: everything due on a date that isn't a walk-in sale.
+// R84: what this person brought in, for incentives. A return comes off the biller of the original bill, whoever handled it.
+app.get('/api/my-business', h(req => {
+  const day = today(), month = `${day.slice(0, 7)}-01`;
+  const r = db.prepare(`SELECT COALESCE(SUM(CASE WHEN date(o.created_at) = ? THEN o.total END), 0) AS day_total,
+      COUNT(CASE WHEN date(o.created_at) = ? AND o.return_of IS NULL THEN 1 END) AS day_bills,
+      COALESCE(SUM(o.total), 0) AS month_total, COUNT(CASE WHEN o.return_of IS NULL THEN 1 END) AS month_bills
+    FROM orders o LEFT JOIN orders src ON src.id = o.return_of
+    WHERE o.status NOT IN ('cancelled','quote') AND COALESCE(o.bill_kind, 'normal') != 'comp' AND date(o.created_at) BETWEEN ? AND ?
+      AND COALESCE(src.order_taken_by, src.taken_by, o.order_taken_by, o.taken_by) = ?`).get(day, day, month, day, req.user.name);
+  return { day: { total: round2(r.day_total), bills: r.day_bills }, month: { total: round2(r.month_total), bills: r.month_bills } };
+}));
+
 app.get('/api/today', h(req => {
   const date = isDate(req.query.date) ? req.query.date : today();
   const orders = db.prepare(`${orderListSql} WHERE o.pickup_date = ? AND o.type != 'sale' AND o.status NOT IN ('cancelled','quote') AND o.outlet_id = ?
@@ -5314,11 +5336,13 @@ function productionScope() {
 app.get('/api/production', h(req => {
   const date = isDate(req.query.date) ? req.query.date : today();
   const scope = productionScope();
-  const inScope = `o.outlet_id IN (${scope.join(',')})`;
+  const here = requestContext().outletId;
+  // R85: a shop's own orders reach the kitchen through its supervisor's indent, so they are not counted again here.
   const lines = db.prepare(`
     SELECT oi.product_id, oi.name, oi.qty, oi.details, o.type
     FROM order_items oi JOIN orders o ON o.id = oi.order_id
-    WHERE o.pickup_date = ? AND o.status NOT IN ('cancelled','quote') AND o.type IN ('order','wholesale') AND ${inScope}`).all(date);
+    WHERE o.pickup_date = ? AND o.status NOT IN ('cancelled','quote')
+      AND ((o.type = 'wholesale' AND o.outlet_id IN (${scope.join(',')})) OR (o.type = 'order' AND o.outlet_id = ?))`).all(date, here);
   const info = new Map(productRows().map(p => [p.id, p]));
   const lookup = id => info.get(id) || productById(id) || { category: 'Other', departments: [] };
 
@@ -5327,36 +5351,33 @@ app.get('/api/production', h(req => {
     const sized = lookup(pid).kind === 'sized', key = sized ? `${pid}|${name}` : pid;   // R78: each size on its own row
     if (!map.has(key)) {
       const p = lookup(pid);
-      map.set(key, { product_id: pid, name: sized ? name : p.name || name, category: p.category, departments: p.departments, retail: 0, wholesale: 0, standing: 0, indents: 0 });
+      map.set(key, { product_id: pid, name: sized ? name : p.name || name, category: p.category, departments: p.departments, retail: 0, wholesale: 0, standing: 0, indents: 0, by_shop: {} });
     }
     map.get(key)[kind] += qty;
+    return map.get(key);
   };
-  // Bundles count as their components; custom cakes are listed separately below.
+  // Bundles count as their components. Custom cakes are the icing team's (R85).
   for (const l of lines) {
     const kind = l.type === 'wholesale' ? 'wholesale' : 'retail';
     for (const c of componentLines([l])) add(c.product_id, c.name, kind, c.qty);
   }
   const standing = scope.includes(wholesaleOutlet()) ? pendingStanding(date) : [];
   for (const s of standing) add(s.product_id, s.product_name, 'standing', s.qty);
-  // Outlet indents due from this kitchen on the date (submitted or later).
-  const indented = db.prepare(`SELECT ii.product_id, p.name, SUM(ii.qty_requested) AS qty FROM indent_items ii JOIN indents i ON i.id = ii.indent_id
-    JOIN products p ON p.id = ii.product_id WHERE i.kitchen_id = ? AND i.date = ? AND i.status IN ('submitted','dispatched','received') GROUP BY ii.product_id`).all(requestContext().outletId, date);
-  for (const r of indented) add(r.product_id, r.name, 'indents', r.qty);
+  // What each shop's supervisor has sent for the date. A draft is not sent yet.
+  const indented = db.prepare(`SELECT i.outlet_id, ii.product_id, p.name, SUM(ii.qty_requested) AS qty FROM indent_items ii JOIN indents i ON i.id = ii.indent_id
+    JOIN products p ON p.id = ii.product_id WHERE i.kitchen_id = ? AND i.date = ? AND i.status IN ('submitted','dispatched','received') GROUP BY i.outlet_id, ii.product_id`).all(here, date);
+  for (const r of indented) {
+    const row = add(r.product_id, r.name, 'indents', r.qty);
+    row.by_shop[r.outlet_id] = (row.by_shop[r.outlet_id] || 0) + r.qty;
+  }
+  const supplied = db.prepare('SELECT id, name FROM outlets WHERE supplied_by = ? AND active = 1 ORDER BY name').all(here);
+  const sent = new Set(indented.map(r => r.outlet_id));
 
   const items = [...map.values()].map(i => ({ ...i, total: i.retail + i.wholesale + i.standing + i.indents }))
     .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
 
-  const tplDept = new Map(db.prepare('SELECT id, department_id FROM cake_templates').all().map(t => [t.id, t.department_id]));
-  const cakes = db.prepare(`SELECT oi.*, o.pickup_window, o.fulfillment, o.status, o.taken_by, c.name AS customer_name
-    FROM order_items oi JOIN orders o ON o.id = oi.order_id LEFT JOIN customers c ON c.id = o.customer_id
-    WHERE oi.details IS NOT NULL AND o.pickup_date = ? AND o.status NOT IN ('cancelled','quote') AND ${inScope}
-    ORDER BY COALESCE(o.pickup_window, '99'), o.id`).all(date)
-    .map(i => ({ ...i, details: JSON.parse(i.details) }))
-    .filter(i => i.details.kind === 'cake')
-    .map(i => ({ ...i, department_id: tplDept.get(i.details.template_id) ?? null }));
-
   const departments = db.prepare('SELECT * FROM departments ORDER BY sort, name').all();
-  return { date, items, cakes, departments, standing_pending: standing.length, indents: indented.length > 0, outlets: scope.length };
+  return { date, items, departments, standing_pending: standing.length, supplies_shops: supplied.length > 0, shops: supplied.filter(o => sent.has(o.id)), no_indent: supplied.filter(o => !sent.has(o.id)).map(o => o.name) };
 }));
 
 // Sponge layers to bake (flavour × size) and fillings to make, from every custom cake due on a date.

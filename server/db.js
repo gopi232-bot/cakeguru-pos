@@ -612,7 +612,7 @@ if (db.prepare('SELECT COUNT(*) AS n FROM wholesale_menus').get().n === 0) {
 if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n === 0) {
   tx(() => {
     const legacy = db.prepare("SELECT value FROM settings WHERE key = 'manager_pin_hash'").get()?.value || hashPin('1234');
-    db.prepare("INSERT INTO users (name, roles, legacy_pin_hash) VALUES ('Owner', 'admin,wholesale', ?)").run(legacy);
+    db.prepare("INSERT INTO users (name, roles, legacy_pin_hash) VALUES ('Owner', 'admin', ?)").run(legacy);
     if (isEmpty) {
       const add = db.prepare('INSERT INTO users (name, roles, pin_key) VALUES (?, ?, ?)');
       add.run('Meera', 'manager,biller', pinKey('2222'));

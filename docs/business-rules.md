@@ -76,7 +76,7 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 - R37 **(you said, 2 Nov 2026)** KOTs reach the kitchen in every way a bakery wants: printed at the cashier desk with the invoice (Settings), always on the kitchen's KOTs screen, and on a kitchen section's own network printer if it has one. Cancelling a paid bill the kitchen has needs a supervisor and sends a cancel KOT. Tables keep their KOTs round by round, with the bill at the end.
 - R79 **(you said, 4 Nov 2026)** The live kitchen has its own role and works its KOTs. It signs in to the POS with a PIN and sees only the KOTs screen and KOT reports. It has no other powers.
   - A KOT goes New, then Accepted, then Finished. The live kitchen taps **Accept** when it starts and **Finished** when the food leaves the counter. A KOT must be accepted before it can be finished. A cancel KOT only needs **Seen**.
-  - Billers, supervisors and others at the till can still see the KOTs screen and where each KOT has got to, but they have no buttons on it and are not asked for an approval. The icing team works cakes and does not act on KOTs. The owner and a manager can act on KOTs as well.
+  - Billers, supervisors and others at the till can still see the KOTs screen and where each KOT has got to, but they have no buttons on it and are not asked for an approval. The icing team works cakes and does not act on KOTs. A manager can act on KOTs as well.
   - Finished stays finished: there is no Undo, because the role is only to accept and finish.
   - KOT reports are KOT process time and Cancel KOTs, for the shop the person works at. They show no prices or money. "Items cancelled after KOT" shows prices, so it stays with the back office.
   - At a small shop, the same person can hold this role and another (R1).
@@ -165,6 +165,20 @@ These apply as `docs/multi-site-sync-plan.md` is built. Until then the app works
 - R60 **(you said, 2 Nov 2026)** Dine-in tables, bundles and the time clock stay. Each bakery switches them on or off in Settings.
 - R81 **(you said, 4 Nov 2026)** The owner does not want the Pax · waiter · tip · online button or the Clock in / out button at the counter. The first is off for every bakery unless turned on under Settings, Features for this bakery. The time clock is switched off in the demo with its existing setting (R60), and is to be switched off at Cake Guru's live till when it moves to the new code.
   - While the first is off, a sale cannot be marked as a Swiggy, Zomato or other online order, and tips, guest counts and waiters are not recorded. Their reports stay, and show nothing new.
+- R82 **(you said, 4 Nov 2026)** The owner or admin configures the outlets and every other setting, but does not record sales or enter any data. They verify only when necessary: approving at someone else's till with their PIN, the purchasing decisions in R57, and approving or rejecting a day close.
+  - Someone who holds only the Admin role can change the menu, prices, discount codes, staff, outlets, devices and settings, and can see everything. They cannot record bills, orders, payments, drawer moves, expenses, stock, KOTs, cake work, deliveries, wholesale work, Start of Day or the preparing of End of Day.
+  - Finance is handled by the finance person only, not the owner.
+  - A person given another role as well as Admin (R1) can do that role's work.
+- R83 **(you said, 4 Nov 2026)** Outlets normally have a separate cashier. At an outlet with only a biller, that person is given both the Biller and Cashier roles, so they take orders and collect payment themselves. Elsewhere the two stay different people (R2).
+- R84 **(you said, 5 Nov 2026)** Each biller sees their own business on the home screen, in one tile: today and this month. It shows what they contributed, not the shop's business, so an incentive can be worked out if required.
+  - It counts the bills and orders they took, at the bill total including GST and delivery. An estimate counts once the cashier has made it a bill. A cake order counts once its advance is paid, and at its final value after Settlement.
+  - Complimentary and cancelled bills do not count. A return comes off the biller of the original bill, in the month of the return.
+  - The Staff sales report still includes complimentary bills and puts a return against the person who handled it, so the two can differ.
+  - No incentive is worked out by the app.
+- R85 **(you said, 5 Nov 2026)** The bake list shows what the shops' supervisors have indented for the day, and production bakes to that. Custom cakes and decoration are the icing team's, so they are not on the bake list: no custom cakes, deco tickets or cake layers there. The icing team works them on the Cake kitchen screen (R25).
+  - Each shop that sent an indent has its own column, then the total to bake. A draft indent does not count until it is sent. The screen names any shop that has not sent one for the day.
+  - A shop's pre-orders are not added on top, because the supervisor includes them in the indent.
+  - Wholesale and standing orders stay on the list, because no supervisor indents for them. A bakery with no central kitchen has no indents, so its own pre-orders stay on its list.
 
 ---
 
@@ -300,6 +314,11 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
 - 4 Nov 2026: owner approved `docs/multi-site-sync-plan.md` and its six decisions (R70–R75), with the words in R69. Each site runs on its own computer, as seen on Petpooja at Cake Guru's two branches, with one cloud copy per bakery. This replaces the earlier "one server" rule for hosting. Still one codebase, one product, and no PostgreSQL. Nothing is built yet.
 - 4 Nov 2026: owner asked for paging at ten rows, Print / PDF, CSV and column filters on every table (R76). Built once in `public/tables.js`, not screen by screen.
 - 4 Nov 2026: owner overruled the "download reports" right: everyone who can see a table can export it as PDF or CSV (R76). The right is removed from the staff screen. This also ends the earlier choice that the cashier's reports were view only: a cashier, the cake kitchen and every other role can now export what they can see.
+- 5 Nov 2026: owner said production does not deal with custom cakes or decoration, and bakes what the shops indent (R85). Choices made while building: one column per shop, wholesale and standing stay, pre-orders stay for a bakery with no central kitchen, cake layers came off with the rest.
+- 5 Nov 2026: fixed a blank screen after sign-in on the POS whenever the time clock is off (R81). It showed on the demo and the live till from the night of 4 Nov.
+- 5 Nov 2026: owner asked for each biller's own business, today and this month, in one home screen tile (R84). Choices made while building: the bill total including GST, no complimentary bills, returns off the original biller.
+- 4 Nov 2026: owner set the live till's roles and said the owner only configures and verifies (R82), with a separate cashier except at biller-only outlets (R83). Choices made while building: a day close can still be approved by the owner; a retail customer's details count as data entry, a wholesale account as setup.
+- 4 Nov 2026: the live till started on the new code at 11:13 pm, through the desktop app's saved preview setting, before these steps were done. No orders changed. A backup was taken, then the roles were set the same night.
 - 4 Nov 2026: owner removed the Pax · waiter · tip · online and Clock in / out buttons (R81). Choice made while building: both can be turned back on in Settings, for other bakeries.
 - 4 Nov 2026: owner asked for an advance receipt in place of the invoice-style print on an order with an advance (R80). Choice made while building: an order that has been settled keeps its existing print, and an order with no money paid keeps the advance payment slip (R12).
 - 4 Nov 2026: owner asked for a live kitchen user who only sees KOTs and related reports, and only accepts and finishes KOTs (R79). Choices made while building: an Accept step before Finished, no Undo, billers see KOTs with no buttons, a new priceless Cancel KOTs report.

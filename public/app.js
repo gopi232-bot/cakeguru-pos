@@ -421,7 +421,7 @@ function paintUserBox() {
   $('#ub-lock').onclick = () => lockTill();
   paintOutletChip();
   $('#ub-pin').onclick = changeMyPin;
-  $('#ub-clock').onclick = myClock;
+  if (featureOn('timeclock')) $('#ub-clock').onclick = myClock;
 }
 function paintOutletChip() {
   if (!S.multi) return;
@@ -1833,7 +1833,8 @@ function refundOut(o, after) {
 }
 views.today = async main => {
   if (cashierOnly()) return cashierHome(main);
-  const d = await api(`/today?date=${todayState.date}`);
+  // R84: a biller's own business, not the shop's.
+  const [d, mine] = await Promise.all([api(`/today?date=${todayState.date}`), has('bill.sale') || has('bill.orders') ? api('/my-business').catch(() => null) : null]);
   const counts = { all: d.orders.length, open: 0, ready: 0, fulfilled: 0 };
   d.orders.forEach(o => counts[o.status]++);
   const dueTotal = d.orders.filter(o => o.status !== 'fulfilled').reduce((s, o) => s + Math.max(0, balanceOf(o)), 0);
@@ -1855,6 +1856,9 @@ views.today = async main => {
       <a class="btn primary" href="#/pos">+ New sale / order</a>
     </div>
     ${isToday ? '<div class="drawer-bar card" id="drawer-bar"></div><div class="spacer"></div><div id="online-bar"></div>' : ''}
+    ${mine ? `<div class="card my-biz"><strong class="my-biz-title">🏆 My business</strong>
+      <div class="kpi"><div class="v">${money(mine.day.total)}</div><div class="l">Today · ${mine.day.bills} bill${mine.day.bills === 1 ? '' : 's'}</div></div>
+      <div class="kpi"><div class="v">${money(mine.month.total)}</div><div class="l">This month · ${mine.month.bills} bill${mine.month.bills === 1 ? '' : 's'}</div></div></div><div class="spacer"></div>` : ''}
     <div class="grid g4">
       <div class="card kpi"><div class="v">${counts.open}</div><div class="l">Still to prepare</div></div>
       <div class="card kpi"><div class="v">${counts.ready}</div><div class="l">Ready, waiting for pickup</div></div>
@@ -2909,58 +2913,43 @@ views.orders = async main => {
 let prodDate = addDays(todayStr(), 1);
 let prodDept = 'all';   // 'all' | department id | 'none'
 views.production = async main => {
-  const [d, lr] = await Promise.all([api(`/production?date=${prodDate}`), api(`/layer-report?date=${prodDate}`)]);
-  // Each department's slice of the day: its products, plus the custom cakes its templates make.
-  const sliceFor = key => ({
-    items: d.items.filter(i => key === 'all' || (key === 'none' ? !i.departments.length : i.departments.includes(key))),
-    cakes: d.cakes.filter(c => key === 'all' || (key === 'none' ? !c.department_id : c.department_id === key)),
-  });
-  const tabs = [{ key: 'all', name: 'All' }, ...d.departments.map(x => ({ key: x.id, name: x.name }))];
-  if (d.items.some(i => !i.departments.length) || d.cakes.some(c => !c.department_id)) tabs.push({ key: 'none', name: 'No department' });
+  const d = await api(`/production?date=${prodDate}`);
+  // R85: what the shops indented, by department. Custom cakes and decoration are the icing team's, on the Cake kitchen screen.
+  const sliceFor = key => d.items.filter(i => key === 'all' || (key === 'none' ? !i.departments.length : i.departments.includes(key)));
+  const allTabs = [{ key: 'all', name: 'All' }, ...d.departments.map(x => ({ key: x.id, name: x.name }))];
+  if (d.items.some(i => !i.departments.length)) allTabs.push({ key: 'none', name: 'No department' });
+  const counts = new Map(allTabs.map(t => [t.key, sliceFor(t.key).reduce((a, i) => a + i.total, 0)]));
+  const tabs = allTabs.filter(t => t.key === 'all' || counts.get(t.key) > 0);
   if (!tabs.some(t => t.key === prodDept)) prodDept = 'all';
-  const counts = new Map(tabs.map(t => { const s = sliceFor(t.key); return [t.key, s.items.reduce((a, i) => a + i.total, 0) + s.cakes.reduce((a, c) => a + c.qty, 0)]; }));
-  const { items, cakes } = sliceFor(prodDept);
-  const showLayers = lr.layers.length && cakes.length;
+  const items = sliceFor(prodDept);
+  const shops = d.shops || [];   // a kitchen's shops that sent an indent for this day
+  const extras = [['retail', 'Orders'], ['wholesale', 'Wholesale'], ['standing', 'Standing']].filter(([k]) => d.items.some(i => i[k]));
 
   const itemsTable = (list, printable) => {
     const byCat = {};
     list.forEach(i => (byCat[i.category] ||= []).push(i));
-    const ind = !!d.indents;
-    return `<table class="${printable ? 'doc-items' : ''}"><thead><tr><th>Item</th><th class="num">Retail</th><th class="num">Wholesale</th><th class="num">Standing</th>${ind ? '<th class="num">Indents</th>' : ''}<th class="num">Total</th>${printable ? '<th style="width:60px">Done</th>' : ''}</tr></thead><tbody>
-      ${Object.entries(byCat).map(([cat, rows]) => `<tr class="cat-row"><td colspan="${(printable ? 6 : 5) + (ind ? 1 : 0)}">${esc(cat)}</td></tr>` + rows.map(i => `<tr><td>${esc(i.name)}</td>
-        <td class="num">${i.retail || ''}</td><td class="num">${i.wholesale || ''}</td><td class="num">${i.standing || ''}</td>${ind ? `<td class="num">${i.indents || ''}</td>` : ''}<td class="num"><strong>${i.total}</strong></td>
+    const cols = 2 + shops.length + extras.length + (printable ? 1 : 0);
+    return `<table class="${printable ? 'doc-items' : ''}"><thead><tr><th>Item</th>${shops.map(o => `<th class="num">${esc(o.name)}</th>`).join('')}${extras.map(([, l]) => `<th class="num">${l}</th>`).join('')}<th class="num">To bake</th>${printable ? '<th style="width:60px">Done</th>' : ''}</tr></thead><tbody>
+      ${Object.entries(byCat).map(([cat, rows]) => `<tr class="cat-row"><td colspan="${cols}">${esc(cat)}</td></tr>` + rows.map(i => `<tr><td>${esc(i.name)}</td>
+        ${shops.map(o => `<td class="num">${i.by_shop?.[o.id] || ''}</td>`).join('')}${extras.map(([k]) => `<td class="num">${i[k] || ''}</td>`).join('')}<td class="num"><strong>${i.total}</strong></td>
         ${printable ? '<td><span class="box"></span></td>' : ''}</tr>`).join('')).join('')}</tbody></table>`;
   };
-  const cakesTable = list => `<table class="doc-items"><tbody>${list.map(c => `<tr><td style="width:110px">#${c.order_id}<div class="spec">${esc(c.pickup_window || 'Any time')}</div></td>
-    <td>${c.qty > 1 ? `${c.qty} × ` : ''}<strong>${esc(c.name)}</strong><div class="spec">${esc(cakeSpecLines(c.details).map(([k, v]) => `${k}: ${v}`).join(' · '))}</div></td></tr>`).join('')}</tbody></table>`;
-  const sheet = (title, s) => `<div class="doc page"><div class="doc-head"><div class="doc-title">${esc(title)}</div><div class="doc-meta"><strong>${esc(fmtDate(prodDate))}</strong></div></div>
-    ${s.items.length ? itemsTable(s.items, true) : ''}
-    ${s.cakes.length ? `<div class="doc-title" style="margin-top:16px;font-size:15px">CUSTOM CAKES (${s.cakes.length})</div>${cakesTable(s.cakes)}` : ''}</div>`;
+  const sheet = (title, list) => `<div class="doc page"><div class="doc-head"><div class="doc-title">${esc(title)}</div><div class="doc-meta"><strong>${esc(fmtDate(prodDate))}</strong></div></div>
+    ${itemsTable(list, true)}</div>`;
 
   main.innerHTML = `
     <div class="toolbar"><h1>Production · ${esc(fmtDate(prodDate))}</h1>
       <button class="btn" data-day="-1">‹</button><input type="date" id="pr-date" value="${prodDate}"><button class="btn" data-day="1">›</button>
       <button class="btn" id="pr-print">🖨 Print ${prodDept === 'all' ? 'bake list' : 'this list'}</button>
       <button class="btn" id="pr-bydept">🗂 Print by department</button>
-      ${can('production') ? '<button class="btn" id="pr-bake">➕ Add baked stock</button>' : ''}
-      ${cakes.length ? '<button class="btn" id="pr-deco">🎂 Deco tickets</button>' : ''}
-      ${showLayers ? '<button class="btn" id="pr-layers">🧁 Layer report</button>' : ''}</div>
+      ${can('production') ? '<button class="btn" id="pr-bake">➕ Add baked stock</button>' : ''}</div>
     ${d.standing_pending ? `<div class="card notice">🚚 ${d.standing_pending} standing wholesale lines for this day aren't orders yet — they're included below as “standing”.
       <button class="btn sm" id="pr-gen">Generate wholesale orders</button></div><div class="spacer"></div>` : ''}
     <div class="tabs" id="pr-tabs">${tabs.map(t => `<button class="tab ${t.key === prodDept ? 'active' : ''}" data-dept="${t.key}">${esc(t.name)} <span class="muted small">${counts.get(t.key) || 0}</span></button>`).join('')}</div>
     <div class="spacer"></div>
-    <div class="grid g2">
-      <div class="card"><h2>What to bake</h2>${items.length ? itemsTable(items) : '<div class="empty">Nothing pre-ordered for this list.</div>'}
-        <p class="small muted">Bundles are counted as the items inside them.</p></div>
-      <div class="card"><h2>Custom cakes (${cakes.length})</h2>${cakes.length ? cakes.map(c => `
-        <div class="cake-ticket click" data-oid="${c.order_id}">
-          <div class="row"><strong class="grow">${c.qty > 1 ? `${c.qty} × ` : ''}${esc(c.name)}</strong>${badge(c.status)}</div>
-          <div class="small muted">#${c.order_id} · ${esc(c.customer_name || '')} · ${esc(c.pickup_window || 'Any time')} · ${c.fulfillment === 'delivery' ? '🚚' : '🛍'}</div>
-          ${cakeSpecLines(c.details).map(([k, v]) => `<div class="small"><span class="muted">${esc(k)}:</span> ${esc(v)}</div>`).join('')}
-          ${voicePlayers(c.details)}
-        </div>`).join('<div class="spacer"></div>') : '<div class="empty">No custom cakes for this list.</div>'}</div>
-    </div>
-    ${showLayers ? `<div class="spacer"></div><div class="card"><h2>Cake layers to bake · ${lr.cakes} cake${lr.cakes === 1 ? '' : 's'}</h2>${layerReportHtml(lr)}</div>` : ''}`;
+    ${d.no_indent?.length ? `<div class="card notice">🚛 No indent yet from ${esc(d.no_indent.join(', '))} for this day.</div><div class="spacer"></div>` : ''}
+    <div class="card"><h2>What to bake</h2>${items.length ? itemsTable(items) : `<div class="empty">${d.supplies_shops ? 'Nothing indented for this list yet.' : 'Nothing pre-ordered for this list.'}</div>`}
+      ${extras.length ? '<p class="small muted">Bundles are counted as the items inside them.</p>' : ''}</div>`;
 
   const go = () => views.production(main);
   main.onclick = async e => {
@@ -2968,28 +2957,20 @@ views.production = async main => {
     if (b) { prodDate = addDays(prodDate, Number(b.dataset.day)); return go(); }
     const t = e.target.closest('[data-dept]');
     if (t) { prodDept = ['all', 'none'].includes(t.dataset.dept) ? t.dataset.dept : Number(t.dataset.dept); return go(); }
-    const ct = !e.target.closest('.voice-note') && e.target.closest('[data-oid]');   // playing a voice note doesn't open the order
-    if (ct && can(['sell', 'oversee'])) openOrder(Number(ct.dataset.oid), go);   // production and purchasing don't read the shop's bills
   };
   $('#pr-date').onchange = e => { prodDate = e.target.value || todayStr(); go(); };
   $('#pr-gen')?.addEventListener('click', async () => {
     try { const r = await api('/wholesale/generate', { method: 'POST', body: { date: prodDate } }); toast(`${r.created} wholesale orders created`); go(); } catch (er) { fail(er); }
   });
-  $('#pr-deco')?.addEventListener('click', () => printOrders([...new Set(cakes.map(c => c.order_id))], 'deco'));
-  $('#pr-layers')?.addEventListener('click', () => printHtml(`<div class="doc page"><div class="doc-title">CAKE LAYERS · ${esc(fmtDate(prodDate))}</div>
-    <p>${lr.cakes} custom cake${lr.cakes === 1 ? '' : 's'} due</p>${layerReportHtml(lr)}</div>`));
   $('#pr-print').onclick = () => {
     const name = tabs.find(x => x.key === prodDept)?.name;
-    printHtml(sheet(prodDept === 'all' ? 'BAKE LIST' : name.toUpperCase(), { items, cakes }));
+    if (!items.length) return toast('Nothing to bake on this list', true);
+    printHtml(sheet(prodDept === 'all' ? 'BAKE LIST' : name.toUpperCase(), items));
   };
-  // One page per department that has work today; the decorators' page also gets the layer report.
+  // One page per department that has work today.
   $('#pr-bake')?.addEventListener('click', () => bakeDialog(() => views.production(main)));
   $('#pr-bydept').onclick = () => {
-    const pages = tabs.filter(x => x.key !== 'all').map(x => {
-      const s = sliceFor(x.key);
-      if (!s.items.length && !s.cakes.length) return '';
-      return sheet(x.name.toUpperCase(), s).replace(/<\/div>$/, s.cakes.length && lr.layers.length ? `<div class="doc-title" style="margin-top:16px;font-size:15px">CAKE LAYERS</div>${layerReportHtml(lr)}</div>` : '</div>');
-    }).filter(Boolean);
+    const pages = tabs.filter(x => x.key !== 'all').map(x => sheet(x.name.toUpperCase(), sliceFor(x.key)));
     if (!pages.length) return toast('Nothing to make on this day', true);
     printHtml(pages.join(''));
   };

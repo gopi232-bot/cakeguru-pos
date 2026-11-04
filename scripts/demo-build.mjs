@@ -159,6 +159,7 @@ db.exec('COMMIT');
 
 // One login per role in docs/business-rules.md: Meera is the shop's supervisor; the back office works from the kitchen.
 db.prepare("UPDATE users SET roles = 'supervisor' WHERE name = 'Meera'").run();
+db.prepare("UPDATE users SET roles = 'admin' WHERE name = 'Owner'").run();
 const addStaff = db.prepare('INSERT INTO users (name, roles, pin_key, home_outlet) VALUES (?, ?, ?, ?)');
 addStaff.run('Farah', 'finance', pinKey('7001'), null);
 addStaff.run('Prem', 'production_manager', pinKey('7002'), kitchenId);

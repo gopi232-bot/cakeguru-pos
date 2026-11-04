@@ -22,6 +22,7 @@ test('Z report shows advances apart from sales and still counts their cash in th
       const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
       const data = await r.json(); assert.ok(r.ok, JSON.stringify(data)); return data;
     };
+    db.prepare("UPDATE users SET roles = 'admin,wholesale' WHERE name = 'Owner'").run();   // R82: only the admin alone is kept from recording
     await call('POST', '/api/auth/pin', { pin: '1234' });
     await call('POST', '/api/day/start', { opening_float: 500 });
     const drawer = (await call('GET', '/api/drawer')).open;

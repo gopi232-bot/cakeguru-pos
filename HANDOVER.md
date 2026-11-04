@@ -190,7 +190,7 @@ The full table is in `docs/business-rules.md` Part 1. In short:
 
 **The menu format:** `server/assets/menu-upload-format.xlsx` is saved by real Excel so that it keeps its drop-downs and Check column. The upload reads the first sheet by its column headings (`MENU_SHEET` in `server/index.js`). Change both together.
 
-**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v51-fewer-options` now, so use `cg-v52-short-name` next.
+**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v53-bake-from-indents` now, so use `cg-v54-short-name` next.
 
 ## 8. How a change gets finished
 
@@ -260,12 +260,10 @@ Do not rename these unless asked. Renaming database values would break existing 
 
 **Live till (:3000)**
 - It was not answering on 3 Nov. This work did not stop it. The owner should check it.
-- **It has never run the new workflow code.** Do not move it across without these steps, all with the owner:
-  1. Back up the live database.
-  2. Remove the manager role from the owner if they hold it. Otherwise R57 (view-only admin) won't apply to them.
-  3. Assign supervisor, finance, production manager and purchase manager under Staff, with dashboard sign-ins for the back office. Nothing reassigns staff automatically, so people lose abilities until this is done. Without a finance sign-in nobody can clear due bills. Without a purchase manager nobody can raise purchase orders.
-  4. Decide how each kitchen section receives KOTs (R37).
-  5. Tell staff: walk-in bills are now estimates, so the kitchen gets nothing until the cashier collects. Bills already waiting at the cashier from before the upgrade collect the old way.
+- **It runs the new workflow code since 4 Nov 2026.** The roles are set: Owner is Admin only (R82), Supervisor is Supervisor, Purchase manager is Purchase manager, biller1 is Biller.
+- Still for the owner, on the Staff screen: add a cashier, a finance person, a production manager and a live kitchen person, with their own PINs and passwords, and give the purchase manager a dashboard password. Then finish End of Day for 28 Oct, which is still open.
+- Tell staff: walk-in bills are now estimates, so the kitchen gets nothing until the cashier collects.
+- It runs from the desktop app's preview (`cake-guru-pos` in `.claude/launch.json`), so it stops when the app closes. It needs its own way to start before real use.
 
 **Demo (:3300)**
 - Running on 3 Nov, with the owner's test data.

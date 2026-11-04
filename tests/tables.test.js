@@ -85,3 +85,14 @@ test('R81 the Pax button only shows when a bakery has turned it on', () => {
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.match(app, /S\.settings\.feature_bill_extras === '1' \? `<button[^`]*data-act="extras"/);
 });
+
+test('R81 with the time clock off, the side panel still opens the first screen', () => {
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(app, /if \(featureOn\('timeclock'\)\) \$\('#ub-clock'\)\.onclick = myClock;/);
+});
+
+test('R85 the bake list screen has no custom cakes, deco tickets or layers', () => {
+  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const screen = app.slice(app.indexOf('views.production = async'), app.indexOf('function layerReportHtml'));
+  for (const gone of ['Custom cakes (', 'pr-deco', 'pr-layers', 'cake-ticket', '/layer-report']) assert.ok(!screen.includes(gone), gone);
+});
