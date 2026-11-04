@@ -1,4 +1,5 @@
 // Wholesale portal — for a bakery's business customers. All rules are enforced by the server.
+import { initTables } from '/tables.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -219,5 +220,6 @@ async function route() {
     return await viewHome(app);
   } catch (e) { app.innerHTML = `<div class="spacer"></div><div class="card empty">${esc(e.message)}</div>`; }
 }
+initTables();   // R76
 window.addEventListener('hashchange', route);
 route();

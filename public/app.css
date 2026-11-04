@@ -153,8 +153,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
 
 /* ---------- POS ---------- */
-.pos { display: grid; grid-template-columns: 1fr 380px; gap: 18px; height: calc(100vh - 44px); }
-.pos-left { display: flex; flex-direction: column; min-height: 0; gap: 12px; }
+/* R77: the menu is on the left, the bill in the centre, the products on the right. */
+.pos { display: grid; grid-template-columns: minmax(400px, 1fr) minmax(340px, 1fr); gap: 18px; height: 100%; }
+.pos-products { display: flex; flex-direction: column; min-height: 0; gap: 12px; }
 .products-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); grid-auto-rows: max-content; gap: 10px; overflow: auto; padding-bottom: 10px; align-content: start; }
 .product-tile {
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 12px;
@@ -169,22 +170,39 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .product-tile.out { opacity: .55; }
 
 .cart { display: flex; flex-direction: column; min-height: 0; padding: 0; }
-.cart-head { padding: 14px 16px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; }
-.cart-lines { flex: 1; overflow: auto; padding: 4px 0; }
-.cart-line { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 9px 16px; border-bottom: 1px dashed var(--line); }
+.cart-head { padding: 10px 16px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; align-items: center; }
+.cart-head .seg button { padding: 7px 4px; font-size: .88rem; }
+.cart-head .row { gap: 6px; flex-wrap: nowrap; }
+.cart-head input, .cart-head select { min-width: 0; padding-top: 7px; padding-bottom: 7px; }
+.cart-lines { flex: 1; min-height: 0; overflow-y: scroll; padding: 4px 0; }
+.cart-lines::-webkit-scrollbar { width: 12px; }
+.cart-lines::-webkit-scrollbar-track { background: var(--bg); }
+.cart-lines::-webkit-scrollbar-thumb { background: var(--muted); border-radius: 6px; border: 2px solid var(--bg); }
+.ln-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.cart-line { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 6px 16px; border-bottom: 1px dashed var(--line); }
 .cart-line .nm { font-weight: 500; }
 .qty { display: flex; align-items: center; gap: 4px; }
 .qty button { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; font-weight: 700; }
 .qty span { min-width: 26px; text-align: center; font-variant-numeric: tabular-nums; }
-.cart-foot { border-top: 1px solid var(--line); padding: 14px 16px; display: grid; gap: 8px; }
+/* Buttons beside the totals, so the bill keeps its five or six rows on a short screen (R77). */
+.cart-foot { border-top: 1px solid var(--line); padding: 10px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; align-items: start; }
+.cart-foot > .row.small { gap: 6px; }
+.cart-foot > .row:last-child { grid-column: 1 / -1; flex-wrap: nowrap; gap: 6px; }
+.cart-foot > .row:last-child .btn { padding: 9px 10px; white-space: nowrap; }
+.cart-foot > .row:last-child .btn.big { padding: 9px 10px; min-width: 0; white-space: normal; font-size: 1rem; }
 .totals div { display: flex; justify-content: space-between; padding: 2px 0; }
 .totals .grand { font-size: 1.35rem; font-weight: 800; padding-top: 6px; border-top: 1px solid var(--line); margin-top: 4px; }
 
 @media (max-width: 1100px) {
   .pos { grid-template-columns: 1fr; height: auto; }
+  .pos { height: auto; }
+  .pos-products { order: -1; }
   .products-grid { max-height: 50vh; }
+  .cart-lines { flex: none; max-height: 340px; }
   .cart { max-height: none; }
 }
+
+@media (max-width: 600px) { .cart-foot { grid-template-columns: 1fr; } }
 
 /* ---------- Cake builder ---------- */
 .opt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
@@ -193,6 +211,14 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   display: flex; flex-direction: column; gap: 2px; text-align: left;
 }
 .opt.sel { border-color: var(--brand); background: var(--brand-soft); }
+/* R78: food type dot, and the name and price rows on the Add item form. */
+.ft-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: 1px; }
+.ft-veg { background: #1a8f3c; }
+.ft-nonveg { background: #c62828; }
+.ft-eggless { background: #e0a100; }
+.opt-rows { display: grid; gap: 6px; margin-top: 8px; }
+.opt-rows[hidden] { display: none; }
+.opt-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 6px; }
 .opt .p { font-size: .85rem; color: var(--muted); }
 .price-box { position: sticky; top: 0; }
 .price-box .line { display: flex; justify-content: space-between; padding: 4px 0; font-size: .92rem; }
@@ -655,3 +681,33 @@ tr.stats-row td { color: var(--muted); font-style: italic; }
 .await-acts { margin-top: auto; padding-top: 6px; gap: 6px; }
 @media (max-width: 1100px) { .await-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .await-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- R76: tools on every table (public/tables.js) ---------- */
+.tt-hide { display: none !important; }
+.tt-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; position: sticky; left: 0; font-size: .82rem; }
+.tt-bar[hidden], .tt-btn[hidden] { display: none; }
+.tt-top { justify-content: flex-end; padding: 6px 10px; }
+.tt-bottom { padding: 8px 10px; }
+.tt-btn { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 5px 10px; font: inherit; cursor: pointer; }
+.tt-btn:hover { border-color: var(--muted); }
+.tt-count { color: var(--muted); }
+.tt-note { color: var(--muted); font-size: .78rem; }
+.tt-link { border: none; background: none; color: var(--brand); padding: 0; font: inherit; cursor: pointer; text-decoration: underline; }
+.tt-pages { display: flex; gap: 4px; margin-left: auto; flex-wrap: wrap; }
+.tt-pages button { min-width: 32px; min-height: 32px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; font: inherit; cursor: pointer; }
+.tt-pages button.on { background: var(--brand); border-color: var(--brand); color: var(--brand-ink, #fff); font-weight: 700; }
+.tt-gap { align-self: center; color: var(--muted); padding: 0 2px; }
+.tt-f { border: none; background: none; color: var(--muted); cursor: pointer; padding: 0 3px; margin-left: 2px; font-size: .85rem; line-height: 1; }
+.tt-f:hover { color: var(--ink); }
+.tt-f.on { color: var(--brand-ink, #fff); background: var(--brand); border-radius: 4px; }
+.tt-pop { position: fixed; z-index: 100; width: 260px; max-width: calc(100vw - 16px); background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .25); padding: 10px; font-size: .86rem; }
+.tt-pop-h { font-weight: 700; margin-bottom: 6px; }
+.tt-q { width: 100%; box-sizing: border-box; margin-bottom: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+.tt-pop label { display: flex; gap: 6px; align-items: flex-start; padding: 3px 0; cursor: pointer; }
+.tt-pop label span { flex: 1; overflow-wrap: anywhere; }
+.tt-pop em { color: var(--muted); font-style: normal; font-size: .78rem; }
+.tt-all { border-bottom: 1px solid var(--line); margin-bottom: 4px; font-weight: 600; }
+.tt-list { max-height: 220px; overflow: auto; }
+.tt-pop-f { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+.tt-apply { border: 1px solid var(--brand); background: var(--brand); color: var(--brand-ink, #fff); border-radius: 8px; padding: 6px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+@media print { .tt-bar, .tt-f, .tt-pop { display: none !important; } }

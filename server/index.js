@@ -1,11 +1,11 @@
 import express from 'express';
 import { contextMiddleware,requestContext,runContext } from './platform/context.js';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { crc32, deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 import nodemailer from 'nodemailer';
 import QRCode from 'qrcode';
 import { backupFile, backupIfDue, backupNow, listBackups, status as backupStatus } from './backup.js';
@@ -127,7 +127,7 @@ const RIGHT_GROUPS = [
     ['cash.expense', 'Record expenses']]],
   ['Reports', [['rep.sales', 'Sales reports'], ['rep.items', 'Item reports'], ['rep.tax', 'Tax reports'], ['rep.customers', 'Customers & dues reports'],
     ['rep.control', 'Control reports'], ['rep.staff', 'Staff & kitchen reports'], ['rep.stock', 'Stock reports'], ['rep.inventory', 'Inventory and purchase reports'],
-    ['rep.online', 'Online orders, wallet and gift card reports'], ['rep.cash', 'Cashier reports (this shop, view only)'], ['rep.kitchen', 'Cake kitchen reports (no prices)'], ['rep.export', 'Download reports (Excel, CSV)']]],
+    ['rep.online', 'Online orders, wallet and gift card reports'], ['rep.cash', 'Cashier reports (this shop)'], ['rep.kitchen', 'Cake kitchen reports (no prices)']]],
   ['Products', [['prod.edit', 'Add and change products and prices']]],
   ['Inventory', [['inv.recipes', 'Raw materials and recipes'], ['inv.stock', 'Count stock, wastage, production and transfers'],
     ['inv.purchase', 'Purchases, suppliers and supplier payments'], ['inv.po_approve', 'Approve purchase orders']]],
@@ -149,7 +149,7 @@ const ROLE_RIGHTS = {
   wholesale: [], kitchen: ['rep.kitchen'], dispatcher: [],
   finance: [...groupKeys('Reports'), 'bill.return', 'bill.waive', 'bill.paymod', 'bill.reprint', 'inv.purchase'],
   production_manager: ['inv.recipes', 'inv.stock', 'rep.stock', 'rep.inventory'],
-  purchase_manager: ['inv.recipes', 'inv.stock', 'inv.purchase', 'rep.stock', 'rep.inventory'],
+  purchase_manager: ['inv.recipes', 'inv.stock', 'inv.purchase', 'rep.inventory'],
 };
 const roleRights = roles => new Set(roles.flatMap(r => ROLE_RIGHTS[r] || []));
 // Admins never record sales unless they were also given the Biller role on purpose.
@@ -170,7 +170,7 @@ const REPORT_GROUP = Object.fromEntries(Object.entries({
   control: ['cancelled', 'estimates', 'kot_cancels', 'reprints', 'drawers', 'audit', 'settlement', 'nc_items'],
   staff: ['staff', 'kitchen_time', 'pax', 'waiters', 'commission', 'tips', 'kot_time'], stock: ['wastage', 'stock', 'expiry'],
   inventory: ['inv_stock', 'inv_flow', 'inv_consumption', 'inv_order_use', 'inv_costing', 'inv_purchases', 'inv_returns', 'inv_supplier_pay', 'inv_dues',
-    'inv_transfers', 'inv_variance', 'inv_po', 'inv_manual', 'inv_wastage', 'inv_asof', 'ledger'],
+    'inv_transfers', 'inv_variance', 'inv_po', 'inv_no_po', 'inv_manual', 'inv_wastage', 'inv_asof', 'ledger'],
   online: ['online_orders', 'platforms', 'wallet', 'gift_cards'], cash: ['cash_dues', 'cash_payments', 'cash_day', 'cash_drawers'],
   kitchen: ['ck_orders', 'ck_flavours', 'ck_chefs', 'ck_delayed'],
 }).flatMap(([g, ks]) => ks.map(k => [k, g])));
@@ -205,7 +205,7 @@ function requiredRights(req) {
   else if (is('POST', /^\/orders\/\d+\/printed$/) && (db.prepare('SELECT bill_prints FROM orders WHERE id = ?').get(Number(p.split('/')[2]))?.bill_prints || 0) > 0) r.push('bill.reprint');
   else if (is('POST', /^\/drawer\/(open|move|close)$/)) r.push('drawer.use');
   else if (is('POST', /^\/day\/start$/)) r.push('day.start');
-  else if (is('GET', /^\/report(\.xlsx)?$/) && REPORT_GROUP[req.query.kind]) { r.push(`rep.${REPORT_GROUP[req.query.kind]}`); if (p.endsWith('.xlsx')) r.push('rep.export'); }
+  else if (is('GET', /^\/report(\.xlsx)?$/) && REPORT_GROUP[req.query.kind]) { r.push(`rep.${REPORT_GROUP[req.query.kind]}`); }
   else if (m !== 'GET' && /^\/(products|bundles)(\/\d+)?$/.test(p)) r.push('prod.edit');
   else if (is('POST', /^\/orders\/\d+\/return$/)) r.push('bill.return');
   else if (is('POST', /^\/orders\/\d+\/waive$/)) r.push('bill.waive');
@@ -214,7 +214,8 @@ function requiredRights(req) {
   else if (m !== 'GET' && /^\/expenses(\/\d+)?$/.test(p)) r.push('cash.expense');
   else if (m !== 'GET' && /^\/inv\/(materials|recipes)(\/|$)/.test(p)) r.push('inv.recipes');
   else if (m !== 'GET' && /^\/inv\/(stock|production|transfers)(\/|$)/.test(p)) r.push('inv.stock');
-  else if (is('POST', /^\/inv\/pos\/\d+\/approve$/)) r.push('inv.po_approve');
+  else if (is('POST', /^\/inv\/pos\/\d+\/approve$/) || is('POST', /^\/inv\/purchases\/\d+\/review$/) || is('POST', /^\/inv\/suppliers\/(\d+\/owner|confirm-all)$/) || is('POST', /^\/inv\/audits\/\d+\/(approve|send-back|reopen|relock)$/)) r.push('inv.po_approve');
+  else if (m !== 'GET' && /^\/inv\/audits(\/|$)/.test(p)) r.push('inv.stock');
   else if (m !== 'GET' && /^\/inv\/(suppliers|purchases|supplier-payments|pos)(\/|$)/.test(p)) r.push('inv.purchase');
   else if (is('POST', /^\/orders\/\d+\/refund-out$/)) r.push('bill.collect');
   else if (is('POST', /^\/cake-orders\/\d+\/settle$/) && b.refund_method) r.push('bill.collect');   // R24
@@ -331,7 +332,7 @@ function requiredPerm(req) {
   if (is('GET', /^\/dashboard$/)) return 'oversee';
   if (/^\/dispatch-slots(\/|$)/.test(p)) return m === 'GET' ? 'any' : 'manage';
   // Finished goods: the production manager fills indents and sends stock; the shop's supervisor asks and receives (R55, R58).
-  if (is('GET', /^\/kitchen\/indents$/) || is('GET', /^\/(production|layer-report)$/)) return 'back_view';
+  if (is('GET', /^\/kitchen\/indents$/) || is('GET', /^\/(production|layer-report)$/)) return can(req.user, 'production') ? 'production' : 'oversee';   // R68
   if (is('POST', /^\/indents\/\d+\/dispatch$/) || is('POST', /^\/kitchen\/send$/)) return 'production';
   if (/^\/(indents|kitchen)(\/|$)/.test(p)) return m === 'GET' ? 'sell' : 'approve';
   if (/^\/outlets(\/|$)/.test(p)) return /\/(menu|prices|copy-menu)$/.test(p) ? 'manage' : (m === 'GET' ? 'manage' : 'admin');
@@ -377,12 +378,14 @@ function requiredPerm(req) {
   if (/^\/orders\/\d+\/(audit|einvoice\.json)$/.test(p) || /^\/einvoice\.json$/.test(p) || is('PUT', /^\/orders\/\d+\/irn$/)) return 'manage';
   if (/^\/(expenses|gift-cards)(\/|$)/.test(p) || /^\/customers\/\d+\/wallet$/.test(p)) return 'sell';
   if (/^\/inv(\/|$)/.test(p)) {
+    if (is('GET', /^\/inv\/recipes$/)) return can(req.user, 'production') ? 'production' : 'oversee';   // R68
     if (m === 'GET') return 'back_view';
-    if (is('POST', /^\/inv\/pos\/\d+\/(approve|reject)$/)) return 'po_approve';   // R51, R57
+    if (is('POST', /^\/inv\/pos\/\d+\/(approve|reject)$/) || is('POST', /^\/inv\/purchases\/\d+\/review$/) || is('POST', /^\/inv\/suppliers\/(\d+\/owner|confirm-all)$/) || is('POST', /^\/inv\/audits\/\d+\/(approve|send-back|reopen|relock)$/)) return 'po_approve';   // R51, R57
+    if (/^\/inv\/audits(\/|$)/.test(p)) return 'materials';   // R66
     if (/^\/inv\/(recipes|production|indents)(\/|$)/.test(p)) return 'production';   // R53
     if (/^\/inv\/supplier-payments(\/|$)/.test(p)) return 'finance';
     if (/^\/inv\/stock(\/|$)/.test(p) || is('POST', /^\/inv\/transfers\/\d+\/receive$/)) return 'materials';
-    if (is('POST', /^\/inv\/purchases$/) && Number(b.paid?.amount) > 0) return 'finance';   // a purchase bill paid on the spot is a supplier payment
+    if (is('POST', /^\/inv\/purchases$/) && Number(b.paid?.amount) > 0) return db.prepare('SELECT is_local FROM suppliers WHERE id = ?').get(b.supplier_id)?.is_local ? 'purchase' : 'finance';   // a purchase bill paid on the spot is a supplier payment; a local market bill is bought for cash
     return 'purchase';                                                                 // R50, R52, R54
   }
   if (is('PATCH', /^\/orders\/\d+$/)) return 'sell';                     // cancelling also needs the bill.cancel right
@@ -727,6 +730,7 @@ function saveMenuRow(outletId, r) {
   const price = r.price === '' || r.price == null ? null : round2(r.price);
   const par = r.par === '' || r.par == null ? null : Math.max(0, round2(r.par));
   need(price == null || price >= 0, 'Prices cannot be negative');
+  need(price == null || db.prepare('SELECT kind FROM products WHERE id = ?').get(r.product_id)?.kind !== 'sized', "An item with variations takes its prices from the variations");
   // A row only exists when something differs from the defaults.
   if (active && price == null && par == null) db.prepare('DELETE FROM outlet_products WHERE outlet_id = ? AND product_id = ?').run(outletId, r.product_id);
   else db.prepare(`INSERT INTO outlet_products (outlet_id, product_id, active, price, par) VALUES (?, ?, ?, ?, ?)
@@ -1159,7 +1163,7 @@ app.put('/api/settings', h(req => {
 // ---------- Products ----------
 const productFields = ['name', 'category', 'price', 'wholesale_price', 'track_stock', 'stock', 'low_stock', 'active', 'lead_days',
   'wholesale_only', 'wholesale_min_qty', 'wholesale_increment', 'online_enabled', 'cost', 'gst_rate', 'hsn', 'shelf_life_days', 'by_weight',
-  'item_group', 'brand', 'tags', 'commission_pct', 'commission_amt'];
+  'item_group', 'brand', 'tags', 'commission_pct', 'commission_amt', 'food_type'];
 // GST slabs in India; NULL means "use the shop's default rate".
 const GST_RATES = [0, 0.25, 3, 5, 12, 18, 28, 40];
 function gstRateOrNull(v) {
@@ -1167,6 +1171,14 @@ function gstRateOrNull(v) {
   const n = Number(v);
   need(GST_RATES.includes(n), `GST rate must be one of ${GST_RATES.join(', ')}%`);
   return n;
+}
+// R78: one label per item.
+const FOOD_TYPES = ['Veg', 'Non-veg', 'Eggless'];
+function foodTypeOrNull(v) {
+  if (v === '' || v == null) return null;
+  const hit = FOOD_TYPES.find(f => f.toLowerCase() === String(v).trim().toLowerCase());
+  need(hit, `Food type must be ${FOOD_TYPES.join(', ')}`);
+  return hit;
 }
 const productValues = b => [
   String(b.name || '').trim(), String(b.category || 'Other').trim() || 'Other', round2(b.price),
@@ -1183,6 +1195,7 @@ const productValues = b => [
   [...new Set(String(b.tags || '').split(',').map(t => cleanText(t, 30)).filter(Boolean))].join(', ') || null,
   b.commission_pct === '' || b.commission_pct == null ? null : Math.max(0, Math.min(100, round2(b.commission_pct))),
   b.commission_amt === '' || b.commission_amt == null ? null : Math.max(0, round2(b.commission_amt)),
+  foodTypeOrNull(b.food_type),
 ];
 const STOCK_AT = productFields.indexOf('stock');
 // A product's short code: the typed number, or the next free one (from 100) when left blank.
@@ -1210,6 +1223,19 @@ function loadBundle(productId) {
   return b;
 }
 
+// R78: every item's sizes and add-ons, by product.
+function productOptions() {
+  const byProduct = table => {
+    const out = new Map();
+    for (const o of db.prepare(`SELECT product_id, name, price FROM ${table} ORDER BY sort, id`).all()) {
+      if (!out.has(o.product_id)) out.set(o.product_id, []);
+      out.get(o.product_id).push({ name: o.name, price: o.price });
+    }
+    return out;
+  };
+  return { variations: byProduct('product_variations'), addons: byProduct('product_addons') };
+}
+
 // Products as seen at one outlet: its stock, its batches, and (for selling) its menu price.
 function productRows(where = '', args = [], { outlet = requestContext().outletId, forSale = false } = {}) {
   const t = today();
@@ -1222,11 +1248,13 @@ function productRows(where = '', args = [], { outlet = requestContext().outletId
     FROM products p LEFT JOIN outlet_stock os ON os.product_id = p.id AND os.outlet_id = ${o}
       LEFT JOIN outlet_products op ON op.product_id = p.id AND op.outlet_id = ${o}
     ${where} ORDER BY p.category, p.name`).all(...args);
+  const options = productOptions();
   return rows.map(({ dept_ids, season_ids, ...p }) => ({
     ...p, stock_all: p.stock, stock: p.outlet_stock, base_price: p.price, price: forSale && p.outlet_price != null ? p.outlet_price : p.price,
     departments: dept_ids ? String(dept_ids).split(',').map(Number) : [],
     seasons: season_ids ? String(season_ids).split(',').map(Number) : [],
     bundle: p.kind === 'bundle' ? loadBundle(p.id) : undefined,
+    variations: options.variations.get(p.id) || [], addons: options.addons.get(p.id) || [],
   }));
 }
 const productById = id => productRows('WHERE p.id = ?', [id])[0];
@@ -1245,12 +1273,83 @@ function setDepartments(productId, ids) {
   for (const d of ids.map(Number).filter(Boolean)) ins.run(productId, d);
 }
 
+// R78: limits and checks shared by the Add item form and the Excel upload.
+const MAX_VARIATIONS = 4, MAX_ADDONS = 5;
+function cleanOptions(list, what, max) {
+  const out = [], seen = new Set();
+  for (const o of Array.isArray(list) ? list : []) {
+    const name = cleanText(o?.name, 40), blankPrice = o?.price === '' || o?.price == null;
+    if (!name && blankPrice) continue;
+    need(name && !blankPrice, `Each ${what} needs a name and a price`);
+    const price = Number(o.price);
+    need(price >= 0, `${name}: the price must be a number`);
+    need(!seen.has(name.toLowerCase()), `${name} is entered twice`);
+    seen.add(name.toLowerCase());
+    out.push({ name, price: round2(price) });
+  }
+  need(out.length <= max, `An item can have at most ${max} ${what}s`);
+  return out;
+}
+function optionProblems(old, { by_weight, wholesale_only }, variations, addons) {
+  const problems = [];
+  if (by_weight && (variations.length || addons.length)) problems.push("An item sold by weight can't have variations or add-ons");
+  if (old?.kind === 'bundle' && (variations.length || addons.length)) problems.push("A bundle can't have variations or add-ons");
+  if (!variations.length) return problems;
+  if (wholesale_only) problems.push("A wholesale-only item can't have variations yet");
+  if (old?.track_stock && old.stock > 0) problems.push(`${old.name} still has ${old.stock} in stock. Bring it to zero before giving it variations`);
+  if (old && db.prepare('SELECT 1 FROM bundle_group_items WHERE product_id = ?').get(old.id)) problems.push(`${old.name} is part of a bundle. Take it out of the bundle before giving it variations`);
+  return problems;
+}
+function saveOptions(id, variations, addons) {
+  for (const [table, list] of [['product_variations', variations], ['product_addons', addons]]) {
+    db.prepare(`DELETE FROM ${table} WHERE product_id = ?`).run(id);
+    const ins = db.prepare(`INSERT INTO ${table} (product_id, name, price, sort) VALUES (?, ?, ?, ?)`);
+    list.forEach((o, i) => ins.run(id, o.name, o.price, i));
+  }
+  // An item with sizes is made to order, and its lowest size is the "from" price on the till.
+  if (variations.length) db.prepare("UPDATE products SET kind = 'sized', track_stock = 0, price = ? WHERE id = ?").run(Math.min(...variations.map(o => o.price)), id);
+  else db.prepare("UPDATE products SET kind = 'standard' WHERE id = ? AND kind = 'sized'").run(id);
+}
+const bodyOptions = b => ({ variations: cleanOptions(b.variations, 'variation', MAX_VARIATIONS), addons: cleanOptions(b.addons, 'add-on', MAX_ADDONS) });
+// R78: a line's price from what was chosen on the till, never from the browser.
+function priceChoice(productId, details) {
+  const p = productRows('WHERE p.id = ?', [Number(productId)], { forSale: true })[0];
+  need(p && p.kind !== 'bundle', 'Unknown product');
+  need(!p.wholesale_only, `${p.name} is sold wholesale only`);
+  const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+  let base = p.price, variation = null;
+  if (p.variations.length) {
+    need(details?.variation, `Choose the variation of ${p.name}`);
+    variation = p.variations.find(v => same(v.name, details.variation));
+    need(variation, `${details.variation} is no longer offered for ${p.name}`);
+    base = variation.price;
+  } else need(!details?.variation, `${p.name} has no variations`);
+  const addons = [...new Set((Array.isArray(details?.addons) ? details.addons : []).map(a => String(a?.name ?? a).trim().toLowerCase()))].map(name => {
+    const a = p.addons.find(x => same(x.name, name));
+    need(a, `That add-on is no longer offered for ${p.name}`);
+    return a;
+  });
+  return { price: round2(base + addons.reduce((s, a) => s + a.price, 0)), name: variation ? `${p.name} (${variation.name})` : p.name,
+    details: { kind: 'choice', variation: variation?.name || null, base, addons } };
+}
+
 app.get('/api/products', h(req => (req.query.all === '1' ? productRows() : withReserved(productRows('WHERE p.active = 1 AND COALESCE(op.active, 1) = 1', [], { forSale: true })))));
+// R78: the menu format, the current menu in that format, and the upload.
+app.get('/api/products/format.xlsx', (req, res) => {
+  res.set({ 'Content-Type': XLSX_TYPE, 'Content-Disposition': 'attachment; filename="Menu_format.xlsx"' }).send(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'assets', 'menu-upload-format.xlsx')));
+});
+app.get('/api/products/menu.xlsx', (req, res) => {
+  try { res.set({ 'Content-Type': XLSX_TYPE, 'Content-Disposition': 'attachment; filename="Menu.xlsx"' }).send(menuBook()); } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+app.post('/api/products/upload/preview', h(req => menuImport(req.body?.file, false)));
+app.post('/api/products/upload/confirm', h(req => menuImport(req.body?.file, true)));
 app.post('/api/products', h(req => {
   const v = productValues(req.body);
   need(v[0], 'Name is required');
+  const { variations, addons } = bodyOptions(req.body);
+  need(!optionProblems(null, req.body, variations, addons)[0], optionProblems(null, req.body, variations, addons)[0]);
   const id = tx(() => {
-    const opening = v[STOCK_AT];
+    const opening = variations.length ? 0 : v[STOCK_AT];
     v[STOCK_AT] = 0;
     const r = db.prepare(`INSERT INTO products (${productFields.join(',')}) VALUES (${productFields.map(() => '?').join(',')})`).run(...v);
     moveStock(Number(r.lastInsertRowid), opening, 'count', { reason: 'Opening stock', by: req.user.name });
@@ -1258,6 +1357,7 @@ app.post('/api/products', h(req => {
     setDepartments(Number(r.lastInsertRowid), req.body.departments);
     setSeasons(Number(r.lastInsertRowid), req.body.seasons);
     setCode(Number(r.lastInsertRowid), req.body.code);
+    saveOptions(Number(r.lastInsertRowid), variations, addons);
     return Number(r.lastInsertRowid);
   });
   return productById(id);
@@ -1265,20 +1365,26 @@ app.post('/api/products', h(req => {
 app.put('/api/products/:id', h(req => {
   const v = productValues(req.body);
   need(v[0], 'Name is required');
-  const old = db.prepare('SELECT stock FROM products WHERE id = ?').get(req.params.id);
+  const old = db.prepare('SELECT * FROM products WHERE id = ?').get(req.params.id);
   need(old, 'Unknown product');
+  const kept = productOptions();
+  const { variations, addons } = 'variations' in req.body || 'addons' in req.body ? bodyOptions(req.body)
+    : { variations: kept.variations.get(old.id) || [], addons: kept.addons.get(old.id) || [] };
+  const refused = optionProblems(old, req.body, variations, addons)[0];
+  need(!refused, refused);
   const typed = v[STOCK_AT];
   v[STOCK_AT] = old.stock;                      // the total stays; the typed figure is this outlet's stock
   const here = outletStock(Number(req.params.id));
   tx(() => {
     db.prepare(`UPDATE products SET ${productFields.map(f => `${f} = ?`).join(',')} WHERE id = ?`).run(...v, req.params.id);
-    if (typed !== here) moveStock(Number(req.params.id), typed - here, 'count', { reason: 'Set on the product page', by: req.user.name });
+    if (typed !== here && !variations.length) moveStock(Number(req.params.id), typed - here, 'count', { reason: 'Set on the product page', by: req.user.name });
     syncBatches(Number(req.params.id));
     // Bundles are made from other stock, never stocked themselves.
     db.prepare("UPDATE products SET track_stock = 0 WHERE id = ? AND kind = 'bundle'").run(req.params.id);
     setDepartments(Number(req.params.id), req.body.departments);
     setSeasons(Number(req.params.id), req.body.seasons);
     if ('code' in req.body) setCode(Number(req.params.id), req.body.code);
+    saveOptions(Number(req.params.id), variations, addons);
   });
   return productById(req.params.id);
 }));
@@ -2429,10 +2535,15 @@ function createOrder(body, { internal = false, confirmUnpaid = false, cake = fal
       unit = round2(priceCake(details).price + design);
     } else if (details?.kind === 'bundle') {
       ({ price: unit, details } = priceBundle(it.product_id, details));
+    } else if (details?.kind === 'choice') {
+      need(!ws, 'Items with variations or add-ons are not sold wholesale yet');
+      // A table's lines were priced when they went to the kitchen, and keep that price if the menu changes before the bill.
+      if (!tab) { const c = priceChoice(it.product_id, details); unit = c.price; details = c.details; it = { ...it, name: c.name }; }
     } else if (it.product_id) {
       const p = productStmt.get(it.product_id);
       need(p, 'Unknown product');
       need(p.kind !== 'bundle', `Choose what goes in the ${it.name}`);
+      need(p.kind !== 'sized', `Choose the variation of ${p.name}`);
       need(ws || !p.wholesale_only, `${p.name} is sold wholesale only`);
       // Wholesale prices always come from the account's menus, never from the till.
       if (ws) { unit = ws.priceOf(p); it = { ...it, name: p.name }; }
@@ -3494,27 +3605,60 @@ function consumeRecipes(lines, { orderId = null, outlet = requestContext().outle
   }
 }
 
-const UNITS = ['kg', 'g', 'l', 'ml', 'pcs', 'pack', 'box', 'dozen', 'tray'];
-function materialBody(b) {
-  const name = cleanText(b.name, 80);
-  need(name, 'Name the material');
-  const unit = UNITS.includes(b.unit) ? b.unit : 'kg';
-  return { name, unit, category: cleanText(b.category, 60) || 'General', kind: b.kind === 'semi' ? 'semi' : 'raw',
-    min_level: Math.max(0, Number(b.min_level) || 0), gst_rate: gstRateOrNull(b.gst_rate), hsn: cleanText(b.hsn, 8) || null,
-    active: b.active === false || b.active === 0 ? 0 : 1 };
+const UNITS = ['kg', 'g', 'l', 'ml', 'pcs', 'pack', 'box', 'dozen', 'tray', 'bag', 'carton', 'bottle', 'tin'];
+const NO_BRAND = 'No brand';
+// R61: the master record of a material. Gives back the clean fields and every problem found, so the Excel upload can list them all.
+function materialFields(b) {
+  const problems = [], kind = b.kind === 'semi' ? 'semi' : 'raw', active = b.active === false || b.active === 0 ? 0 : 1;
+  const brand = cleanText(b.brand, 40), item = cleanText(b.item ?? b.name, 80);
+  if (!item) problems.push('Name the item');
+  const strict = kind === 'raw' && active;   // an item being retired need not be completed first
+  if (strict && !brand) problems.push(`Enter the brand, or "${NO_BRAND}" for a loose item`);
+  const unit = String(b.unit || '').trim().toLowerCase(), purchaseUnit = String(b.purchase_unit || '').trim().toLowerCase();
+  if (!UNITS.includes(unit) && unit !== b.old_unit) problems.push(`Stock unit must be one of ${UNITS.join(', ')}`);
+  if (strict && !UNITS.includes(purchaseUnit) && purchaseUnit !== unit) problems.push(`Purchase unit must be one of ${UNITS.join(', ')}`);
+  const factor = b.units_per_purchase === '' || b.units_per_purchase == null ? (purchaseUnit && purchaseUnit === unit ? 1 : NaN) : Number(b.units_per_purchase);
+  if (strict && !(factor > 0)) problems.push('Enter how many stock units are in one purchase unit');
+  if (strict && purchaseUnit === unit && factor !== 1) problems.push('The two units are the same, so one purchase unit must equal 1 stock unit');
+  const category = cleanText(b.category, 60);
+  if (strict && !category) problems.push('Enter the category');
+  const num = (v, label) => { const n = v === '' || v == null ? NaN : Number(v); if (strict && !(n >= 0)) problems.push(`Enter the ${label}`); return n >= 0 ? n : 0; };
+  const min_level = num(b.min_level, 'minimum stock level'), danger_level = kind === 'raw' ? num(b.danger_level, 'danger level') : 0;
+  if (strict && danger_level > min_level) problems.push("The danger level can't be higher than the minimum stock level");
+  const supplier1_id = Number(b.supplier1_id) || null, supplier2_id = Number(b.supplier2_id) || null;
+  if (strict && !supplier1_id && !b.supplier1_new) problems.push('Choose approved supplier 1');
+  if (supplier1_id && supplier1_id === supplier2_id) problems.push('Approved supplier 1 and 2 must be different');
+  for (const id of [supplier1_id, supplier2_id]) if (id && !db.prepare('SELECT 1 FROM suppliers WHERE id = ? AND active = 1').get(id)) problems.push('That supplier is not in use');
+  let gst_rate = null;
+  try { gst_rate = gstRateOrNull(b.gst_rate); } catch (e) { problems.push(e.message); }
+  const name = brand && brand.toLowerCase() !== NO_BRAND.toLowerCase() ? `${brand} ${item}`.slice(0, 120) : item;
+  return { problems, fields: { name, brand: brand || null, item: item || null, unit, purchase_unit: purchaseUnit || null, units_per_purchase: factor > 0 ? factor : 1, category: category || 'General', kind,
+    min_level, danger_level, supplier1_id, supplier2_id, gst_rate, hsn: cleanText(b.hsn, 8) || null, active } };
 }
+function materialBody(b) {
+  const { problems, fields } = materialFields(b);
+  need(!problems.length, problems[0]);
+  return fields;
+}
+const MATERIAL_COLS = ['name', 'brand', 'item', 'unit', 'purchase_unit', 'units_per_purchase', 'category', 'kind', 'min_level', 'danger_level', 'supplier1_id', 'supplier2_id', 'gst_rate', 'hsn', 'active'];
+const saveMaterial = (f, cost) => Number(db.prepare(`INSERT INTO materials (${MATERIAL_COLS.join(', ')}, cost) VALUES (${MATERIAL_COLS.map(() => '?').join(',')},?)`).run(...MATERIAL_COLS.map(k => f[k]), cost).lastInsertRowid);
+const updateMaterial = (id, f) => db.prepare(`UPDATE materials SET ${MATERIAL_COLS.map(k => `${k} = ?`).join(', ')} WHERE id = ?`).run(...MATERIAL_COLS.map(k => f[k]), id);
+const materialInUse = id => !!db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM material_moves WHERE material_id = ?1) OR EXISTS (SELECT 1 FROM purchase_items WHERE material_id = ?1)
+  OR EXISTS (SELECT 1 FROM po_items WHERE material_id = ?1) OR EXISTS (SELECT 1 FROM recipe_items WHERE material_id = ?1)`).get(id);
+const lastRate = id => db.prepare("SELECT pi.rate FROM purchase_items pi JOIN purchases p ON p.id = pi.purchase_id WHERE pi.material_id = ? AND p.kind = 'purchase' AND p.void = 0 ORDER BY p.id DESC, pi.id DESC LIMIT 1").get(id)?.rate ?? null;
 const materialView = outlet => db.prepare(`SELECT m.*, COALESCE((SELECT qty FROM material_stock WHERE material_id = m.id AND outlet_id = ?), 0) AS qty,
     COALESCE((SELECT SUM(qty) FROM material_stock WHERE material_id = m.id), 0) AS qty_all,
-    EXISTS (SELECT 1 FROM recipes WHERE material_id = m.id) AS has_recipe
-  FROM materials m ORDER BY m.active DESC, m.category, m.name`).all(outlet).map(m => ({ ...m, qty: r3(m.qty), qty_all: r3(m.qty_all), value: round2(m.qty * m.cost) }));
+    EXISTS (SELECT 1 FROM recipes WHERE material_id = m.id) AS has_recipe, s1.name AS supplier1, s2.name AS supplier2
+  FROM materials m LEFT JOIN suppliers s1 ON s1.id = m.supplier1_id LEFT JOIN suppliers s2 ON s2.id = m.supplier2_id
+  ORDER BY m.active DESC, m.category, m.name`).all(outlet).map(m => ({ ...m, qty: r3(m.qty), qty_all: r3(m.qty_all), value: round2(m.qty * m.cost), last_rate: lastRate(m.id), locked: materialInUse(m.id),
+    details_missing: m.kind === 'raw' && !!m.active && !(m.brand && m.item && m.purchase_unit && m.supplier1_id) }));
 app.get('/api/inv/materials', h(() => materialView(requestContext().outletId)));
 app.post('/api/inv/materials', h(req => {
   const m = materialBody(req.body || {});
   need(!db.prepare('SELECT 1 FROM materials WHERE lower(name) = lower(?)').get(m.name), `There is already a material called ${m.name}`);
   const cost = Math.max(0, r4(req.body.cost || 0)), opening = Math.max(0, r3(req.body.opening || 0));
   const id = tx(() => {
-    const mid = Number(db.prepare('INSERT INTO materials (name, unit, category, kind, min_level, gst_rate, hsn, active, cost) VALUES (?,?,?,?,?,?,?,?,?)')
-      .run(m.name, m.unit, m.category, m.kind, m.min_level, m.gst_rate, m.hsn, m.active, cost).lastInsertRowid);
+    const mid = saveMaterial(m, cost);
     if (opening) moveMaterial(mid, requestContext().outletId, opening, 'opening', { rate: cost, by: req.user.name, note: 'Opening stock' });
     return mid;
   });
@@ -3523,14 +3667,20 @@ app.post('/api/inv/materials', h(req => {
 app.put('/api/inv/materials/:id', h(req => {
   const old = matRow(req.params.id);
   need(old, 'Material not found');
-  const m = materialBody(req.body || {});
+  const m = materialBody({ ...req.body, old_unit: old.unit });   // an item from before the unit list keeps its own unit
   need(!db.prepare('SELECT 1 FROM materials WHERE lower(name) = lower(?) AND id != ?').get(m.name, old.id), `There is already a material called ${m.name}`);
-  // The average price can be set by hand only before anything was bought at a price.
-  const cost = req.body.cost != null && req.body.cost !== '' ? Math.max(0, r4(req.body.cost)) : old.cost;
-  db.prepare('UPDATE materials SET name = ?, unit = ?, category = ?, kind = ?, min_level = ?, gst_rate = ?, hsn = ?, active = ?, cost = ? WHERE id = ?')
-    .run(m.name, m.unit, m.category, m.kind, m.min_level, m.gst_rate, m.hsn, m.active, cost, old.id);
+  need(m.unit === old.unit || !materialInUse(old.id), `The stock unit of ${old.name} is locked, because it already has stock entries`);   // R61
+  updateMaterial(old.id, m);
   return matRow(old.id);
 }));
+app.get('/api/inv/materials/template.xlsx', (req, res) => {
+  try { sendMaterialBook(res, 'Raw materials format', []); } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+app.get('/api/inv/materials/export.xlsx', (req, res) => {
+  try { sendMaterialBook(res, 'Raw materials', materialView(requestContext().outletId).filter(m => m.kind === 'raw')); } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+app.post('/api/inv/materials/import/preview', h(req => materialImport(req.body?.file, false, req.user.name)));
+app.post('/api/inv/materials/import/confirm', h(req => materialImport(req.body?.file, true, req.user.name)));
 app.get('/api/inv/materials/:id/moves', h(req => db.prepare(`SELECT mm.*, o.name AS outlet FROM material_moves mm LEFT JOIN outlets o ON o.id = mm.outlet_id
   WHERE mm.material_id = ? ORDER BY mm.id DESC LIMIT 300`).all(req.params.id)));
 
@@ -3619,13 +3769,28 @@ function supplierBody(b) {
   need(!gstin || /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin), "That GSTIN doesn't look right");
   return [name, cleanText(b.phone, 20) || null, cleanText(b.email, 80) || null, gstin || null, cleanText(b.address, 200) || null, round2(b.opening_balance || 0), b.active === false || b.active === 0 ? 0 : 1];
 }
+// R63: one supplier, one record. The same name or GST number can't come back as a second supplier.
+function supplierUnique(v, id = 0) {
+  need(!db.prepare('SELECT 1 FROM suppliers WHERE lower(name) = lower(?) AND id != ?').get(v[0], id), `There is already a supplier called ${v[0]}`);
+  if (v[3]) {
+    const same = db.prepare('SELECT name FROM suppliers WHERE gstin = ? AND id != ?').get(v[3], id);
+    need(!same, `That GST number already belongs to ${same?.name}`);
+  }
+}
+const isApprovedSupplier = s => !!s.confirmed && !s.is_local && !!db.prepare('SELECT 1 FROM materials WHERE active = 1 AND (supplier1_id = ?1 OR supplier2_id = ?1)').get(s.id);
+const onApprovedList = (m, supplierId) => !(m.supplier1_id || m.supplier2_id) || m.supplier1_id === supplierId || m.supplier2_id === supplierId;
+const poRequired = () => getSettings().po_required !== '0';
+const poLimit = () => Math.max(0, Number(getSettings().po_approval_limit) || 0);
+const supplierNeedsPo = s => poRequired() && !s.is_daily && isApprovedSupplier(s);
+const supplierRow = s => ({ ...s, balance: supplierBalance(s.id), approved: isApprovedSupplier(s), needs_po: supplierNeedsPo(s),
+  items: db.prepare('SELECT COUNT(*) AS n FROM materials WHERE active = 1 AND (supplier1_id = ?1 OR supplier2_id = ?1)').get(s.id).n });
 const supplierBalance = id => {
   const s = db.prepare('SELECT opening_balance FROM suppliers WHERE id = ?').get(id);
   const bills = db.prepare("SELECT COALESCE(SUM(CASE WHEN kind = 'return' THEN -total ELSE total END), 0) AS v FROM purchases WHERE supplier_id = ? AND void = 0").get(id).v;
   const paid = db.prepare('SELECT COALESCE(SUM(amount), 0) AS v FROM supplier_payments WHERE supplier_id = ?').get(id).v;
   return round2((s?.opening_balance || 0) + bills - paid);
 };
-app.get('/api/inv/suppliers', h(() => db.prepare('SELECT * FROM suppliers ORDER BY active DESC, name').all().map(s => ({ ...s, balance: supplierBalance(s.id) }))));
+app.get('/api/inv/suppliers', h(() => db.prepare('SELECT * FROM suppliers ORDER BY active DESC, name').all().map(supplierRow)));
 app.get('/api/inv/suppliers/:id', h(req => {
   const s = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(req.params.id);
   need(s, 'Supplier not found');
@@ -3635,12 +3800,24 @@ app.get('/api/inv/suppliers/:id', h(req => {
 }));
 app.post('/api/inv/suppliers', h(req => {
   const v = supplierBody(req.body || {});
-  const id = Number(db.prepare('INSERT INTO suppliers (name, phone, email, gstin, address, opening_balance, active) VALUES (?,?,?,?,?,?,?)').run(...v).lastInsertRowid);
+  supplierUnique(v);
+  const id = Number(db.prepare('INSERT INTO suppliers (name, phone, email, gstin, address, opening_balance, active, confirmed) VALUES (?,?,?,?,?,?,?,0)').run(...v).lastInsertRowid);
   return db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id);
+}));
+// R63: the owner's own decisions on a supplier.
+app.post('/api/inv/suppliers/confirm-all', h(() => ({ confirmed: Number(db.prepare('UPDATE suppliers SET confirmed = 1 WHERE confirmed = 0').run().changes) })));
+app.post('/api/inv/suppliers/:id/owner', h(req => {
+  const s = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(req.params.id);
+  need(s, 'Supplier not found');
+  const b = req.body || {};
+  if (b.confirmed != null) db.prepare('UPDATE suppliers SET confirmed = ? WHERE id = ?').run(b.confirmed ? 1 : 0, s.id);
+  if (b.is_daily != null) { need(!s.is_local, 'Local market never needs a PO'); db.prepare('UPDATE suppliers SET is_daily = ? WHERE id = ?').run(b.is_daily ? 1 : 0, s.id); }
+  return supplierRow(db.prepare('SELECT * FROM suppliers WHERE id = ?').get(s.id));
 }));
 app.put('/api/inv/suppliers/:id', h(req => {
   const v = supplierBody(req.body || {});
   need(db.prepare('SELECT 1 FROM suppliers WHERE id = ?').get(req.params.id), 'Supplier not found');
+  supplierUnique(v, Number(req.params.id));
   db.prepare('UPDATE suppliers SET name = ?, phone = ?, email = ?, gstin = ?, address = ?, opening_balance = ?, active = ? WHERE id = ?').run(...v, req.params.id);
   return db.prepare('SELECT * FROM suppliers WHERE id = ?').get(req.params.id);
 }));
@@ -3649,7 +3826,7 @@ app.put('/api/inv/suppliers/:id', h(req => {
 const purchaseView = id => {
   const p = db.prepare(`SELECT p.*, s.name AS supplier, o.name AS outlet FROM purchases p JOIN suppliers s ON s.id = p.supplier_id LEFT JOIN outlets o ON o.id = p.outlet_id WHERE p.id = ?`).get(id);
   need(p, 'Purchase not found');
-  p.items = db.prepare('SELECT pi.*, m.name, m.unit FROM purchase_items pi JOIN materials m ON m.id = pi.material_id WHERE pi.purchase_id = ? ORDER BY pi.id').all(id);
+  p.items = db.prepare('SELECT pi.*, m.name, m.unit, m.purchase_unit, m.units_per_purchase FROM purchase_items pi JOIN materials m ON m.id = pi.material_id WHERE pi.purchase_id = ? ORDER BY pi.id').all(id);
   p.payments = db.prepare('SELECT * FROM supplier_payments WHERE purchase_id = ? ORDER BY id').all(id);
   p.returned = db.prepare("SELECT COALESCE(SUM(total), 0) AS v FROM purchases WHERE return_of = ? AND void = 0").get(id).v;
   return p;
@@ -3660,15 +3837,22 @@ app.get('/api/inv/purchases', h(req => {
     ORDER BY p.bill_date DESC, p.id DESC`).all(from, to);
 }));
 app.get('/api/inv/purchases/:id', h(req => purchaseView(req.params.id)));
+// R61: a line can be typed in the purchase unit (5 boxes at 900) or the stock unit. Stock and reports always hold the stock unit.
+function enteredUnits(m, i) {
+  const pack = i.uom === 'purchase' && m.purchase_unit, f = pack ? (m.units_per_purchase || 1) : 1;
+  const entered_qty = r3(i.qty), entered_rate = r4(i.rate);
+  return { qty: r3(entered_qty * f), rate: r4(entered_rate / f), amount: round2(entered_qty * entered_rate), entered_qty, entered_rate, entered_unit: pack ? m.purchase_unit : m.unit };
+}
+const monthLocked = (outlet, date) => !!db.prepare("SELECT 1 FROM stock_audits WHERE outlet_id = ? AND status = 'approved' AND month >= ?").get(outlet, String(date).slice(0, 7));   // R66
 function purchaseLines(items) {
   const out = (Array.isArray(items) ? items : []).map(i => {
     const m = matRow(i.material_id);
     need(m, 'Unknown material');
-    const qty = r3(i.qty), rate = r4(i.rate), taxRate = Math.max(0, Number(i.tax_rate) || 0);
-    need(qty > 0, `Enter the quantity of ${m.name}`);
-    need(rate >= 0, `Enter the price of ${m.name}`);
-    const amount = round2(qty * rate), tax = round2(amount * taxRate / 100);
-    return { m, material_id: m.id, qty, rate, tax_rate: taxRate, tax, amount };
+    const u = enteredUnits(m, i), taxRate = Math.max(0, Number(i.tax_rate) || 0);
+    need(u.qty > 0, `Enter the quantity of ${m.name}`);
+    need(u.rate >= 0, `Enter the price of ${m.name}`);
+    const tax = round2(u.amount * taxRate / 100);
+    return { m, material_id: m.id, ...u, tax_rate: taxRate, tax };
   });
   need(out.length, 'Add at least one material');
   return out;
@@ -3676,7 +3860,7 @@ function purchaseLines(items) {
 function supplierPay(b, supplierId, purchaseId, by) {
   const amount = round2(b.amount);
   if (!(amount > 0)) return;
-  const method = ['cash', 'bank', 'upi', 'card', 'cheque', 'other'].includes(b.method) ? b.method : 'bank';
+  const method = ['cash', 'petty', 'bank', 'upi', 'card', 'cheque', 'other'].includes(b.method) ? b.method : 'bank';
   db.prepare('INSERT INTO supplier_payments (supplier_id, purchase_id, amount, method, ref, paid_on, outlet_id, created_by) VALUES (?,?,?,?,?,?,?,?)')
     .run(supplierId, purchaseId, amount, method, cleanText(b.ref, 60) || null, isDate(b.paid_on) ? b.paid_on : today(), requestContext().outletId, by);
   if (purchaseId) db.prepare('UPDATE purchases SET paid = ROUND(paid + ?, 2) WHERE id = ?').run(amount, purchaseId);
@@ -3695,17 +3879,37 @@ app.post('/api/inv/purchases', h(req => {
     need(po && po.supplier_id === sup.id, 'That purchase order is for another supplier');
     need(['approved', 'partial'].includes(po.status), po?.status === 'raised' ? 'The purchase order needs approval first' : `The purchase order is ${po?.status}`);
   }
+  need(!monthLocked(requestContext().outletId, billDate), `${billDate.slice(0, 7)} is closed by the month-end audit. Ask the owner to reopen it`);   // R66
+  const cartage = Math.max(0, round2(b.cartage || 0));
   const subtotal = round2(lines.reduce((a, l) => a + l.amount, 0)), tax = round2(lines.reduce((a, l) => a + l.tax, 0));
-  const total = round2(subtotal + tax);
+  const total = round2(subtotal + tax + cartage);
   need(!(round2(b.paid?.amount) > total + 0.001), 'Paid is more than the bill');
-  const id = tx(() => {
-    const pid = Number(db.prepare(`INSERT INTO purchases (kind, supplier_id, outlet_id, bill_no, bill_date, po_id, subtotal, tax, total, due_date, notes, created_by)
-      VALUES ('purchase', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(sup.id, requestContext().outletId, cleanText(b.bill_no, 40) || null, billDate, po?.id || null, subtotal, tax, total,
-      isDate(b.due_date) ? b.due_date : null, cleanText(b.notes, 300) || null, req.user.name).lastInsertRowid);
-    const ins = db.prepare('INSERT INTO purchase_items (purchase_id, material_id, qty, rate, tax_rate, tax, amount) VALUES (?,?,?,?,?,?,?)');
+  // R63, R64: which road this purchase came by, and whether the owner should look at it.
+  const urgentReason = cleanText(b.urgent_reason, 200);
+  const route = po ? 'po' : sup.is_local ? 'local' : sup.is_daily ? 'daily' : !isApprovedSupplier(sup) ? 'unlisted' : poRequired() ? 'urgent' : 'direct';
+  need(route !== 'urgent' || urgentReason, `${sup.name} is an approved supplier, so this needs a purchase order. If the goods are at the door, save it as Urgent, no PO, and say why`);
+  need(route !== 'urgent' || !(round2(b.paid?.amount) > 0), "An urgent bill can't be paid until the owner has reviewed it");
+  if (round2(b.paid?.amount) > 0 && !can(req.user, 'finance')) need(['cash', 'petty'].includes(b.paid.method), 'A local market bill paid on the spot is paid from counter cash or petty cash');
+  let extra = 0;
+  if (po) {
+    const onPo = poView(po.id).items;
     for (const l of lines) {
-      ins.run(pid, l.material_id, l.qty, l.rate, l.tax_rate, l.tax, l.amount);
-      averageIn(l.material_id, l.qty, l.rate);
+      const line = onPo.find(x => x.material_id === l.material_id);
+      extra += Math.max(0, l.qty - (line ? Math.max(0, line.qty - line.received_qty) : 0)) * l.rate;
+    }
+  }
+  const extraValue = round2(extra), offList = lines.filter(l => !onApprovedList(l.m, sup.id)).length;
+  const reviewReason = route === 'urgent' ? `Urgent, no PO: ${urgentReason}` : extraValue > 0.009 ? 'Items or quantities not on the PO'
+    : ['local', 'unlisted', 'direct'].includes(route) && total > poLimit() ? `No PO, above the ${poLimit()} limit` : null;
+  const landed = subtotal > 0 ? 1 + cartage / subtotal : 1;
+  const id = tx(() => {
+    const pid = Number(db.prepare(`INSERT INTO purchases (kind, supplier_id, outlet_id, bill_no, bill_date, po_id, subtotal, tax, cartage, total, due_date, notes, created_by, route, urgent_reason, review_status, review_reason, off_list, extra_value)
+      VALUES ('purchase', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(sup.id, requestContext().outletId, cleanText(b.bill_no, 40) || null, billDate, po?.id || null, subtotal, tax, cartage, total,
+      isDate(b.due_date) ? b.due_date : null, cleanText(b.notes, 300) || null, req.user.name, route, route === 'urgent' ? urgentReason : null, reviewReason ? 'pending' : null, reviewReason, offList, extraValue).lastInsertRowid);
+    const ins = db.prepare('INSERT INTO purchase_items (purchase_id, material_id, qty, rate, tax_rate, tax, amount, prev_rate, entered_qty, entered_unit, entered_rate) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+    for (const l of lines) {
+      ins.run(pid, l.material_id, l.qty, l.rate, l.tax_rate, l.tax, l.amount, lastRate(l.material_id), l.entered_qty, l.entered_unit, l.entered_rate);
+      averageIn(l.material_id, l.qty, l.rate * landed);
       moveMaterial(l.material_id, requestContext().outletId, l.qty, 'purchase', { rate: l.rate, refType: 'purchase', refId: pid, by: req.user.name, note: sup.name });
       if (po) db.prepare('UPDATE po_items SET received_qty = ROUND(received_qty + ?, 3) WHERE po_id = ? AND material_id = ?').run(l.qty, po.id, l.material_id);
     }
@@ -3717,6 +3921,13 @@ app.post('/api/inv/purchases', h(req => {
     return pid;
   });
   return purchaseView(id);
+}));
+// R64: the owner looks at a bill. An urgent bill can be paid from here on.
+app.post('/api/inv/purchases/:id/review', h(req => {
+  const p = purchaseView(req.params.id);
+  need(p.review_status === 'pending', 'This bill is not waiting for review');
+  db.prepare("UPDATE purchases SET review_status = 'reviewed', reviewed_by = ?, reviewed_at = datetime('now','localtime'), review_note = ? WHERE id = ?").run(requestContext().approver || req.user.name, cleanText(req.body?.note, 200) || null, p.id);
+  return purchaseView(p.id);
 }));
 // Send goods back: they leave this outlet's stock at the price paid, and the supplier owes us (or we owe less).
 app.post('/api/inv/purchases/:id/return', h(req => {
@@ -3755,6 +3966,10 @@ app.post('/api/inv/supplier-payments', h(req => {
     const p = db.prepare('SELECT * FROM purchases WHERE id = ? AND supplier_id = ?').get(b.purchase_id, sup.id);
     need(p && p.kind === 'purchase', 'That bill is not from this supplier');
     need(round2(b.amount) <= round2(p.total - p.paid) + 0.001, `Only ₹${round2(p.total - p.paid)} is left on that bill`);
+    need(!(p.route === 'urgent' && p.review_status === 'pending'), 'This urgent bill is waiting for the owner to review it');   // R64
+  } else {
+    const held = db.prepare("SELECT COALESCE(SUM(total - paid), 0) AS v FROM purchases WHERE supplier_id = ? AND void = 0 AND route = 'urgent' AND review_status = 'pending'").get(sup.id).v;
+    need(!held || round2(b.amount) <= round2(supplierBalance(sup.id) - held) + 0.001, `₹${round2(held)} of this supplier's balance is waiting for the owner's review`);
   }
   tx(() => supplierPay(b, sup.id, Number(b.purchase_id) || null, req.user.name));
   return { balance: supplierBalance(sup.id) };
@@ -3764,8 +3979,10 @@ app.post('/api/inv/supplier-payments', h(req => {
 const poView = id => {
   const po = db.prepare('SELECT po.*, s.name AS supplier, o.name AS outlet FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id LEFT JOIN outlets o ON o.id = po.outlet_id WHERE po.id = ?').get(id);
   need(po, 'Purchase order not found');
-  po.items = db.prepare('SELECT pi.*, m.name, m.unit FROM po_items pi JOIN materials m ON m.id = pi.material_id WHERE pi.po_id = ? ORDER BY m.name').all(id);
-  po.value = round2(po.items.reduce((a, i) => a + i.qty * i.rate, 0));
+  po.items = db.prepare('SELECT pi.*, m.name, m.unit, m.purchase_unit, m.units_per_purchase FROM po_items pi JOIN materials m ON m.id = pi.material_id WHERE pi.po_id = ? ORDER BY m.name').all(id);
+  po.subtotal = round2(po.items.reduce((a, i) => a + i.qty * i.rate, 0));
+  po.tax = round2(po.items.reduce((a, i) => a + i.qty * i.rate * (i.tax_rate || 0) / 100, 0));
+  po.value = round2(po.subtotal + po.tax + (po.cartage || 0));
   return po;
 };
 app.get('/api/inv/pos', h(req => db.prepare(`SELECT id FROM purchase_orders ${req.query.open === '1' ? "WHERE status IN ('raised','approved','partial')" : ''} ORDER BY id DESC LIMIT 200`).all().map(r => poView(r.id))));
@@ -3774,14 +3991,29 @@ app.post('/api/inv/pos', h(req => {
   const b = req.body || {};
   const sup = db.prepare('SELECT * FROM suppliers WHERE id = ? AND active = 1').get(b.supplier_id);
   need(sup, 'Choose the supplier');
-  const items = (Array.isArray(b.items) ? b.items : []).map(i => ({ m: matRow(i.material_id), qty: r3(i.qty), rate: Math.max(0, r4(i.rate || 0)) })).filter(i => i.qty > 0);
+  const items = (Array.isArray(b.items) ? b.items : []).map(i => {
+    const m = matRow(i.material_id);
+    if (!m) return { m };
+    const f = i.uom === 'purchase' && m.purchase_unit ? (m.units_per_purchase || 1) : 1, typed = Math.max(0, r4(i.rate || 0));
+    return { m, ...enteredUnits(m, { ...i, rate: typed || m.cost * f }), tax_rate: i.tax_rate === '' || i.tax_rate == null ? (m.gst_rate ?? 0) : Math.max(0, Number(i.tax_rate) || 0) };
+  }).filter(i => !i.m || i.qty > 0);
   need(items.length, 'Add at least one material');
   need(items.every(i => i.m), 'Unknown material');
+  const cartage = Math.max(0, round2(b.cartage || 0));
+  const own = round2(items.reduce((a, i) => a + i.qty * i.rate * (1 + i.tax_rate / 100), 0) + cartage);
+  const earlier = db.prepare("SELECT id FROM purchase_orders WHERE supplier_id = ? AND outlet_id = ? AND date(created_at) = ? AND status != 'cancelled'").all(sup.id, requestContext().outletId, today()).reduce((a, r) => a + poView(r.id).value, 0);
+  // R62: why this order needs the owner. The limit looks at the supplier's whole day, so splitting an order changes nothing.
+  const reasons = [];
+  if (!sup.confirmed) reasons.push('New supplier');
+  const off = items.filter(i => !onApprovedList(i.m, sup.id));
+  if (off.length) reasons.push(`Not an approved supplier for ${off.map(i => i.m.name).join(', ')}`);
+  if (round2(earlier + own) > poLimit()) reasons.push(`Above the ${poLimit()} limit${earlier > 0.009 ? ` (${round2(earlier + own)} for this supplier today)` : ''}`);
   const id = tx(() => {
-    const pid = Number(db.prepare('INSERT INTO purchase_orders (supplier_id, outlet_id, expected_on, notes, raised_by) VALUES (?,?,?,?,?)')
-      .run(sup.id, requestContext().outletId, isDate(b.expected_on) ? b.expected_on : null, cleanText(b.notes, 300) || null, req.user.name).lastInsertRowid);
-    const ins = db.prepare('INSERT INTO po_items (po_id, material_id, qty, rate) VALUES (?,?,?,?)');
-    for (const i of items) ins.run(pid, i.m.id, i.qty, i.rate || i.m.cost);
+    const pid = Number(db.prepare(`INSERT INTO purchase_orders (supplier_id, outlet_id, status, expected_on, notes, raised_by, cartage, approval_reason, approved_by, approved_at)
+      VALUES (?,?,?,?,?,?,?,?,?,${reasons.length ? 'NULL' : "datetime('now','localtime')"})`)
+      .run(sup.id, requestContext().outletId, reasons.length ? 'raised' : 'approved', isDate(b.expected_on) ? b.expected_on : null, cleanText(b.notes, 300) || null, req.user.name, cartage, reasons.join(' · ') || null, reasons.length ? null : 'Within limit').lastInsertRowid);
+    const ins = db.prepare('INSERT INTO po_items (po_id, material_id, qty, rate, tax_rate, entered_qty, entered_unit, entered_rate) VALUES (?,?,?,?,?,?,?,?)');
+    for (const i of items) ins.run(pid, i.m.id, i.qty, i.rate, i.tax_rate, i.entered_qty, i.entered_unit, i.entered_rate);
     return pid;
   });
   return poView(id);
@@ -3805,6 +4037,166 @@ app.post('/api/inv/pos/:id/cancel', h(req => {
   need(['raised', 'approved', 'partial'].includes(po.status), `This purchase order is ${po.status}`);
   db.prepare("UPDATE purchase_orders SET status = 'cancelled', notes = TRIM(COALESCE(notes || ' · ', '') || ?) WHERE id = ?").run(`Cancelled by ${req.user.name}`, po.id);
   return poView(po.id);
+}));
+
+// A part-delivered order that won't be completed is closed, so it stops counting as open.
+app.post('/api/inv/pos/:id/close', h(req => {
+  const po = poView(req.params.id);
+  need(['approved', 'partial'].includes(po.status), `This purchase order is ${po.status}`);
+  db.prepare("UPDATE purchase_orders SET status = 'closed', notes = TRIM(COALESCE(notes || ' · ', '') || ?) WHERE id = ?").run(`Closed by ${req.user.name}`, po.id);
+  return poView(po.id);
+}));
+
+// R66: the month-end audit. System quantities stay out of what counters can read until the counts lock.
+const lastDayOfMonth = month => { const [y, m] = month.split('-').map(Number); return `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
+function auditView(id) {
+  const a = db.prepare('SELECT a.*, o.name AS outlet FROM stock_audits a LEFT JOIN outlets o ON o.id = a.outlet_id WHERE a.id = ?').get(id);
+  need(a, 'Audit not found');
+  a.items = db.prepare(`SELECT ai.*, m.name, m.unit, m.category, m.purchase_unit, m.units_per_purchase FROM stock_audit_items ai JOIN materials m ON m.id = ai.material_id
+    WHERE ai.audit_id = ? ORDER BY m.category, m.name`).all(id);
+  if (a.status === 'counting') for (const i of a.items) delete i.system_qty;
+  a.reason_above = Number(getSettings().audit_reason_above) || 0;
+  a.gain_value = round2(a.items.reduce((s, i) => s + Math.max(0, i.diff_value || 0), 0));
+  a.loss_value = round2(a.items.reduce((s, i) => s + Math.min(0, i.diff_value || 0), 0));
+  return a;
+}
+const auditMonthsOpen = outlet => {
+  const t = today(), thisMonth = t.slice(0, 7), prev = addDaysStr(`${thisMonth}-01`, -1).slice(0, 7);
+  const taken = new Set(db.prepare('SELECT month FROM stock_audits WHERE outlet_id = ?').all(outlet).map(r => r.month));
+  return [prev, ...(t === lastDayOfMonth(thisMonth) ? [thisMonth] : [])].filter(m => !taken.has(m));
+};
+app.get('/api/inv/audits', h(req => {
+  const outlet = requestContext().outletId, everywhere = can(req.user, 'po_approve');   // the owner approves audits from every location
+  return { months_open: auditMonthsOpen(outlet), audits: db.prepare(`SELECT a.id, a.month, a.status, o.name AS outlet, a.started_by, a.started_at, a.approved_by, a.approved_at, a.owner_note,
+      COUNT(ai.material_id) AS items, COALESCE(SUM(MAX(ai.diff_value, 0)), 0) AS gain_value, COALESCE(SUM(MIN(ai.diff_value, 0)), 0) AS loss_value
+    FROM stock_audits a LEFT JOIN outlets o ON o.id = a.outlet_id LEFT JOIN stock_audit_items ai ON ai.audit_id = a.id WHERE a.outlet_id = ? OR ? GROUP BY a.id ORDER BY a.month DESC, a.id DESC LIMIT 36`).all(outlet, everywhere ? 1 : 0) };
+}));
+app.get('/api/inv/audits/:id', h(req => auditView(req.params.id)));
+app.post('/api/inv/audits', h(req => {
+  const outlet = requestContext().outletId, month = String(req.body?.month || '');
+  need(/^\d{4}-\d{2}$/.test(month), 'Choose the month');
+  need(!db.prepare('SELECT 1 FROM stock_audits WHERE outlet_id = ? AND month = ?').get(outlet, month), 'That month already has an audit');
+  need(today() >= lastDayOfMonth(month), 'The month-end audit opens on the last day of the month');
+  if (today() === lastDayOfMonth(month)) {
+    const d = currentDay(outlet);
+    need(!d || d.date !== today() || d.status === 'closed', 'Finish End of Day first, then start the month-end audit');
+  }
+  const id = tx(() => {
+    const aid = Number(db.prepare('INSERT INTO stock_audits (outlet_id, month, started_by) VALUES (?,?,?)').run(outlet, month, req.user.name).lastInsertRowid);
+    db.prepare(`INSERT INTO stock_audit_items (audit_id, material_id, system_qty)
+      SELECT ?, m.id, COALESCE((SELECT qty FROM material_stock WHERE material_id = m.id AND outlet_id = ?), 0) FROM materials m WHERE m.active = 1`).run(aid, outlet);
+    return aid;
+  });
+  return auditView(id);
+}));
+app.put('/api/inv/audits/:id/counts', h(req => {
+  const a = auditView(req.params.id);
+  need(a.status === 'counting', 'The counts are locked');
+  const up = db.prepare('UPDATE stock_audit_items SET counted_qty = ? WHERE audit_id = ? AND material_id = ?');
+  tx(() => {
+    for (const i of Array.isArray(req.body?.items) ? req.body.items : []) {
+      const q = i.counted_qty === '' || i.counted_qty == null ? null : r3(i.counted_qty);
+      need(q == null || q >= 0, "A count can't be negative");
+      up.run(q, a.id, Number(i.material_id));
+    }
+  });
+  return auditView(a.id);
+}));
+// Counts lock here, and only now do the differences appear.
+app.post('/api/inv/audits/:id/submit', h(req => {
+  const a = auditView(req.params.id);
+  need(a.status === 'counting', 'The counts are already locked');
+  const missing = a.items.filter(i => i.counted_qty == null);
+  need(!missing.length, `${missing.length} item${missing.length === 1 ? ' is' : 's are'} not counted yet, starting with ${missing[0]?.name}`);
+  tx(() => {
+    db.prepare(`UPDATE stock_audit_items SET diff_qty = ROUND(counted_qty - system_qty, 3),
+      rate = (SELECT cost FROM materials WHERE id = material_id), diff_value = ROUND((counted_qty - system_qty) * (SELECT cost FROM materials WHERE id = material_id), 2) WHERE audit_id = ?`).run(a.id);
+    db.prepare("UPDATE stock_audits SET status = 'reasons', submitted_by = ?, submitted_at = datetime('now','localtime') WHERE id = ?").run(req.user.name, a.id);
+  });
+  return auditView(a.id);
+}));
+app.post('/api/inv/audits/:id/send', h(req => {
+  const a = auditView(req.params.id);
+  need(a.status === 'reasons', 'This audit is not waiting for reasons');
+  const given = new Map((Array.isArray(req.body?.items) ? req.body.items : []).map(i => [Number(i.material_id), cleanText(i.reason, 200)]));
+  const missing = a.items.filter(i => Math.abs(i.diff_value) > a.reason_above && !given.get(i.material_id));
+  need(!missing.length, `Give a reason for the difference on ${missing[0]?.name}`);
+  tx(() => {
+    const up = db.prepare('UPDATE stock_audit_items SET reason = ? WHERE audit_id = ? AND material_id = ?');
+    for (const [mid, reason] of given) up.run(reason || null, a.id, mid);
+    db.prepare("UPDATE stock_audits SET status = 'waiting' WHERE id = ?").run(a.id);
+  });
+  return auditView(a.id);
+}));
+app.post('/api/inv/audits/:id/approve', h(req => {
+  const a = auditView(req.params.id);
+  need(a.status === 'waiting', 'This audit is not waiting for approval');
+  const by = requestContext().approver || req.user.name;
+  tx(() => {
+    for (const i of a.items) {
+      moveMaterial(i.material_id, a.outlet_id, i.diff_qty, 'count', { by, refType: 'audit', refId: a.id, note: `Month-end audit ${a.month}: system ${i.system_qty} ${i.unit}, counted ${i.counted_qty}${i.reason ? ` · ${i.reason}` : ''}` });
+    }
+    db.prepare("UPDATE stock_audits SET status = 'approved', approved_by = ?, approved_at = datetime('now','localtime') WHERE id = ?").run(by, a.id);
+  });
+  return auditView(a.id);
+}));
+app.post('/api/inv/audits/:id/send-back', h(req => {
+  const a = auditView(req.params.id);
+  need(['reasons', 'waiting'].includes(a.status), 'This audit can no longer be sent back');
+  const reason = cleanText(req.body?.reason, 200);
+  need(reason, 'Say why it goes back for a recount');
+  tx(() => {
+    db.prepare('UPDATE stock_audit_items SET diff_qty = NULL, rate = NULL, diff_value = NULL WHERE audit_id = ?').run(a.id);   // the recount is blind again
+    db.prepare("UPDATE stock_audits SET status = 'counting', owner_note = ? WHERE id = ?").run(`Sent back by ${requestContext().approver || req.user.name}: ${reason}`, a.id);
+  });
+  return auditView(a.id);
+}));
+// Reopening lets backdated bills in again. The stock correction already made stays.
+app.post('/api/inv/audits/:id/reopen', h(req => {
+  const a = auditView(req.params.id);
+  need(a.status === 'approved', 'Only a closed month can be reopened');
+  const reason = cleanText(req.body?.reason, 200);
+  need(reason, 'Say why the month is reopened');
+  db.prepare("UPDATE stock_audits SET status = 'reopened', owner_note = ? WHERE id = ?").run(`Reopened by ${requestContext().approver || req.user.name}: ${reason}`, a.id);
+  return auditView(a.id);
+}));
+app.post('/api/inv/audits/:id/relock', h(req => {
+  const a = auditView(req.params.id);
+  need(a.status === 'reopened', 'This month is not reopened');
+  db.prepare("UPDATE stock_audits SET status = 'approved', owner_note = TRIM(COALESCE(owner_note || ' · ', '') || ?) WHERE id = ?").run(`Closed again by ${requestContext().approver || req.user.name}`, a.id);
+  return auditView(a.id);
+}));
+
+// The module's Home screen: what needs someone today.
+function noPoFigures(from, to, outlet) {
+  const where = `p.kind = 'purchase' AND p.void = 0 AND p.bill_date BETWEEN ? AND ?${outlet ? ` AND p.outlet_id = ${Number(outlet)}` : ''}`;
+  const all = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS v FROM purchases p WHERE ${where}`).get(from, to);
+  const off = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS v FROM purchases p WHERE ${where} AND p.po_id IS NULL`).get(from, to);
+  return { bills: all.n, value: round2(all.v), no_po_bills: off.n, no_po_value: round2(off.v), share: all.v ? round2(off.v / all.v * 100) : 0 };
+}
+app.get('/api/inv/home', h(() => {
+  const outlet = requestContext().outletId, t = today(), monthStart = `${t.slice(0, 7)}-01`;
+  const mats = materialView(outlet).filter(m => m.active);
+  const danger = mats.filter(m => m.danger_level > 0 && m.qty <= m.danger_level);
+  const low = mats.filter(m => m.min_level > 0 && m.qty < m.min_level && !(m.danger_level > 0 && m.qty <= m.danger_level));
+  const pending = db.prepare("SELECT id FROM purchase_orders WHERE status = 'raised' ORDER BY id DESC LIMIT 100").all().map(r => poView(r.id));
+  const reviews = db.prepare(`SELECT p.id, p.bill_no, p.bill_date, p.total, p.route, p.review_reason, p.created_by, s.name AS supplier FROM purchases p JOIN suppliers s ON s.id = p.supplier_id
+    WHERE p.review_status = 'pending' AND p.void = 0 ORDER BY p.id DESC LIMIT 100`).all();
+  const rises = db.prepare(`SELECT pi.material_id, m.name, m.unit, pi.rate, pi.prev_rate, p.bill_date, s.name AS supplier FROM purchase_items pi JOIN purchases p ON p.id = pi.purchase_id JOIN materials m ON m.id = pi.material_id JOIN suppliers s ON s.id = p.supplier_id
+    WHERE p.kind = 'purchase' AND p.void = 0 AND p.bill_date >= ? AND pi.prev_rate > 0 AND pi.rate > pi.prev_rate + 0.0001 ORDER BY (pi.rate - pi.prev_rate) / pi.prev_rate DESC LIMIT 50`).all(monthStart)
+    .map(r => ({ ...r, pct: round2((r.rate - r.prev_rate) / r.prev_rate * 100) }));
+  const dues = db.prepare('SELECT id FROM suppliers').all().reduce((a, s) => a + Math.max(0, supplierBalance(s.id)), 0);
+  const staleFrom = addDaysStr(t, -15);
+  return {
+    stock_value: round2(mats.reduce((a, m) => a + m.value, 0)), items: mats.length, details_missing: mats.filter(m => m.details_missing).length,
+    danger: danger.map(m => ({ id: m.id, name: m.name, qty: m.qty, unit: m.unit, level: m.danger_level })), low: low.map(m => ({ id: m.id, name: m.name, qty: m.qty, unit: m.unit, level: m.min_level })),
+    pos_waiting: pending, reviews, price_rises: rises, dues: round2(dues),
+    new_suppliers: db.prepare('SELECT COUNT(*) AS n FROM suppliers WHERE confirmed = 0').get().n,
+    pos_stale: db.prepare("SELECT COUNT(*) AS n FROM purchase_orders WHERE status IN ('approved','partial') AND date(created_at) < ?").get(staleFrom).n,
+    no_po: noPoFigures(monthStart, t, outlet), audits_open: auditMonthsOpen(outlet),
+    audit_waiting: db.prepare("SELECT a.id, a.month, o.name AS outlet FROM stock_audits a LEFT JOIN outlets o ON o.id = a.outlet_id WHERE a.status = 'waiting'").all(),
+    limit: poLimit(), po_required: poRequired(),
+  };
 }));
 
 // Transfers between outlets: sent at the average price, received (counted) at the other end; any shortfall is the variance.
@@ -4093,12 +4485,15 @@ function tabLines(items) {
     const qty = Number(it.qty);
     need(qty > 0, 'Quantity must be positive');
     let unit = round2(it.unit_price), details = it.details || null;
-    need(!details || details.kind === 'bundle', 'Take custom cakes on the cake order form');
+    need(!details || details.kind === 'bundle' || details.kind === 'choice', 'Take custom cakes on the cake order form');
+    let lineName = cleanText(it.name || 'Item', 120);
     if (details?.kind === 'bundle') ({ price: unit, details } = priceBundle(it.product_id, details));
+    else if (details?.kind === 'choice') ({ price: unit, details, name: lineName } = priceChoice(it.product_id, details));
     else if (it.product_id) {
       const p = productStmt.get(it.product_id);
       need(p, 'Unknown product');
       need(p.kind !== 'bundle', `Choose what goes in the ${it.name}`);
+      need(p.kind !== 'sized', `Choose the variation of ${p.name}`);
       need(!p.wholesale_only, `${p.name} is sold wholesale only`);
     }
     need(unit >= 0, 'Price cannot be negative');
@@ -4108,7 +4503,7 @@ function tabLines(items) {
       need(ncReason, `Say why ${it.name || 'the item'} is free`);
       menuPrice = unit; unit = 0;
     }
-    return { product_id: it.product_id || null, name: cleanText(it.name || 'Item', 120), qty, unit_price: unit, details, note: cleanText(it.note, 120) || null, menu_price: menuPrice, nc_reason: ncReason };
+    return { product_id: it.product_id || null, name: lineName, qty, unit_price: unit, details, note: cleanText(it.note, 120) || null, menu_price: menuPrice, nc_reason: ncReason };
   });
 }
 // Persons at the table and who serves it (for the pax, waiter and commission reports).
@@ -4906,11 +5301,12 @@ app.get('/api/production', h(req => {
 
   const map = new Map();
   const add = (pid, name, kind, qty) => {
-    if (!map.has(pid)) {
+    const sized = lookup(pid).kind === 'sized', key = sized ? `${pid}|${name}` : pid;   // R78: each size on its own row
+    if (!map.has(key)) {
       const p = lookup(pid);
-      map.set(pid, { product_id: pid, name: p.name || name, category: p.category, departments: p.departments, retail: 0, wholesale: 0, standing: 0, indents: 0 });
+      map.set(key, { product_id: pid, name: sized ? name : p.name || name, category: p.category, departments: p.departments, retail: 0, wholesale: 0, standing: 0, indents: 0 });
     }
-    map.get(pid)[kind] += qty;
+    map.get(key)[kind] += qty;
   };
   // Bundles count as their components; custom cakes are listed separately below.
   for (const l of lines) {
@@ -5001,7 +5397,7 @@ const shopOutlets = () => db.prepare("SELECT * FROM outlets WHERE active = 1 AND
 const shopOutlet = id => { const list = shopOutlets(); return list.find(o => o.id === Number(id)) || list[0] || { id: 1 }; };
 app.get('/api/shop/catalog', h(req => {
   const seasons = db.prepare('SELECT s.start_date, s.end_date FROM seasons s JOIN product_seasons ps ON ps.season_id = s.id WHERE ps.product_id = ?');
-  const products = productRows("WHERE p.active = 1 AND p.online_enabled = 1 AND p.wholesale_only = 0 AND COALESCE(op.active, 1) = 1", [], { outlet: shopOutlet(req.query.outlet).id, forSale: true })
+  const products = productRows("WHERE p.active = 1 AND p.kind <> 'sized' AND p.online_enabled = 1 AND p.wholesale_only = 0 AND COALESCE(op.active, 1) = 1", [], { outlet: shopOutlet(req.query.outlet).id, forSale: true })
     .map(p => ({ id: p.id, name: p.name, category: p.category, price: p.price, kind: p.kind, lead_days: p.lead_days, gst_rate: p.gst_rate,
       seasons: seasons.all(p.id), bundle: p.bundle ? { price_mode: p.bundle.price_mode, upcharge: p.bundle.upcharge,
         groups: p.bundle.groups.map(g => ({ id: g.id, name: g.name, min_qty: g.min_qty, max_qty: g.max_qty, max_distinct: g.max_distinct, min_each: g.min_each,
@@ -5066,7 +5462,7 @@ app.post('/api/shop/order', h(req => {
         photos: (Array.isArray(d.photos) ? d.photos : []).filter(u => /^\/uploads\/[\w-]+\.(jpg|png|webp)$/.test(u)).slice(0, 4), design_charge: 0, servings: Number(d.servings) || null,
       } };
     }
-    const p = productRows("WHERE p.id = ? AND p.active = 1 AND p.online_enabled = 1 AND p.wholesale_only = 0 AND COALESCE(op.active, 1) = 1", [Number(it.product_id)], { outlet: pickupOutlet.id, forSale: true })[0];
+    const p = productRows("WHERE p.id = ? AND p.active = 1 AND p.kind <> 'sized' AND p.online_enabled = 1 AND p.wholesale_only = 0 AND COALESCE(op.active, 1) = 1", [Number(it.product_id)], { outlet: pickupOutlet.id, forSale: true })[0];
     need(p, 'Something in your basket is no longer available — please remove it');
     if (p.kind === 'bundle') {
       need(it.details?.kind === 'bundle', `Choose what goes in the ${p.name}`);
@@ -5347,7 +5743,7 @@ const REPORTS = {
   commission: 'Staff commission', tips: 'Tips', kot_time: 'KOT process time',
   inv_stock: 'Current stock (materials)', inv_flow: 'Opening – closing stock', inv_consumption: 'Material consumption', inv_order_use: 'Bill wise consumption',
   inv_costing: 'Food costing', inv_purchases: 'Purchases', inv_returns: 'Purchase returns', inv_supplier_pay: 'Supplier payments', inv_dues: 'Supplier dues',
-  inv_transfers: 'Material transfers', inv_variance: 'Stock & transfer variance', inv_po: 'Purchase orders', inv_manual: 'Manual stock entries',
+  inv_transfers: 'Material transfers', inv_variance: 'Stock & transfer variance', inv_po: 'Purchase orders', inv_no_po: 'No-PO purchases', inv_manual: 'Manual stock entries',
   inv_wastage: 'Material wastage', inv_asof: 'Stock at a date & time', ledger: 'Payment ledger (to pay / to collect)',
   online_orders: 'Online orders', platforms: 'Platform summary & item performance', wallet: 'Customer wallet', gift_cards: 'Gift cards',
 };
@@ -5419,7 +5815,7 @@ const ORDER_TYPES = { dine_in: 'Dine-in', takeaway: 'Take away', pickup: 'Pick-u
 const ORDER_TYPE_SQL = { dine_in: 'o.tab_id IS NOT NULL', takeaway: "o.type = 'sale' AND o.tab_id IS NULL AND o.platform IS NULL", pickup: "o.type != 'sale' AND o.fulfillment = 'pickup'",
   delivery: "o.fulfillment = 'delivery' AND o.platform IS NULL", online: "o.platform IS NOT NULL" };
 const otypeOf = o => (o.platform ? 'Online' : o.tab_id ? 'Dine-in' : o.type === 'sale' ? 'Take away' : o.type === 'wholesale' ? 'Wholesale' : o.fulfillment === 'delivery' ? 'Delivery' : 'Pick-up');
-const PAY_LABEL = { cash: 'Cash', card: 'Card', upi: 'UPI', bank: 'Bank', cheque: 'Cheque', other: 'Other', credit: 'Account credit', wallet: 'Wallet', gift: 'Gift card', online: 'Paid online (platform)' };
+const PAY_LABEL = { petty: 'Petty cash', cash: 'Cash', card: 'Card', upi: 'UPI', bank: 'Bank', cheque: 'Cheque', other: 'Other', credit: 'Account credit', wallet: 'Wallet', gift: 'Gift card', online: 'Paid online (platform)' };
 function timeWindow(p, at, where, args) {
   const ok = v => /^\d{2}:\d{2}$/.test(v || '');
   const t = `strftime('%H:%M', ${at})`;
@@ -5553,9 +5949,9 @@ function purchaseReport(p, range, kind) {
     WHERE p.kind = ? AND p.void = 0 AND p.bill_date BETWEEN ? AND ? ${outletSql(p, 'p.outlet_id')} ORDER BY p.bill_date, p.id`).all(kind, range.from, range.to);
   const ret = kind === 'return';
   const rows = ps.map(x => ({ day: x.bill_date, bill: x.bill_no || `#${x.id}`, against: ret && x.return_of ? (db.prepare('SELECT bill_no FROM purchases WHERE id = ?').get(x.return_of)?.bill_no || `#${x.return_of}`) : '',
-    supplier: x.supplier, gstin: x.gstin || '', outlet: x.outlet, subtotal: x.subtotal, tax: x.tax, total: x.total, paid: x.paid, balance: round2(x.total - x.paid), due: x.due_date || '', notes: x.notes || '' }));
+    supplier: x.supplier, gstin: x.gstin || '', outlet: x.outlet, subtotal: x.subtotal, tax: x.tax, cartage: x.cartage, total: x.total, paid: x.paid, balance: round2(x.total - x.paid), due: x.due_date || '', notes: x.notes || '' }));
   const cols = [col('day', 'Bill date', 'date'), col('bill', ret ? 'Return no.' : 'Bill no.'), ...(ret ? [col('against', 'Against bill')] : []), col('supplier', 'Supplier'), col('gstin', 'GSTIN'),
-    ...(multiOutlet() ? [col('outlet', 'Outlet')] : []), col('subtotal', 'Before tax', 'money'), col('tax', 'Tax', 'money'), col('total', 'Total', 'money'),
+    ...(multiOutlet() ? [col('outlet', 'Outlet')] : []), col('subtotal', 'Before tax', 'money'), col('tax', 'Tax', 'money'), ...(ret ? [] : [col('cartage', 'Cartage', 'money')]), col('total', 'Total', 'money'),
     ...(ret ? [col('notes', 'Reason')] : [col('paid', 'Paid', 'money'), col('balance', 'Balance', 'money'), col('due', 'Due', 'date')])];
   const ids = ps.map(x => x.id);
   const items = ids.length ? db.prepare(`SELECT pi.*, m.name, m.unit, m.category FROM purchase_items pi JOIN materials m ON m.id = pi.material_id WHERE pi.purchase_id IN (${ids.join(',')})`).all() : [];
@@ -6320,7 +6716,7 @@ const builders = {
   },
 
   // Balances collected later: due bills and advance-order balances.
-  // ----- The cashier's reports: their own shop, view only (R39). buildReport fixes p.outlet. -----
+  // ----- The cashier's reports: their own shop (R39). buildReport fixes p.outlet. -----
   // R26: the kitchen's reports, by delivery date, built from the kitchen's own card: no prices or phone numbers.
   ck_orders(p, range) {
     const rows = kitchenReportRows(p, range);
@@ -6938,6 +7334,38 @@ const builders = {
       notes: ['Costs use each material\'s current average purchase price.'] };
   },
 
+  // R67: purchases that came without a purchase order, and the ways round the rule to watch for.
+  inv_no_po(p, range) {
+    const ROUTE = { po: 'With a PO', urgent: 'Approved supplier, urgent', daily: 'Daily supplier', local: 'Local market', unlisted: 'Not an approved supplier', direct: 'Approved supplier, PO rule off' };
+    const bills = db.prepare(`SELECT p.*, s.name AS supplier FROM purchases p JOIN suppliers s ON s.id = p.supplier_id WHERE p.kind = 'purchase' AND p.void = 0 AND p.bill_date BETWEEN ? AND ? ${outletSql(p, 'p.outlet_id')} ORDER BY p.bill_date, p.id`).all(range.from, range.to);
+    const noPo = bills.filter(b => !b.po_id), total = sum(bills, 'total'), value = sum(noPo, 'total');
+    const label = b => ROUTE[b.route] || 'Before this rule';
+    const days = Math.round((new Date(range.to) - new Date(range.from)) / 86400000) + 1;
+    const before = noPoFigures(addDaysStr(range.from, -days), addDaysStr(range.from, -1), p.outlet && p.outlet !== 'all' ? p.outlet : null);
+    const share = total ? round2(value / total * 100) : 0;
+    const group = (rows, key, head) => [...groupBy(rows, key)].map(([k, rs]) => ({ [head]: k, bills: rs.length, value: sum(rs, 'total') })).sort((a, b) => b.value - a.value);
+    const money3 = head => [col(head, head === 'route' ? 'Route' : head === 'supplier' ? 'Supplier' : 'Saved by'), col('bills', 'Bills', 'int'), col('value', 'Value', 'money')];
+    const ids = noPo.map(b => b.id);
+    const lines = ids.length ? db.prepare(`SELECT pi.material_id, pi.qty, pi.amount, m.name, m.unit, m.supplier1_id, m.supplier2_id, p.supplier_id, s.name AS supplier, p.bill_date, p.bill_no, p.id AS bill FROM purchase_items pi
+      JOIN materials m ON m.id = pi.material_id JOIN purchases p ON p.id = pi.purchase_id JOIN suppliers s ON s.id = p.supplier_id WHERE p.id IN (${ids.join(',')})`).all() : [];
+    const byItem = [...groupBy(lines, l => l.material_id)].map(([, ls]) => ({ name: ls[0].name, unit: ls[0].unit, qty: r3(ls.reduce((a, l) => a + l.qty, 0)), value: sum(ls, 'amount') })).sort((a, b) => b.value - a.value);
+    const offList = db.prepare(`SELECT p.bill_date AS day, COALESCE(p.bill_no, '#' || p.id) AS bill, s.name AS supplier, m.name, pi.amount AS value, p.created_by AS by_name FROM purchase_items pi JOIN purchases p ON p.id = pi.purchase_id
+      JOIN materials m ON m.id = pi.material_id JOIN suppliers s ON s.id = p.supplier_id WHERE p.kind = 'purchase' AND p.void = 0 AND p.bill_date BETWEEN ? AND ? ${outletSql(p, 'p.outlet_id')}
+      AND (m.supplier1_id IS NOT NULL OR m.supplier2_id IS NOT NULL) AND p.supplier_id IS NOT m.supplier1_id AND p.supplier_id IS NOT m.supplier2_id ORDER BY p.bill_date`).all(range.from, range.to);
+    const late = db.prepare(`SELECT po.id, date(po.created_at) AS day, s.name AS supplier, po.raised_by, po.approved_by, CAST(ROUND((julianday(MIN(p.created_at)) - julianday(po.created_at)) * 1440) AS INTEGER) AS minutes
+      FROM purchase_orders po JOIN purchases p ON p.po_id = po.id JOIN suppliers s ON s.id = po.supplier_id WHERE p.void = 0 AND date(po.created_at) BETWEEN ? AND ? ${outletSql(p, 'po.outlet_id')} GROUP BY po.id HAVING minutes <= 30 ORDER BY po.id`).all(range.from, range.to)
+      .map(r => ({ ...r, no: `PO-${r.id}` }));
+    return { kpis: [{ label: 'Bills without a PO', value: noPo.length, fmt: 'int' }, { label: 'Value without a PO', value, fmt: 'money' }, { label: 'Share of all purchases', value: share, fmt: 'pct' },
+        { label: 'Same days before: share', value: before.share, fmt: 'pct' }, { label: 'Same days before: value', value: before.no_po_value, fmt: 'money' }, { label: 'POs raised shortly before receipt', value: late.length, fmt: 'int' }],
+      tables: [{ title: 'By route', columns: money3('route'), rows: group(noPo.map(b => ({ ...b, route_name: label(b) })), b => b.route_name, 'route') },
+        { title: 'By supplier', columns: money3('supplier'), rows: group(noPo, b => b.supplier, 'supplier') },
+        { title: 'By item', columns: [col('name', 'Item'), col('unit', 'Unit'), ncol('qty', 'Quantity', 'num'), col('value', 'Value before GST', 'money')], rows: byItem },
+        { title: 'By person', columns: money3('created_by'), rows: group(noPo, b => b.created_by || '', 'created_by') },
+        { title: 'Bought away from approved suppliers', columns: [col('day', 'Date', 'date'), col('bill', 'Bill'), col('supplier', 'Supplier'), col('name', 'Item'), col('value', 'Value before GST', 'money'), col('by_name', 'Saved by')], rows: offList },
+        { title: 'POs raised shortly before receipt', columns: [col('no', 'PO'), col('day', 'Date', 'date'), col('supplier', 'Supplier'), col('raised_by', 'Raised by'), col('approved_by', 'Approved by'), ncol('minutes', 'Minutes before receipt', 'int')], rows: late }],
+      notes: ['Bills saved before the PO rule show as "Before this rule".', 'A PO counts as raised shortly before receipt when its goods were first received within 30 minutes.'] };
+  },
+
   inv_purchases(p, range) { return purchaseReport(p, range, 'purchase'); },
   inv_returns(p, range) { return purchaseReport(p, range, 'return'); },
 
@@ -7007,7 +7435,7 @@ const builders = {
   // Purchase orders: raised, approved, received, and what arrived against what was ordered.
   inv_po(p, range) {
     const pos = db.prepare(`SELECT id FROM purchase_orders WHERE date(created_at) BETWEEN ? AND ? ${outletSql(p, 'outlet_id')} ORDER BY id`).all(range.from, range.to).map(r => poView(r.id));
-    const S = { raised: 'Waiting for approval', approved: 'Approved', partial: 'Part received', received: 'Received', cancelled: 'Cancelled' };
+    const S = { raised: 'Waiting for approval', approved: 'Approved', partial: 'Part received', received: 'Received', closed: 'Closed', cancelled: 'Cancelled' };
     const rows = pos.map(po => ({ no: `PO-${po.id}`, day: po.created_at.slice(0, 10), supplier: po.supplier, status: S[po.status], raised_by: po.raised_by || '', approved_by: po.approved_by || '',
       expected: po.expected_on || '', value: po.value, received_value: round2(po.items.reduce((a, i) => a + i.received_qty * i.rate, 0)) }));
     const cols = [col('no', 'PO'), col('day', 'Date', 'date'), col('supplier', 'Supplier'), col('status', 'Status'), col('raised_by', 'Raised by'), col('approved_by', 'Approved by'), col('expected', 'Expected', 'date'),
@@ -7238,6 +7666,250 @@ function xlsxCell(v, fmt, bold, muted) {
   if (numeric) return { v: Number(v), num: true, style: muted ? 5 : fmt === 'int' ? (bold ? 1 : 0) : bold ? 3 : 2 };
   return { v: fmt === 'date' || fmt === 'datetime' ? fmtCell(v, fmt) : String(v), style: muted ? 4 : bold ? 1 : 0 };
 }
+// A plain workbook from [{ name, xml }] sheets.
+function xlsxBook(sheets) {
+  return zipFiles(xlsxParts(sheets));
+}
+// ----- Excel (.xlsx) reading: only what the raw material upload needs, without a spreadsheet library -----
+function unzipFiles(buf) {
+  let end = -1;
+  for (let i = buf.length - 22; i >= 0 && i >= buf.length - 66000; i--) if (buf.readUInt32LE(i) === 0x06054b50) { end = i; break; }
+  if (end < 0) throw new Error('not a zip');
+  const count = buf.readUInt16LE(end + 10), files = new Map();
+  let at = buf.readUInt32LE(end + 16);
+  for (let n = 0; n < count; n++) {
+    if (buf.readUInt32LE(at) !== 0x02014b50) throw new Error('bad zip');
+    const method = buf.readUInt16LE(at + 10), comp = buf.readUInt32LE(at + 20), nameLen = buf.readUInt16LE(at + 28), extra = buf.readUInt16LE(at + 30), note = buf.readUInt16LE(at + 32), local = buf.readUInt32LE(at + 42);
+    const name = buf.toString('utf8', at + 46, at + 46 + nameLen);
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28), raw = buf.subarray(start, start + comp);
+    files.set(name, () => (method === 8 ? inflateRawSync(raw, { maxOutputLength: 40 * 1024 * 1024 }) : raw).toString('utf8'));
+    at += 46 + nameLen + extra + note;
+  }
+  return files;
+}
+const xmlText = s => String(s).replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+const xmlPlain = s => s.replace(/<(\/?)[A-Za-z0-9]+:(sheet|sheets|row|c|v|t|is|si|r)\b/g, '<$1$2');
+const allText = s => [...s.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map(x => xmlText(x[1])).join('');
+const colIndex = ref => { let n = 0; for (const ch of String(ref).replace(/\d+/g, '').toUpperCase()) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+// The first sheet as [{ row, cells: [text by column] }].
+function readFirstSheet(buf) {
+  const files = unzipFiles(buf), read = name => files.get(name)?.();
+  const book = xmlPlain(read('xl/workbook.xml') || ''), rels = read('xl/_rels/workbook.xml.rels') || '';
+  const rid = /<sheet\b[^>]*r:id="([^"]+)"/.exec(book)?.[1];
+  const target = rid && [...rels.matchAll(/<Relationship\b[^>]*>/g)].map(x => x[0]).find(x => x.includes(`Id="${rid}"`))?.match(/Target="([^"]+)"/)?.[1];
+  const path = target ? (target.startsWith('/') ? target.slice(1) : `xl/${target}`) : 'xl/worksheets/sheet1.xml';
+  const sheet = read(path);
+  if (!sheet) throw new Error('no sheet');
+  const shared = [...xmlPlain(read('xl/sharedStrings.xml') || '').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map(x => allText(x[1]));
+  const out = [];
+  for (const r of xmlPlain(sheet).matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+    const row = Number(/\br="(\d+)"/.exec(r[1])?.[1]) || out.length + 1, cells = [];
+    for (const c of (r[2] || '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const ref = /\br="([A-Z]+\d+)"/.exec(c[1])?.[1], type = /\bt="(\w+)"/.exec(c[1])?.[1], body = c[2] || '';
+      if (!ref) continue;
+      const v = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(body)?.[1];
+      cells[colIndex(ref)] = String(type === 's' ? shared[Number(v)] ?? '' : type === 'inlineStr' ? allText(body) : v != null ? xmlText(v) : '').trim();
+    }
+    if (cells.some(Boolean)) out.push({ row, cells });
+  }
+  return out;
+}
+// R65: the raw material sheet. The headers are the format; the code ties a row back to an item, so its name can be corrected.
+const MATERIAL_SHEET = [['code', 'Item code (blank for a new item)'], ['brand', 'Brand'], ['item', 'Item name'], ['category', 'Category'], ['unit', 'Stock unit'], ['purchase_unit', 'Purchase unit'],
+  ['units_per_purchase', 'Stock units in one purchase unit'], ['supplier1', 'Approved supplier 1'], ['supplier2', 'Approved supplier 2'], ['min_level', 'Minimum stock level'], ['danger_level', 'Danger level'],
+  ['gst_rate', 'GST %'], ['hsn', 'HSN'], ['opening', 'Opening stock (new items only)'], ['cost', 'Opening price per stock unit (new items only)'], ['average', 'Average price (not uploaded)']];
+const NUM_COLS = new Set(['code', 'units_per_purchase', 'min_level', 'danger_level', 'gst_rate', 'opening', 'cost', 'average']);
+function sendMaterialBook(res, title, mats) {
+  const head = MATERIAL_SHEET.map(([, label]) => ({ v: label, style: 1 }));
+  const rows = mats.map(m => ({ ...m, code: m.id, item: m.item || m.name, average: m.cost, opening: '', cost: '' })).map(m => MATERIAL_SHEET.map(([k]) => (m[k] === '' || m[k] == null ? null : { v: m[k], num: NUM_COLS.has(k) })));
+  const help = [['How to fill this in'], ['Fill one row per raw material on the first sheet, keep the column headers as they are, and upload the file under Raw materials.'], ['Nothing saves until the preview shows no errors and you confirm.'], [],
+    ['Column', 'What to enter', 'Example'], ['Brand', 'The brand. Use "No brand" for loose items such as vegetables', 'Amul'], ['Item name', 'The item without the brand', 'Butter 500 g'], ['Category', 'Your own groups', 'Dairy'],
+    ['Stock unit', `The small unit used in the store. One of ${UNITS.join(', ')}`, 'pcs'], ['Purchase unit', 'The unit you buy in, from the same list', 'box'], ['Stock units in one purchase unit', '1 box = 50 pcs is entered as 50. Enter 1 if the two units are the same', '50'],
+    ['Approved supplier 1', 'Required. Use "Local market" for market buying. A new name is created as a new supplier for the owner to confirm', 'Sharma Dairy'], ['Approved supplier 2', 'Optional backup', ''],
+    ['Minimum stock level', 'In stock units. Below this it is time to order', '100'], ['Danger level', "In stock units. About to run out. Can't be above the minimum", '20'], ['GST %, HSN', 'Used on purchase bills', '12'],
+    ['Opening stock and price', 'New items only, once. In stock units. After that stock changes only through bills, counts and the audit', '60'], ['Average price', 'Calculated from bills. Shown for reference and ignored on upload', '']]
+    .map(r => r.map((v, i) => ({ v, style: i === 0 && r.length > 1 ? 1 : 0 })));
+  const book = xlsxBook([{ name: 'Raw materials', xml: xlsxSheet([head, ...rows], { freeze: 1 }) }, { name: 'Instructions', xml: xlsxSheet(help) }]);
+  res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="${title.replace(/[^\w-]+/g, '_')}.xlsx"` }).send(book);
+}
+// R78: the menu sheet. The headers are the format; the serial number is the till's short code and ties a row back to an item.
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const MENU_SHEET = [['code', 'Serial number *'], ['name', 'Item name *'], ['category', 'Category *'], ['food', 'Food type *'], ['has_var', 'Has variation? *'], ['base', 'Base price (₹)'],
+  ...[1, 2, 3, 4].flatMap(i => [[`v${i}`, `Variation ${i}`], [`v${i}p`, `Variation ${i} price (₹)`]]), ['has_add', 'Has add-ons? *'],
+  ...[1, 2, 3, 4, 5].flatMap(i => [[`a${i}`, `Add-on ${i}`], [`a${i}p`, `Add-on ${i} price (₹)`]]), ['sold', 'Sold by'], ['gst', 'GST %']];
+function menuBook() {
+  const head = MENU_SHEET.map(([, label]) => ({ v: label, style: 1 }));
+  const rows = productRows("WHERE p.kind <> 'bundle'").map(p => {
+    const row = { code: p.code, name: p.name, category: p.category, food: p.food_type, has_var: p.variations.length ? 'Yes' : 'No', base: p.variations.length ? null : p.base_price,
+      has_add: p.addons.length ? 'Yes' : 'No', sold: p.by_weight ? 'Weight' : 'Piece', gst: p.gst_rate };
+    p.variations.forEach((o, i) => { row[`v${i + 1}`] = o.name; row[`v${i + 1}p`] = o.price; });
+    p.addons.forEach((o, i) => { row[`a${i + 1}`] = o.name; row[`a${i + 1}p`] = o.price; });
+    return MENU_SHEET.map(([k]) => (row[k] == null || row[k] === '' ? null : { v: row[k], num: typeof row[k] === 'number' }));
+  });
+  const help = [['This is your menu as it stands today. Change it and upload it under Menu, Products.'], ['A serial number already on the menu updates that item. A new one adds an item. Nothing is deleted, and stock never changes.'],
+    ['Base price is only for items without variations. Each variation holds its full selling price. A blank GST % keeps what the item has now.']].map(r => r.map(v => ({ v })));
+  return xlsxBook([{ name: 'Menu', xml: xlsxSheet([head, ...rows], { freeze: 1 }) }, { name: 'Read me', xml: xlsxSheet(help) }]);
+}
+function menuImport(file, apply) {
+  need(typeof file === 'string' && file, 'Choose the Excel file');
+  const buf = Buffer.from(file, 'base64');
+  need(buf.length <= 5 * 1024 * 1024, 'That file is too large. The limit is 5 MB');
+  let sheet;
+  try { sheet = readFirstSheet(buf); } catch { need(false, 'That file could not be read. Save it as an Excel workbook (.xlsx) and try again'); }
+  need(sheet.length, 'The first sheet is empty');
+  const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9%]+/g, '');
+  const headers = sheet[0].cells.map(norm), at = Object.fromEntries(MENU_SHEET.map(([k, label]) => [k, headers.indexOf(norm(label))]));
+  const missing = MENU_SHEET.find(([k]) => !['sold', 'gst'].includes(k) && at[k] < 0);
+  need(!missing, `This file is not the menu format. Missing column: ${missing?.[1].replace(' *', '')}. Download the format and use its headers`);
+  const options = productOptions(), byCode = db.prepare('SELECT * FROM products WHERE code = ?'), byName = db.prepare('SELECT * FROM products WHERE lower(name) = lower(?)');
+  const sameCategory = new Map(db.prepare('SELECT DISTINCT category FROM products ORDER BY category').all().map(c => [c.category.toLowerCase(), c]));
+  const errors = [], added = [], changed = [], parsed = [], codes = new Map(), names = new Map();
+  let unchanged = 0;
+  const rowsIn = sheet.slice(1).filter(({ row, cells }) => {
+    const val = k => (at[k] >= 0 ? cells[at[k]] ?? '' : '');
+    if (row === 2 && !/^\d+(\.0+)?$/.test(val('code'))) return false;   // the pale notes row under the headings
+    return MENU_SHEET.some(([k]) => val(k) !== '');                      // a row with only the Check column is empty
+  });
+  need(rowsIn.length, 'There are no items under the headers');
+  need(rowsIn.length <= 2000, 'That is more than 2000 rows');
+  for (const { row, cells } of rowsIn) {
+    const val = k => (at[k] >= 0 ? cells[at[k]] ?? '' : '');
+    const name = cleanText(val('name'), 120), problems = [];
+    const yesNo = (k, label) => { const v = val(k).toLowerCase(); if (v !== 'yes' && v !== 'no') problems.push(`${label} must be Yes or No`); return v === 'yes'; };
+    const code = Number(val('code'));
+    if (!Number.isInteger(code) || code < 1 || code > 999999) problems.push('Serial number must be a whole number');
+    else if (codes.has(code)) problems.push(`Serial number ${code} is also on row ${codes.get(code)}`);
+    else codes.set(code, row);
+    if (!name) problems.push('Enter the item name');
+    else if (names.has(name.toLowerCase())) problems.push(`${name} is also on row ${names.get(name.toLowerCase())}`);
+    else names.set(name.toLowerCase(), row);
+    // "cake slices" joins an existing "Cake Slices" instead of making a second tab on the till.
+    const typedCategory = cleanText(val('category'), 60), category = sameCategory.get(typedCategory.toLowerCase())?.category || typedCategory;
+    if (!category) problems.push('Enter the category');
+    const hasVar = yesNo('has_var', 'Has variation?'), hasAdd = yesNo('has_add', 'Has add-ons?');
+    const collect = (prefix, count, what, on) => {
+      const typed = [];
+      for (let i = 1; i <= count; i++) if (val(`${prefix}${i}`) !== '' || val(`${prefix}${i}p`) !== '') typed.push({ name: val(`${prefix}${i}`), price: val(`${prefix}${i}p`) });
+      if (on && !typed.length) problems.push(`Enter the ${what}s, or choose No`);
+      if (!on && typed.length) problems.push(`Clear the ${what}s, or choose Yes`);
+      try { return on ? cleanOptions(typed, what, count) : []; } catch (e) { problems.push(e.message); return []; }
+    };
+    const variations = collect('v', 4, 'variation', hasVar), addons = collect('a', 5, 'add-on', hasAdd);
+    const baseText = val('base'), base = Number(baseText);
+    if (hasVar && baseText !== '') problems.push('Clear the base price: the variations have the prices');
+    if (!hasVar && (baseText === '' || !(base >= 0))) problems.push('Enter the base price');
+    const old = Number.isInteger(code) ? byCode.get(code) : null, sameName = name ? byName.get(name) : null;
+    // An item from before food types can stay blank, so the owner can change prices on the current menu without labelling everything first.
+    const food = FOOD_TYPES.find(f => f.toLowerCase() === val('food').toLowerCase()) || null;
+    if (!food && !(old && !old.food_type && !val('food'))) problems.push(`Food type must be ${FOOD_TYPES.join(', ')}`);
+    if (old?.kind === 'bundle') problems.push(`${old.name} is a bundle and can't be uploaded`);
+    if (sameName && sameName.id !== old?.id) problems.push(`There is already an item called ${sameName.name}, serial number ${sameName.code}`);
+    const soldText = val('sold').toLowerCase();
+    if (soldText && !['piece', 'weight'].includes(soldText)) problems.push('Sold by must be Piece or Weight');
+    const by_weight = soldText ? (soldText === 'weight' ? 1 : 0) : old?.by_weight || 0;
+    let gst = old ? old.gst_rate : null;
+    if (val('gst') !== '') { try { gst = gstRateOrNull(val('gst').replace('%', '').trim()); } catch (e) { problems.push(e.message); } }
+    problems.push(...optionProblems(old, { by_weight, wholesale_only: old?.wholesale_only }, variations, addons));
+    for (const message of problems) errors.push({ row, item: name, message });
+    const price = hasVar ? (variations.length ? Math.min(...variations.map(o => o.price)) : 0) : round2(base);
+    parsed.push({ row, code, name, category, food, price, by_weight, gst, variations, addons, old });
+  }
+  for (const p of parsed) {
+    if (!p.old) { added.push({ row: p.row, name: p.name }); continue; }
+    const now = o => JSON.stringify([o.name, o.category, o.price, o.food, o.by_weight, o.gst, o.variations, o.addons]);
+    const had = { name: p.old.name, category: p.old.category, price: p.old.price, food: p.old.food_type, by_weight: p.old.by_weight, gst: p.old.gst_rate,
+      variations: options.variations.get(p.old.id) || [], addons: options.addons.get(p.old.id) || [] };
+    if (now(had) === now(p)) unchanged++; else changed.push({ row: p.row, name: p.name });
+  }
+  const summary = { added, changed, unchanged, errors };
+  if (!apply) return summary;
+  need(!errors.length, 'Fix the errors in the file first');
+  tx(() => {
+    for (const p of parsed) {
+      let id = p.old?.id;
+      if (id) db.prepare('UPDATE products SET name = ?, category = ?, price = ?, food_type = ?, by_weight = ?, gst_rate = ? WHERE id = ?').run(p.name, p.category, p.price, p.food, p.by_weight, p.gst, id);
+      else {
+        id = Number(db.prepare('INSERT INTO products (name, category, price, food_type, by_weight, gst_rate, track_stock) VALUES (?, ?, ?, ?, ?, ?, 0)').run(p.name, p.category, p.price, p.food, p.by_weight, p.gst).lastInsertRowid);
+        setCode(id, p.code);
+      }
+      saveOptions(id, p.variations, p.addons);
+    }
+  });
+  return { ...summary, saved: true };
+}
+function materialImport(file, apply, by) {
+  need(typeof file === 'string' && file, 'Choose the Excel file');
+  const buf = Buffer.from(file, 'base64');
+  need(buf.length <= 5 * 1024 * 1024, 'That file is too large. The limit is 5 MB');
+  let sheet;
+  try { sheet = readFirstSheet(buf); } catch { need(false, 'That file could not be read. Save it as an Excel workbook (.xlsx) and try again'); }
+  need(sheet.length, 'The first sheet is empty');
+  const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9%]+/g, '');
+  const headers = sheet[0].cells.map(norm), at = Object.fromEntries(MATERIAL_SHEET.map(([k, label]) => [k, headers.indexOf(norm(label))]));
+  const required = MATERIAL_SHEET.filter(([k]) => !['code', 'supplier2', 'gst_rate', 'hsn', 'opening', 'cost', 'average'].includes(k)).filter(([k]) => at[k] < 0);
+  need(!required.length, `This file is not the raw material format. Missing column: ${required[0]?.[1]}. Download the format and use its headers`);
+  const rowsIn = sheet.slice(1);
+  need(rowsIn.length <= 5000, 'That is more than 5000 rows');
+  const suppliers = new Map(db.prepare('SELECT id, name FROM suppliers WHERE active = 1').all().map(s => [s.name.toLowerCase(), s]));
+  const fresh = new Map(), errors = [], added = [], changed = [], seen = new Map();
+  let same = 0;
+  const parsed = [];
+  for (const { row, cells } of rowsIn) {
+    const val = k => (at[k] >= 0 ? cells[at[k]] ?? '' : '');
+    const sup = k => {
+      const name = cleanText(val(k), 80);
+      if (!name) return { id: null };
+      const s = suppliers.get(name.toLowerCase());
+      if (s) return { id: s.id };
+      fresh.set(name.toLowerCase(), name);
+      return { name };
+    };
+    const s1 = sup('supplier1'), s2 = sup('supplier2');
+    const { problems, fields } = materialFields({ brand: val('brand'), item: val('item'), category: val('category'), unit: val('unit'), purchase_unit: val('purchase_unit'), units_per_purchase: val('units_per_purchase'),
+      min_level: val('min_level'), danger_level: val('danger_level'), gst_rate: val('gst_rate'), hsn: val('hsn'), supplier1_id: s1.id, supplier1_new: !!s1.name, supplier2_id: s2.id, old_unit: val('code') ? matRow(val('code'))?.unit : undefined });
+    if (s1.name && s1.name.toLowerCase() === s2.name?.toLowerCase()) problems.push('Approved supplier 1 and 2 must be different');
+    const code = val('code');
+    let old = null;
+    if (code) { old = matRow(code); if (!old) problems.push(`No item has the code ${code}`); else if (old.kind !== 'raw') problems.push(`${old.name} is a semi-finished item and can't be uploaded`); }
+    const byName = db.prepare('SELECT * FROM materials WHERE lower(name) = lower(?)').get(fields.name);
+    if (old && byName && byName.id !== old.id) problems.push(`There is already an item called ${fields.name}`);
+    if (!old && byName) { if (byName.kind === 'raw') old = byName; else problems.push(`${fields.name} is a semi-finished item and can't be uploaded`); }
+    if (old && fields.unit !== old.unit && materialInUse(old.id)) problems.push(`The stock unit of ${old.name} is locked, because it already has stock entries`);
+    const opening = val('opening') === '' ? 0 : Number(val('opening')), cost = val('cost') === '' ? 0 : Number(val('cost'));
+    if (!(opening >= 0)) problems.push('Opening stock must be a number');
+    if (!(cost >= 0)) problems.push('Opening price must be a number');
+    if (old && (opening || cost)) problems.push(`${old.name} already exists, so its stock and average price can't be changed by an upload`);
+    const key = fields.name.toLowerCase();
+    if (fields.item && seen.has(key)) problems.push(`${fields.name} is also on row ${seen.get(key)}`);
+    seen.set(key, row);
+    for (const message of problems) errors.push({ row, item: fields.name, message });
+    parsed.push({ row, fields, old, s1, s2, opening, cost });
+  }
+  need(parsed.length, 'There are no items under the headers');
+  for (const p of parsed) {
+    if (!p.old) { added.push({ row: p.row, name: p.fields.name }); continue; }
+    const fieldsSame = ['name', 'category', 'unit', 'purchase_unit', 'units_per_purchase', 'min_level', 'danger_level', 'gst_rate', 'hsn', 'brand', 'item'].every(k => (p.fields[k] ?? null) === (p.old[k] ?? null))
+      && !p.s1.name && !p.s2.name && p.fields.supplier1_id === p.old.supplier1_id && p.fields.supplier2_id === p.old.supplier2_id;
+    if (fieldsSame) same++; else changed.push({ row: p.row, name: p.fields.name });
+  }
+  const summary = { added, changed, unchanged: same, new_suppliers: [...fresh.values()], errors };
+  if (!apply) return summary;
+  need(!errors.length, 'Fix the errors in the file first');
+  tx(() => {
+    const ids = new Map();
+    for (const [key, name] of fresh) ids.set(key, Number(db.prepare('INSERT INTO suppliers (name, confirmed) VALUES (?, 0)').run(name).lastInsertRowid));
+    for (const p of parsed) {
+      const f = { ...p.fields };
+      if (p.s1.name) f.supplier1_id = ids.get(p.s1.name.toLowerCase());
+      if (p.s2.name) f.supplier2_id = ids.get(p.s2.name.toLowerCase());
+      if (p.old) { updateMaterial(p.old.id, { ...f, active: p.old.active }); continue; }
+      const mid = saveMaterial(f, r4(p.cost));
+      if (p.opening) moveMaterial(mid, requestContext().outletId, r3(p.opening), 'opening', { rate: r4(p.cost), by, note: 'Opening stock, Excel upload' });
+    }
+  });
+  return { ...summary, saved: true };
+}
 function reportXlsx(m) {
   const sheets = [];
   const summary = [[{ v: `${m.bakery || ''} · ${m.title}`, style: 1 }], [{ v: 'Period' }, { v: m.period.label }], [{ v: 'Basis' }, { v: m.basis_label || '' }],
@@ -7255,7 +7927,10 @@ function reportXlsx(m) {
     if (!t.rows.length) rows.push([{ v: 'Nothing in this period', style: 4 }]);
     sheets.push({ name, xml: xlsxSheet(rows, { freeze: 2 }) });
   }
-  const files = [
+  return xlsxBook(sheets);
+}
+function xlsxParts(sheets) {
+  return [
     { name: '[Content_Types].xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>
 <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
@@ -7269,7 +7944,6 @@ ${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" Co
     { name: 'xl/styles.xml', data: XLSX_STYLES },
     ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: s.xml })),
   ];
-  return zipFiles(files);
 }
 const reportFileName = m => `${m.title} ${m.period.from}${m.period.to !== m.period.from ? ` to ${m.period.to}` : ''}`.replace(/[^\w-]+/g, '_');
 function sendXlsx(res, m) {

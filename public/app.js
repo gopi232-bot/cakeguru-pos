@@ -1,6 +1,7 @@
 // BakeWise POS — single-page front end. No build step; talks to the JSON API in server/index.js.
 // The same code runs two apps: the POS (/, counter and kitchen of one outlet, PIN sign-in on trusted devices)
 // and the dashboard (/dashboard, owners, managers and the office, password sign-in from anywhere).
+import { initTables, namePdf, PDF_HINT } from './tables.js';
 const APP = document.body.dataset.app === 'dash' ? 'dash' : 'pos';
 const DASH = APP === 'dash';
 
@@ -558,8 +559,8 @@ const NAV = [
   { view: 'products', icon: '🥐', label: 'Products', perm: 'manage', app: 'dash' },
   { view: 'cakemenu', icon: '🎂', label: 'Cake menu', perm: 'manage', app: 'dash' },
   { view: 'inventory', icon: '🧺', label: 'Stores & purchasing', perm: 'back_view', app: 'dash' },
-  { view: 'production', icon: '👩‍🍳', label: 'Bake list', perm: 'back_view', app: 'dash' },
-  { view: 'finished', icon: '🏭', label: 'Finished goods', perm: 'back_view', app: 'dash' },
+  { view: 'production', icon: '👩‍🍳', label: 'Bake list', perm: ['production', 'oversee'], app: 'dash' },
+  { view: 'finished', icon: '🏭', label: 'Finished goods', perm: ['production', 'oversee'], app: 'dash' },
   { view: 'outlets', icon: '🏬', label: 'Outlets', perm: 'manage', app: 'dash', multiOrAdmin: true },
   { view: 'reports', icon: '📈', label: 'Reports', perm: 'back_view', app: 'dash' },
   { view: 'eod', icon: '🌙', label: 'Days', perm: ['approve', 'oversee'], app: 'both', menu: 'dash', href: '#/eod/history' },
@@ -661,11 +662,16 @@ const tierLabel = (i, n) => n === 1 ? 'Cake' : i === 0 ? 'Tier 1 (bottom)' : i =
 
 const isCake = i => i.details?.kind === 'cake';
 const isAddon = i => i.details?.kind === 'cake_addon';
+// R78: the green, red or yellow dot for Veg, Non-veg or Eggless.
+const foodDot = p => (p.food_type ? `<span class="ft-dot ft-${p.food_type.toLowerCase().replace(/[^a-z]/g, '')}" title="${esc(p.food_type)}"></span> ` : '');
+// R78: a line with its add-ons, for documents that print only one name.
+const itemLabel = i => (i.details?.kind === 'choice' && i.details.addons?.length ? `${i.name} + ${i.details.addons.map(x => x.name).join(', ')}` : i.name);
 const bundleText = d => d.groups.flatMap(g => g.items.map(i => `${i.qty}× ${i.name}`)).join(', ');
 
 // One-line summary for the cart and lists.
 function cakeSummary(d) {
   if (d.kind === 'bundle') return [bundleText(d), d.notes].filter(Boolean).join(' · ');
+  if (d.kind === 'choice') return d.addons?.length ? `+ ${d.addons.map(a => a.name).join(', ')}` : '';
   if (d.version === 3) return [d.flavours.map(f => f.name).join(' + '), d.cake_type, d.message && `“${d.message}”`, cakePhotos(d).length && `📷 ${cakePhotos(d).length}`,
     d.voice_notes?.length && `🎤 ${d.voice_notes.length}`].filter(Boolean).join(' · ');
   if (d.version !== 2) return [d.flavor, d.frosting, d.inscription && `“${d.inscription}”`].filter(Boolean).join(' · ');
@@ -682,6 +688,7 @@ const voicePlayers = d => (d?.voice_notes?.length ? `<div class="voice-list">${d
 function cakeSpecLines(d, who = 'staff') {
   if (!d) return [];
   if (d.kind === 'bundle') return d.groups.map(g => [g.name, g.items.map(i => `${i.qty}× ${i.name}`).join(', ')]).concat(d.notes ? [['Notes', d.notes]] : []);
+  if (d.kind === 'choice') return d.addons?.length ? [['Add-ons', d.addons.map(a => a.name).join(', ')]] : [];
   const out = [];
   if (d.version === 3) {
     d.flavours.forEach((f, i) => out.push([d.flavours.length > 1 ? `Flavour ${i + 1}` : 'Flavour', `${f.name} × ${fmtQty(f.qty)} ${f.uom}`]));
@@ -1197,7 +1204,7 @@ function receiptHtml(o) {
     ${o.customer_name || o.bill_name ? `<div>Customer: ${esc(o.customer_name || o.bill_name)} ${esc(o.customer_phone || o.bill_phone || '')}</div>` : ''}
     ${o.type !== 'sale' ? `<div>${fulfilLine(o)}</div>` : ''}${billBanner(o)}
     <table class="bill-items"><thead><tr><th>Item</th><th class="right">Qty</th><th class="right">Price</th><th class="right">Amount</th></tr></thead><tbody>
-      ${lines.map(i => `<tr><td>${esc(i.name)}${i.nc_reason ? ' (NC)' : ''}</td><td class="right">${qtyCell(i.qty)}</td><td class="right">${money2(i.price)}</td><td class="right">${money2(i.amount)}</td></tr>`).join('')}
+      ${lines.map(i => `<tr><td>${esc(itemLabel(i))}${i.nc_reason ? ' (NC)' : ''}</td><td class="right">${qtyCell(i.qty)}</td><td class="right">${money2(i.price)}</td><td class="right">${money2(i.amount)}</td></tr>`).join('')}
     </tbody></table>
     <table class="bill-totals"><tbody>
       <tr><td>Items: ${o.items.length}</td><td></td><td></td></tr>
@@ -1290,7 +1297,7 @@ function packingSlipHtml(o) {
     <div class="doc-cust"><strong>${esc(o.customer_name || 'Walk-in')}</strong> ${esc(o.customer_phone || '')}
       ${o.delivery_address ? `<div>${esc(o.delivery_address)}</div>` : ''}</div>
     <table class="doc-items"><thead><tr><th style="width:40px">✓</th><th class="num" style="width:60px">Qty</th><th>Item</th></tr></thead><tbody>
-    ${o.items.map(i => `<tr><td><span class="box"></span></td><td class="num">${i.qty}</td><td>${esc(i.name)}${i.details?.inscription || i.details?.message ? `<div class="spec">“${esc(i.details.inscription || i.details.message)}”</div>` : ''}${i.details?.kind === 'bundle' ? `<div class="spec">${esc(bundleText(i.details))}${i.details.notes ? ` · ${esc(i.details.notes)}` : ''}</div>` : ''}</td></tr>`).join('')}
+    ${o.items.map(i => `<tr><td><span class="box"></span></td><td class="num">${i.qty}</td><td>${esc(itemLabel(i))}${i.details?.inscription || i.details?.message ? `<div class="spec">“${esc(i.details.inscription || i.details.message)}”</div>` : ''}${i.details?.kind === 'bundle' ? `<div class="spec">${esc(bundleText(i.details))}${i.details.notes ? ` · ${esc(i.details.notes)}` : ''}</div>` : ''}</td></tr>`).join('')}
     </tbody></table>
     ${balanceOf(o) <= 0.009 ? '<div class="doc-paid">PAID IN FULL</div>'
       : o.type === 'wholesale' ? `<div class="doc-paid">ON ACCOUNT · ${money(balanceOf(o))} to invoice</div>`
@@ -1942,8 +1949,9 @@ function cartTotals() {
 }
 
 function addLine(line) {
-  if (line.product_id && !line.details) {
-    const same = cart.lines.find(l => l.product_id === line.product_id && !l.details && l.unit_price === line.unit_price);
+  if (line.product_id && (!line.details || line.details.kind === 'choice')) {
+    const key = JSON.stringify(line.details || null);
+    const same = cart.lines.find(l => l.product_id === line.product_id && JSON.stringify(l.details || null) === key && l.unit_price === line.unit_price);
     if (same) { same.qty += line.qty; return; }
   }
   cart.lines.push({ ...line, key: ++lineKey });
@@ -1957,13 +1965,13 @@ views.pos = async main => {
   const cats = ['All', ...new Set(S.products.map(p => p.category))];
   const noBilling = !has('bill.sale') && !has('bill.tables') && !has('bill.orders');
   main.innerHTML = `<div class="pos">
-    <div class="pos-left">
+    <div class="card cart" id="pos-cart"></div>
+    <div class="pos-products">
       ${noBilling ? `<div class="card notice">${can('admin') ? 'Admins don’t record sales.' : 'You don’t have billing rights.'} You can look things up here; a biller signs in to bill.</div>` : ''}
       <div class="row"><input id="pos-q" class="grow" placeholder="Code or name, e.g. 101 ↵" value="${esc(posQ)}" autocomplete="off"></div>
       <div class="tabs" id="pos-cats">${cats.map(c => `<button class="tab ${c === posCat ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}</div>
       <div class="products-grid" id="pos-grid"></div>
     </div>
-    <div class="card cart" id="pos-cart"></div>
   </div>`;
 
   const paintGrid = () => {
@@ -1984,11 +1992,14 @@ views.pos = async main => {
             <span class="name">${p.code != null ? `<span class="pcode">${p.code}</span> ` : ''}🧺 ${esc(p.name)}</span><span class="stock">${esc(rule)}</span>
             <span class="price">${p.bundle?.price_mode === 'fixed' ? money(p.price) : 'Choose'}</span></button>`;
         }
+        if (p.variations?.length) return `<button class="product-tile" data-pid="${p.id}">
+          <span class="name">${p.code != null ? `<span class="pcode">${p.code}</span> ` : ''}${foodDot(p)}${esc(p.name)}</span><span class="stock">${esc(p.variations.map(v => v.name).join(' · '))}</span>
+          <span class="price">from ${money(Math.min(...p.variations.map(v => v.price)))}</span></button>`;
         const low = p.track_stock && p.stock <= p.low_stock;
         return `<button class="product-tile ${p.track_stock && p.stock <= 0 ? 'out' : ''}" data-pid="${p.id}">
-          <span class="name">${p.code != null ? `<span class="pcode">${p.code}</span> ` : ''}${esc(p.name)}</span>
+          <span class="name">${p.code != null ? `<span class="pcode">${p.code}</span> ` : ''}${foodDot(p)}${esc(p.name)}</span>
           ${p.track_stock ? `<span class="stock ${low ? 'low' : ''}">${p.stock} in stock${p.expired_qty > 0 ? ` · ⚠ ${p.expired_qty} expired` : p.expiring_today > 0 ? ` · ${p.expiring_today} exp. today` : ''}</span>` : '<span class="stock">Made to order</span>'}
-          <span class="price">${money(p.price)}${p.by_weight ? '/kg' : ''}</span></button>`;
+          ${p.addons?.length ? '<span class="stock">+ add-ons</span>' : ''}<span class="price">${money(p.price)}${p.by_weight ? '/kg' : ''}</span></button>`;
       }).join('');
   };
   paintGrid();
@@ -2022,6 +2033,12 @@ views.pos = async main => {
       addLine(line);
       return paintCart();
     }
+    if (p.variations?.length || p.addons?.length) {
+      const line = await choicePicker(p);
+      if (!line) return;
+      addLine({ ...line, qty: 1 });
+      return paintCart();
+    }
     if (p.by_weight) {
       const kg = await weightBox(p);
       if (!kg) return;
@@ -2032,6 +2049,46 @@ views.pos = async main => {
     paintCart();
   }
 };
+
+// R78: choose the variation and the add-ons. Resolves to a bill line without its quantity, or null.
+function choicePicker(p, existing) {
+  return new Promise(resolve => {
+    let out = null, variation = existing?.details?.variation || (p.variations.length === 1 ? p.variations[0].name : null);
+    const ticked = new Set((existing?.details?.addons || []).map(a => a.name));
+    const build = () => {
+      const v = p.variations.find(x => x.name === variation), addons = p.addons.filter(a => ticked.has(a.name)), base = v ? v.price : p.price;
+      return { product_id: p.id, name: v ? `${p.name} (${v.name})` : p.name, unit_price: round2(base + addons.reduce((s, a) => s + a.price, 0)), details: { kind: 'choice', variation: v?.name || null, base, addons } };
+    };
+    const m = modal({
+      title: p.name,
+      body: `${p.food_type ? `<p class="small muted">${foodDot(p)}${esc(p.food_type)}</p>` : ''}
+        ${p.variations.length ? `<h3>Choose one</h3><div class="opt-grid">${p.variations.map(v => `<button type="button" class="opt ${v.name === variation ? 'sel' : ''}" data-v="${esc(v.name)}"><strong>${esc(v.name)}</strong><span class="p">${money(v.price)}</span></button>`).join('')}</div>` : ''}
+        ${p.addons.length ? `<h3>Add-ons</h3><div class="chips">${p.addons.map(a => `<label class="check chip"><input type="checkbox" data-a="${esc(a.name)}" ${ticked.has(a.name) ? 'checked' : ''}> ${esc(a.name)} <span class="muted">+${money(a.price)}</span></label>`).join('')}</div>` : ''}`,
+      foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" id="cp-ok"></button>`,
+      onClose: () => resolve(out),
+    });
+    const paint = () => { $('#cp-ok', m.el).textContent = `${existing ? 'Save' : 'Add to bill'}${!p.variations.length || variation ? ` · ${money(build().unit_price)}` : ''}`; };
+    const done = () => {
+      if (p.variations.length && !variation) return toast('Choose one first', true);
+      out = build(); m.close();
+    };
+    m.el.addEventListener('click', e => {
+      const b = e.target.closest('[data-v]');
+      if (!b) return;
+      variation = b.dataset.v;
+      $$('[data-v]', m.el).forEach(x => x.classList.toggle('sel', x === b));
+      paint();
+      if (!p.addons.length) done();   // nothing more to ask, so the one tap adds it
+    });
+    m.el.addEventListener('change', e => {
+      if (!e.target.dataset.a) return;
+      if (e.target.checked) ticked.add(e.target.dataset.a); else ticked.delete(e.target.dataset.a);
+      paint();
+    });
+    $('#cp-ok', m.el).onclick = done;
+    paint();
+  });
+}
 
 const isWeighed = l => !!(l.product_id && S.products?.find(x => x.id === l.product_id)?.by_weight);
 const fmtKg = kg => `${Number(kg).toFixed(3)} kg`;
@@ -2222,6 +2279,8 @@ function paintCart() {
   const isTable = cart.mode === 'table';
   const hasItems = billLines().length > 0;
 
+  // R77: a redraw keeps your place in a long bill, and a new item comes into view.
+  const scrolled = $('.cart-lines', el)?.scrollTop ?? 0, grew = cart.lines.length > Number(el.dataset.lines || 0);
   el.innerHTML = `
     <div class="cart-head">
       <div class="seg"><button class="${cart.mode === 'sale' ? 'on' : ''}" data-mode="sale">Walk-in sale</button>${featureOn('tables') || isTable ? `<button class="${isTable ? 'on' : ''}" data-mode="table">🍽 Table</button>` : ''}<button class="${isOrder ? 'on' : ''}" data-mode="order">Future order</button></div>
@@ -2246,8 +2305,8 @@ function paintCart() {
     <div class="cart-lines">${isTable ? sentLinesHtml() : ''}${cart.lines.length ? cart.lines.map(l => `
       <div class="cart-line" data-key="${l.key}">
         <div><div class="nm">${esc(l.name)}</div>
-          ${l.details ? `<div class="small muted">${esc(cakeSummary(l.details))}</div>${l.details.kind === 'bundle' ? '<button class="link small" data-act="editbundle">Change choices</button>' : ''}` : ''}
-          <div class="small muted">${money(l.unit_price)}${isWeighed(l) ? '/kg' : ' each'}</div>${!isOrder ? `<button class="link small ${l.nc ? 'warn-text' : ''}" data-act="nc">${l.nc ? `🆓 No charge: ${esc(l.nc)}` : '🆓 NC'}</button> ` : ''}${isKitchenLine(l) ? `<button class="link small" data-act="note">${l.note ? `↳ ${esc(l.note)}` : '✎ Kitchen note'}</button>` : ''}</div>
+          ${l.details && cakeSummary(l.details) ? `<div class="small muted">${esc(cakeSummary(l.details))}</div>` : ''}${l.details?.kind === 'bundle' ? '<button class="link small" data-act="editbundle">Change choices</button>' : ''}
+          <div class="ln-meta"><span class="small muted">${money(l.unit_price)}${isWeighed(l) ? '/kg' : ' each'}</span>${l.details?.kind === 'choice' ? '<button class="link small" data-act="editchoice">Change</button>' : ''}${!isOrder ? `<button class="link small ${l.nc ? 'warn-text' : ''}" data-act="nc">${l.nc ? `🆓 No charge: ${esc(l.nc)}` : '🆓 NC'}</button> ` : ''}${isKitchenLine(l) ? `<button class="link small" data-act="note">${l.note ? `↳ ${esc(l.note)}` : '✎ Kitchen note'}</button>` : ''}</div></div>
         <div class="qty">${isWeighed(l) ? `<button class="qty-n" data-act="qty" title="Change the weight">${fmtKg(l.qty)}</button>`
           : `<button data-act="dec">−</button><button class="qty-n" data-act="qty" title="Type the quantity">${l.qty}</button><button data-act="inc">+</button>`}</div>
         <div class="right">${l.nc ? `<s class="muted small">${money(l.qty * l.unit_price)}</s><br><strong>${money(0)}</strong>` : `<strong>${money(l.qty * l.unit_price)}</strong>`}</div>
@@ -2279,6 +2338,9 @@ function paintCart() {
         <button class="btn primary big grow" data-act="checkout" ${hasItems ? '' : 'disabled'}>${!has('bill.collect') ? `Send to cashier · ${money(t.total)}` : isOrder ? 'Place order' : isTable ? `Bill ${money(t.total)}` : `Charge ${money(t.total)}`}</button>
       </div>
     </div>`;
+  const billList = $('.cart-lines', el);
+  billList.scrollTop = grew ? billList.scrollHeight : scrolled;
+  el.dataset.lines = cart.lines.length;
 
   el.onclick = async e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -2308,6 +2370,12 @@ function paintCart() {
       case 'editbundle': {
         const bp = S.products.find(p => p.id === line.product_id);
         const upd = bp && await bundlePicker(bp, line);
+        if (upd) Object.assign(line, upd);
+        break;
+      }
+      case 'editchoice': {
+        const cp = S.products.find(p => p.id === line.product_id);
+        const upd = cp && await choicePicker(cp, line);
         if (upd) Object.assign(line, upd);
         break;
       }
@@ -2641,7 +2709,7 @@ const estimateHtml = x => `<div class="receipt bill page">
     ${ESTIMATE_KIND[x.kind] ? `<div class="c bill-kind">${ESTIMATE_KIND[x.kind]}</div>` : ''}
     ${x.customer_name || x.bill_name ? `<div>Customer: ${esc(x.customer_name || x.bill_name)}</div>` : ''}
     <table class="bill-items"><thead><tr><th>Item</th><th class="right">Qty</th><th class="right">Amount</th></tr></thead><tbody>
-      ${x.items.map(i => `<tr><td>${esc(i.name)}</td><td class="right">${qtyCell(i.qty)}</td><td class="right">${money2(i.line_total)}</td></tr>`).join('')}
+      ${x.items.map(i => `<tr><td>${esc(itemLabel(i))}</td><td class="right">${qtyCell(i.qty)}</td><td class="right">${money2(i.line_total)}</td></tr>`).join('')}
     </tbody></table>
     <table class="bill-totals"><tbody>
       ${estimateRow('Sub Total', money2(x.subtotal))}
@@ -2683,7 +2751,7 @@ function openEstimate(x, after) {
       ${x.customer_name || x.bill_name ? `<p><strong>${esc(x.customer_name || x.bill_name)}</strong></p>` : ''}
       ${x.comp_reason ? `<p class="small">Why complimentary: ${esc(x.comp_reason)}${x.approved_by ? ` · approved by ${esc(x.approved_by)}` : ''}</p>` : ''}
       <div class="table-wrap"><table class="table"><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th></tr></thead><tbody>
-      ${x.items.map(i => `<tr><td>${esc(i.name)}${i.note ? `<div class="small muted">${esc(i.note)}</div>` : ''}</td><td class="num">${fmtQty(i.qty)}</td><td class="num">${money(i.unit_price)}</td><td class="num">${money(i.line_total)}</td></tr>`).join('')}</tbody></table></div>
+      ${x.items.map(i => `<tr><td>${esc(itemLabel(i))}${i.note ? `<div class="small muted">${esc(i.note)}</div>` : ''}</td><td class="num">${fmtQty(i.qty)}</td><td class="num">${money(i.unit_price)}</td><td class="num">${money(i.line_total)}</td></tr>`).join('')}</tbody></table></div>
       <div class="row"><span class="grow small muted">${x.discount ? `Discount ${money(x.discount)} · ` : ''}GST ${money(x.tax)}</span><strong>Total ${money(x.total)}</strong></div>`,
     foot: `<div class="row grow"><button class="btn" id="es-print">🖨 Estimate</button></div>
       ${has('bill.reject') ? '<button class="btn" id="es-back">↩️ Return to biller</button><button class="btn danger" id="es-void">Void</button>' : ''}
@@ -3545,11 +3613,11 @@ views.products = async main => {
   if (!cfg.templates.some(t => t.id === cakeTplId)) cakeTplId = cfg.templates[0]?.id ?? null;
   const tpl = cfg.templates.find(t => t.id === cakeTplId);
   main.innerHTML = `
-    <div class="toolbar"><h1>Products</h1><button class="btn" id="pd-newb">+ New bundle</button><button class="btn primary" id="pd-new">+ New product</button></div>
+    <div class="toolbar"><h1>Products</h1><span class="grow"></span><button class="btn" id="pd-format">⬇ Download format</button><button class="btn" id="pd-list">⬇ Download current menu</button><button class="btn" id="pd-up">⬆ Upload Excel</button><button class="btn" id="pd-newb">+ New bundle</button><button class="btn primary" id="pd-new">+ Add item</button></div>
     <div class="card table-wrap" style="padding:0"><table><thead><tr><th class="num">Code</th><th>Product</th><th>Category</th><th class="num">Price</th><th>Wholesale</th><th class="num">Stock</th><th></th></tr></thead><tbody>
-      ${list.map(p => `<tr class="${p.active ? '' : 'inactive'}" data-pid="${p.id}"><td class="num muted">${p.code ?? ''}</td><td class="click" data-edit><strong>${esc(p.name)}</strong>${p.kind === 'bundle' ? ' <span class="badge custom">Bundle</span>' : ''}${p.active ? '' : ' <span class="badge">Hidden</span>'}
-        <div class="small muted">${p.kind === 'bundle' ? esc(MODE_LABEL[p.bundle?.price_mode] || '') : esc(deptNames(p.departments) || 'No department')}${p.lead_days ? ` · ${p.lead_days}d notice` : ''}${p.seasons?.length ? ` · 🗓 ${esc(p.seasons.map(id => seasons.find(x => x.id === id)?.name).filter(Boolean).join(', '))}` : ''}</div></td><td>${esc(p.category)}</td>
-        <td class="num">${p.kind === 'bundle' && p.bundle?.price_mode !== 'fixed' ? '<span class="muted">by choice</span>' : money(p.price)}</td><td class="small">${p.kind === 'bundle' ? '' : `${p.wholesale_only ? '<span class="badge">Only</span> ' : ''}${p.wholesale_min_qty > 1 || p.wholesale_increment > 1 ? `min ${p.wholesale_min_qty}, ×${p.wholesale_increment}` : ''}`}</td>
+      ${list.map(p => `<tr class="${p.active ? '' : 'inactive'}" data-pid="${p.id}"><td class="num muted">${p.code ?? ''}</td><td class="click" data-edit>${foodDot(p)}<strong>${esc(p.name)}</strong>${p.kind === 'bundle' ? ' <span class="badge custom">Bundle</span>' : ''}${p.active ? '' : ' <span class="badge">Hidden</span>'}
+        <div class="small muted">${p.variations?.length ? `${esc(p.variations.map(v => v.name).join(', '))} · ` : ''}${p.addons?.length ? `${p.addons.length} add-on${p.addons.length > 1 ? 's' : ''} · ` : ''}${p.kind === 'bundle' ? esc(MODE_LABEL[p.bundle?.price_mode] || '') : esc(deptNames(p.departments) || 'No department')}${p.lead_days ? ` · ${p.lead_days}d notice` : ''}${p.seasons?.length ? ` · 🗓 ${esc(p.seasons.map(id => seasons.find(x => x.id === id)?.name).filter(Boolean).join(', '))}` : ''}</div></td><td>${esc(p.category)}</td>
+        <td class="num">${p.kind === 'bundle' && p.bundle?.price_mode !== 'fixed' ? '<span class="muted">by choice</span>' : `${p.variations?.length ? 'from ' : ''}${money(p.price)}`}</td><td class="small">${p.kind === 'bundle' ? '' : `${p.wholesale_only ? '<span class="badge">Only</span> ' : ''}${p.wholesale_min_qty > 1 || p.wholesale_increment > 1 ? `min ${p.wholesale_min_qty}, ×${p.wholesale_increment}` : ''}`}</td>
         <td class="num">${p.kind === 'bundle' ? '<span class="muted">from items</span>' : p.track_stock ? `<span class="${p.stock <= p.low_stock ? 'badge low' : ''}">${p.stock}</span> ${expiryBadge(p)}` : '<span class="muted">n/a</span>'}</td>
         <td class="right">${p.track_stock ? `<button class="btn sm" data-stock="-1">−</button> <button class="btn sm" data-stock="1">+</button> <button class="btn sm" data-stock="ask">Stock…</button>` : ''}</td></tr>`).join('')}
     </tbody></table></div>
@@ -3686,6 +3754,9 @@ views.products = async main => {
   };
   $('#pd-new').onclick = () => editProduct({ category: 'Pastries', track_stock: 1, active: 1, low_stock: 5, departments: [] }, go);
   $('#pd-newb').onclick = () => editBundle({ category: 'Bundles', active: 1 }, go);
+  $('#pd-format').onclick = () => invDownload('/api/products/format.xlsx', 'Menu format.xlsx');
+  $('#pd-list').onclick = () => invDownload('/api/products/menu.xlsx', 'Menu.xlsx');
+  $('#pd-up').onclick = () => uploadMenu(go);
 };
 
 // Tick what a size does NOT offer (e.g. no fondant on a 6-inch).
@@ -3710,15 +3781,49 @@ function editExclusions(size) {
   });
 }
 
+// R78: the name and price rows for an item's variations or add-ons.
+const optionRows = (kind, list, max, eg) => `<div class="opt-rows" data-rows="${kind}">${Array.from({ length: max }, (_, i) => `<div class="opt-row"><input data-n maxlength="40" value="${esc(list?.[i]?.name ?? '')}" placeholder="${i ? '' : `e.g. ${eg}`}" aria-label="Name ${i + 1}"><input data-p type="number" min="0" step="0.01" value="${esc(list?.[i]?.price ?? '')}" placeholder="Price" aria-label="Price ${i + 1}"></div>`).join('')}</div>`;
+
+// R78: upload, preview, then confirm. Nothing saves before the confirm.
+function uploadMenu(after) {
+  const m = modal({ title: 'Upload the menu from Excel', wide: true,
+    body: `<p class="small muted">Use the downloaded format and keep its column headings. A serial number already on the menu updates that item, and a new one adds an item. Nothing is deleted, and stock never changes.</p>
+      <label class="field full">Excel file (.xlsx)<input id="xl-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label><div id="xl-preview"></div>`,
+    foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="xl-go" disabled>Confirm upload</button>' });
+  let file = null;
+  const names = list => list.slice(0, 8).map(x => esc(x.name)).join(', ') + (list.length > 8 ? ` and ${list.length - 8} more` : '');
+  $('#xl-file', m.el).onchange = async e => {
+    const f = e.target.files[0];
+    file = null; $('#xl-go', m.el).disabled = true; $('#xl-preview', m.el).innerHTML = '';
+    if (!f) return;
+    const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('That file could not be opened')); r.readAsDataURL(f); }).catch(fail);
+    if (!data) return;
+    try {
+      const p = await api('/products/upload/preview', { method: 'POST', body: { file: data } });
+      $('#xl-preview', m.el).innerHTML = `<div class="grid g4" style="margin:10px 0"><div class="card kpi"><div class="v">${p.added.length}</div><div class="l">New items</div></div><div class="card kpi"><div class="v">${p.changed.length}</div><div class="l">Changed</div></div>
+          <div class="card kpi"><div class="v">${p.unchanged}</div><div class="l">Unchanged</div></div><div class="card kpi"><div class="v ${p.errors.length ? 'bad' : ''}">${p.errors.length}</div><div class="l">Errors</div></div></div>
+        ${p.added.length ? `<p class="small"><strong>New:</strong> ${names(p.added)}</p>` : ''}${p.changed.length ? `<p class="small"><strong>Changed:</strong> ${names(p.changed)}</p>` : ''}
+        ${p.errors.length ? `<p class="bad small">Fix these in the file and upload it again. Nothing has been saved.</p><div class="table-wrap"><table class="small"><thead><tr><th>Excel row</th><th>Item</th><th>Problem</th></tr></thead><tbody>${p.errors.map(x => `<tr><td>${x.row}</td><td>${esc(x.item)}</td><td>${esc(x.message)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+      if (!p.errors.length && (p.added.length || p.changed.length)) { file = data; $('#xl-go', m.el).disabled = false; }
+    } catch (er) { fail(er); }
+  };
+  $('#xl-go', m.el).onclick = async () => {
+    try { const r = await api('/products/upload/confirm', { method: 'POST', body: { file } }); m.close(); toast(`Saved: ${r.added.length} new, ${r.changed.length} changed`); S.products = await api('/products'); after?.(); } catch (e) { fail(e); }
+  };
+}
+
 function editProduct(p, after) {
   const cats = [...new Set(S.products.map(x => x.category))];
   const m = modal({
-    title: p.id ? `Edit ${p.name}` : 'New product',
+    title: p.id ? `Edit ${p.name}` : 'Add item',
     body: `<div class="form">
       <label class="field full">Name *<input name="name" value="${esc(p.name)}"></label>
       <label class="field">Short code<input name="code" type="number" min="1" step="1" value="${esc(p.code ?? '')}" placeholder="Next free number"></label>
       <label class="field">Category<input name="category" list="pd-cats" value="${esc(p.category)}"><datalist id="pd-cats">${cats.map(c => `<option>${esc(c)}</option>`).join('')}</datalist></label>
-      <label class="field">Price<input name="price" type="number" min="0" step="0.01" value="${esc(p.price ?? '')}"></label>
+      <label class="field">Food type<select name="food_type"><option value="">Choose</option>${['Veg', 'Non-veg', 'Eggless'].map(f => `<option ${p.food_type === f ? 'selected' : ''}>${f}</option>`).join('')}</select></label>
+      <label class="field" id="pe-price">Base price<input name="price" type="number" min="0" step="0.01" value="${esc(p.price ?? '')}"></label>
+      <div class="field full"><label class="check"><input type="checkbox" id="pe-hasvar" ${p.variations?.length ? 'checked' : ''}> Has variation <span class="muted">(such as Small, Medium, Large. Each one holds its full selling price)</span></label>${optionRows('v', p.variations, 4, 'Small')}</div>
+      <div class="field full"><label class="check"><input type="checkbox" id="pe-hasadd" ${p.addons?.length ? 'checked' : ''}> Has add-ons <span class="muted">(such as Extra cheese. The price is added to the item)</span></label>${optionRows('a', p.addons, 5, 'Extra cheese')}</div>
       <label class="check"><input type="checkbox" name="by_weight" ${p.by_weight ? 'checked' : ''}> Sold by weight <span class="muted">(the price is per kg; the till asks for the weight)</span></label>
       <label class="check"><input type="checkbox" name="wholesale_only" ${p.wholesale_only ? 'checked' : ''}> Wholesale only (hidden from the till)</label>
       <label class="field">Wholesale minimum<input name="wholesale_min_qty" type="number" min="1" value="${esc(p.wholesale_min_qty ?? 1)}"></label>
@@ -3743,9 +3848,28 @@ function editProduct(p, after) {
     </div>`,
     foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" id="pe-save">Save</button>`,
   });
+  const syncOptions = () => {
+    const hasVar = $('#pe-hasvar', m.el).checked, hasAdd = $('#pe-hasadd', m.el).checked;
+    $('[data-rows="v"]', m.el).hidden = !hasVar; $('[data-rows="a"]', m.el).hidden = !hasAdd;
+    $('#pe-price', m.el).style.display = hasVar ? 'none' : '';
+    const weight = $('[name="by_weight"]', m.el), track = $('[name="track_stock"]', m.el);
+    if (hasVar || hasAdd) weight.checked = false;
+    weight.disabled = hasVar || hasAdd;
+    if (hasVar) track.checked = false;
+    track.disabled = hasVar;
+  };
+  $('#pe-hasvar', m.el).onchange = syncOptions; $('#pe-hasadd', m.el).onchange = syncOptions;
+  syncOptions();
+  const readOptions = (kind, on) => (on ? $$(`[data-rows="${kind}"] .opt-row`, m.el).map(r => ({ name: $('[data-n]', r).value.trim(), price: $('[data-p]', r).value })).filter(o => o.name || o.price !== '') : []);
   $('#pe-save', m.el).onclick = async () => {
     try {
-      const body = { ...readForm(m.body), departments: $$('[data-dep]:checked', m.body).map(i => Number(i.dataset.dep)),
+      const hasVar = $('#pe-hasvar', m.el).checked, hasAdd = $('#pe-hasadd', m.el).checked;
+      const variations = readOptions('v', hasVar), addons = readOptions('a', hasAdd);
+      if (!p.id && !$('[name="food_type"]', m.el).value) return toast('Choose the food type', true);
+      if (hasVar && !variations.length) return toast('Enter the variations, or untick Has variation', true);
+      if (hasAdd && !addons.length) return toast('Enter the add-ons, or untick Has add-ons', true);
+      if (!hasVar && $('[name="price"]', m.el).value === '') return toast('Enter the base price', true);
+      const body = { ...readForm(m.body), variations, addons, departments: $$('[data-dep]:checked', m.body).map(i => Number(i.dataset.dep)),
         seasons: $$('[data-season]:checked', m.body).map(i => Number(i.dataset.season)) };
       await api(p.id ? `/products/${p.id}` : '/products', { method: p.id ? 'PUT' : 'POST', body });
       m.close(); toast('Saved'); S.products = await api('/products'); after?.();
@@ -3758,7 +3882,7 @@ const deptNames = ids => (ids || []).map(id => S.departments.find(d => d.id === 
 
 // Bundle = choice groups over regular products. Saved via /api/bundles.
 function editBundle(p, after) {
-  const standard = S.allProducts.filter(x => x.kind !== 'bundle');
+  const standard = S.allProducts.filter(x => x.kind === 'standard');
   const cats = [...new Set(standard.map(x => x.category))];
   const groups = (p.bundle?.groups || []).map(g => ({ ...g, items: new Set(g.items.map(i => i.product_id)) }));
   if (!groups.length) groups.push({ name: '', min_qty: 6, max_qty: 6, max_distinct: '', min_each: '', items: new Set() });
@@ -3861,7 +3985,7 @@ const REPORT_GROUPS = [
   ['Stock', [['wastage', 'Wastage', '🗑'], ['stock', 'Stock movements', '📦'], ['expiry', 'Expiry', '⏳']]],
   ['Inventory', [['inv_stock', 'Current stock (materials)', '🧺'], ['inv_flow', 'Opening – closing', '🔁'], ['inv_asof', 'Stock at a date & time', '🕰'],
     ['inv_consumption', 'Material consumption', '🥣'], ['inv_order_use', 'Bill wise consumption', '🧾'], ['inv_costing', 'Food costing', '🧮'],
-    ['inv_purchases', 'Purchases', '🛒'], ['inv_returns', 'Purchase returns', '↩️'], ['inv_po', 'Purchase orders', '📝'], ['inv_supplier_pay', 'Supplier payments', '💸'],
+    ['inv_purchases', 'Purchases', '🛒'], ['inv_returns', 'Purchase returns', '↩️'], ['inv_po', 'Purchase orders', '📝'], ['inv_no_po', 'No-PO purchases', '🧾'], ['inv_supplier_pay', 'Supplier payments', '💸'],
     ['inv_dues', 'Supplier dues', '📒'], ['ledger', 'Payment ledger', '⚖️'], ['inv_transfers', 'Material transfers', '🚛'], ['inv_variance', 'Stock & transfer variance', '📉'],
     ['inv_manual', 'Manual stock entries', '✍️'], ['inv_wastage', 'Material wastage', '🗑']]],
   ['Online & wallet', [['online_orders', 'Online orders', '🛵'], ['platforms', 'Platform summary & items', '📱'], ['wallet', 'Customer wallet', '👛'], ['gift_cards', 'Gift cards', '🎁']]],
@@ -3879,7 +4003,7 @@ const DEFAULT_PARAMS = { summary: { range: 'today' }, transactions: { range: 'to
   daywise: { range: 'this_month' }, item_day: { range: 'this_week' }, invoices: { range: 'this_month' }, advance: { range: 'next_7', basis: 'pickup' },
   hsn: { range: 'last_month' }, item_tax: { range: 'last_month' }, customers: { range: 'this_month' }, loyalty: { range: 'this_month' },
   inv_flow: { range: 'this_month' }, inv_consumption: { range: 'this_week' }, inv_costing: { range: 'this_month' }, inv_purchases: { range: 'this_month' }, inv_returns: { range: 'this_month' },
-  inv_supplier_pay: { range: 'this_month' }, inv_po: { range: 'this_month' }, inv_transfers: { range: 'this_month' }, inv_variance: { range: 'this_month' }, inv_wastage: { range: 'this_week' },
+  inv_supplier_pay: { range: 'this_month' }, inv_po: { range: 'this_month' }, inv_no_po: { range: 'this_month' }, inv_transfers: { range: 'this_month' }, inv_variance: { range: 'this_month' }, inv_wastage: { range: 'this_week' },
   inv_manual: { range: 'this_week' }, expenses: { range: 'this_month' }, platforms: { range: 'this_month' }, commission: { range: 'this_month' }, feedback: { range: 'this_month' },
   localities: { range: 'this_month' }, groups: { range: 'this_week', by: 'group' } };
 // Which filters each report understands.
@@ -4022,7 +4146,7 @@ views.reports = async main => {
         </div></div><div class="spacer"></div>`}
         ${err ? `<div class="empty card">⚠️ ${esc(err)}</div>` : model ? `
           <div class="toolbar"><h2 class="grow" style="margin:0">${esc(model.title)} <span class="muted small">· ${esc(model.period.label)} · ${esc(model.basis_label || '')}</span></h2>
-            <button class="btn" id="rp-print">🖨 Print / PDF</button>${has('rep.export') ? '<button class="btn" id="rp-xlsx">⬇ Excel</button><button class="btn" id="rp-csv">⬇ CSV</button>' : ''}</div>
+            <button class="btn" id="rp-print">🖨 Print</button><button class="btn" id="rp-pdf">⬇ Export PDF</button><button class="btn" id="rp-xlsx">⬇ Excel</button><button class="btn" id="rp-csv">⬇ Export CSV</button></div>
           ${reportBodyHtml(model)}` : ''}
       </section>
     </div>`;
@@ -4074,6 +4198,7 @@ views.reports = async main => {
   on('#rp-stats', 'change', e => setParam('stats', e.target.checked ? '1' : ''));
   on('#rp-reset', 'click', () => { repState.params = { ...(DEFAULT_PARAMS[kind] || { range: 'today' }), range: params.range, from: params.from, to: params.to, basis: params.basis }; for (const k of Object.keys(repState.params)) if (repState.params[k] == null) delete repState.params[k]; go(); });
   on('#rp-print', 'click', () => printHtml(reportPrintHtml(model)));
+  on('#rp-pdf', 'click', () => { toast(PDF_HINT); namePdf(model.title); printHtml(reportPrintHtml(model)); });
   on('#rp-csv', 'click', () => reportCsv(model));
   on('#rp-xlsx', 'click', async () => {
     try { await reportExcel(model, repState.inbox ? `/api/report-runs/${repState.inbox}/xlsx` : `/api/report.xlsx?${query()}`); } catch (er) { fail(er); }
@@ -4778,7 +4903,7 @@ async function outletMenu(main, head) {
     <div class="card table-wrap" style="padding:0"><table><thead><tr><th>Sell</th><th>Product</th><th class="num">Normal price</th><th class="num">Price here</th><th class="num">Par stock</th><th class="num">In stock</th></tr></thead><tbody>
       ${cats.map(c => `<tr class="cat-row"><td colspan="6">${esc(c)}</td></tr>` + rows.filter(r => r.category === c).map(r => `<tr data-pid="${r.id}">
         <td><input type="checkbox" data-m="active" ${r.active ? 'checked' : ''}></td><td>${esc(r.name)}</td><td class="num">${money(r.base_price)}</td>
-        <td class="num"><input type="number" min="0" step="1" data-m="price" value="${esc(r.price ?? '')}" placeholder="${esc(r.base_price)}" style="width:90px"></td>
+        <td class="num">${r.kind === 'sized' ? '<span class="muted small">by variation</span>' : `<input type="number" min="0" step="1" data-m="price" value="${esc(r.price ?? '')}" placeholder="${esc(r.base_price)}" style="width:90px">`}</td>
         <td class="num">${r.kind === 'bundle' || !r.track_stock ? '<span class="muted">—</span>' : `<input type="number" min="0" step="1" data-m="par" value="${esc(r.par ?? '')}" style="width:80px">`}</td>
         <td class="num">${r.track_stock ? r.stock : ''}</td></tr>`).join('')).join('')}
     </tbody></table></div>`;
@@ -6004,7 +6129,7 @@ views.cakemenu = async main => {
 };
 
 // ---------- Bill extras: returns, waive off, feedback, history, payment changes, e-invoice ----------
-const PAY_NAME = { cash: 'Cash', card: 'Card', upi: 'UPI', bank: 'Bank', cheque: 'Cheque', other: 'Other', credit: 'Account credit', wallet: 'Wallet', gift: 'Gift card', online: 'Paid online' };
+const PAY_NAME = { petty: 'Petty cash', cash: 'Cash', card: 'Card', upi: 'UPI', bank: 'Bank', cheque: 'Cheque', other: 'Other', credit: 'Account credit', wallet: 'Wallet', gift: 'Gift card', online: 'Paid online' };
 function orderExtrasHtml(o) {
   const bits = [o.pax ? `👪 ${o.pax} pax` : '', o.served_by ? `🧑‍💼 Served by ${esc(o.served_by)}` : '', o.counter ? `🖥 ${esc(o.counter)}` : '',
     o.platform ? `🛵 ${esc(o.platform)} ${esc(o.platform_order_no || '')} · commission ${money(o.platform_commission)}` : '',
@@ -6023,7 +6148,7 @@ function returnModal(o) {
       title: `Sales return · ${billNo(o)}`,
       body: `<p class="small muted">Enter what comes back. A credit note is made and the money goes back the way you choose.</p>
         <table class="small"><thead><tr><th>Item</th><th class="num">Can return</th><th class="num">Returning</th></tr></thead><tbody>
-        ${items.map(i => `<tr><td>${esc(i.name)}</td><td class="num">${fmtQty(i.qty - (i.returned_qty || 0))}</td>
+        ${items.map(i => `<tr><td>${esc(itemLabel(i))}</td><td class="num">${fmtQty(i.qty - (i.returned_qty || 0))}</td>
           <td class="num"><input type="number" data-ret="${i.id}" min="0" max="${i.qty - (i.returned_qty || 0)}" step="any" value="0" style="width:90px"></td></tr>`).join('')}</tbody></table>
         <div class="form" style="margin-top:10px"><label class="field full">Reason *<input id="rt-reason" maxlength="200" placeholder="e.g. Stale, wrong item"></label>
           <label class="field">Refund<select id="rt-method">${refunds.map(([k, l]) => `<option value="${k}" ${k === first ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -6176,7 +6301,7 @@ views.kots = async main => {
   const card = k => `<div class="card kot-card ${k.done_at ? 'done' : cancel(k) ? 'cancel' : age(k) >= 15 ? 'late' : ''}" data-kot="${k.id}">
     <div class="row"><strong class="grow">${cancel(k) ? 'CANCEL ' : ''}KOT ${k.kot_no} · ${esc(k.counter_name)}</strong><span class="small muted">${k.done_at ? `done ${esc(fmtHM(k.done_at.slice(11, 16)))}` : `${age(k)} min`}</span></div>
     <div class="small muted">${k.table_label ? `🍽 Table ${esc(k.table_label)}` : 'Counter sale'}${k.taken_by ? ` · ${esc(k.taken_by)}` : ''}</div>
-    <ul class="kot-items">${k.items.map(i => `<li><strong>${fmtQty(i.qty)} ×</strong> ${esc(i.name)}${i.note ? `<div class="small">↳ ${esc(i.note)}</div>` : ''}</li>`).join('')}</ul>
+    <ul class="kot-items">${k.items.map(i => `<li><strong>${fmtQty(i.qty)} ×</strong> ${esc(itemLabel(i))}${i.note ? `<div class="small">↳ ${esc(i.note)}</div>` : ''}</li>`).join('')}</ul>
     ${cancel(k) && !k.done_at ? '<div class="small"><strong>Do not make these</strong></div>' : ''}
     ${k.print_error ? `<div class="small err-text">⚠ Kitchen printer: ${esc(k.print_error)}</div>` : ''}
     <button class="btn ${k.done_at ? '' : 'primary'} block" data-done="${k.id}">${k.done_at ? 'Undo' : cancel(k) ? '✓ Seen' : '✓ Done'}</button></div>`;
@@ -6258,7 +6383,7 @@ views.duebills = async main => {
   };
 };
 
-// ---------- View: Cashier's reports, this shop and view only (R39) ----------
+// ---------- View: Cashier's reports, this shop only (R39) ----------
 const CASH_REPORTS = [['cash_dues', '🧾 Due bills'], ['cash_payments', '💳 Payments'], ['cash_day', '📅 Day collection'], ['cash_drawers', '💵 Drawer history']];
 const CASH_RANGES = [['today', 'Today'], ['yesterday', 'Yesterday'], ['this_week', 'This week'], ['this_month', 'This month'], ['last_month', 'Last month'], ['custom', 'Custom dates']];
 let cashRep = { kind: 'cash_dues', range: 'this_month', from: '', to: '', state: 'pending', q: '', method: '' };
@@ -6405,8 +6530,78 @@ views.giftcards = async main => {
 };
 
 // ---------- View: Inventory (raw materials, recipes, suppliers, purchases, POs, transfers) ----------
-const UNITS = ['kg', 'g', 'l', 'ml', 'pcs', 'pack', 'box', 'dozen', 'tray'];
-let invTab = 'stock';
+const UNITS = ['kg', 'g', 'l', 'ml', 'pcs', 'pack', 'box', 'dozen', 'tray', 'bag', 'carton', 'bottle', 'tin'];
+let invTab = 'home', openAudit = null;
+const INV_GROUPS = [['home', '🏠 Home', [['home']]], ['materials', '🧺 Raw materials', [['materials']]], ['buy', '🛒 Buy', [['pos', 'Purchase orders'], ['purchases', 'Purchase bills']]],
+  ['send', '🚛 Send & receive', [['indents', 'Material indents'], ['transfers', 'Transfers']]], ['stockaudit', '📦 Stock & audit', [['stock', 'Stock'], ['audit', 'Month-end audit']]], ['suppliers', '🏭 Suppliers', [['suppliers']]], ['recipes', '🥣 Recipes', [['recipes']]]];
+const invDownload = async (url, name) => {
+  try {
+    const res = await fetch(url, { headers: { 'x-cg-app': APP } });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Download failed');
+    saveBlob(await res.blob(), name);
+  } catch (e) { fail(e); }
+};
+const packNote = x => (x.purchase_unit && x.purchase_unit !== x.unit ? `1 ${x.purchase_unit} = ${fmtQty(x.units_per_purchase)} ${x.unit}` : x.purchase_unit ? `${x.unit} only` : '');
+const inPacks = x => (x.purchase_unit && x.purchase_unit !== x.unit && x.units_per_purchase > 0 ? ` (${fmtQty(x.qty / x.units_per_purchase)} ${x.purchase_unit})` : '');
+// R61: lines of a PO or bill, typed in the purchase unit or the stock unit, showing stock and last price. read() gives what the server takes.
+function buyLines(el, mats, { init = [], supplierId = () => null, onChange = () => {} } = {}) {
+  const item = id => mats.find(x => x.id === Number(id));
+  const opts = sel => {
+    const list = mats.filter(x => (x.active && x.kind !== 'semi') || x.id === sel), sup = supplierId();
+    const mine = sup ? list.filter(x => x.supplier1_id === sup || x.supplier2_id === sup) : [], rest = list.filter(x => !mine.includes(x));
+    const o = x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.name)}</option>`;
+    return mine.length ? `<optgroup label="Approved for this supplier">${mine.map(o).join('')}</optgroup><optgroup label="Other items">${rest.map(o).join('')}</optgroup>` : rest.map(o).join('');
+  };
+  const row = (r = {}) => `<tr data-ref="${r.ref_rate ?? ''}"><td><select data-k="material_id"><option value="">Choose…</option>${opts(r.material_id)}</select><div class="small muted" data-info></div><div class="small bad" data-warn></div></td>
+    <td><input data-k="qty" type="number" min="0" step="any" value="${esc(r.qty ?? '')}" style="width:80px"></td><td><select data-k="uom" data-want="${esc(r.uom || '')}"></select></td>
+    <td><input data-k="rate" type="number" min="0" step="any" value="${esc(r.rate ?? '')}" style="width:90px"></td><td><input data-k="tax_rate" type="number" min="0" max="40" step="any" value="${esc(r.tax_rate ?? '')}" style="width:64px"></td>
+    <td class="num" data-amount></td><td><button class="btn sm danger" data-rm aria-label="Remove line">✕</button></td></tr>`;
+  const factor = tr => { const m = item($('[data-k="material_id"]', tr).value); return m && $('[data-k="uom"]', tr).value === 'purchase' ? (m.units_per_purchase || 1) : 1; };
+  const paint = tr => {
+    const m = item($('[data-k="material_id"]', tr).value), rate = Number($('[data-k="rate"]', tr).value) || 0, qty = Number($('[data-k="qty"]', tr).value) || 0, f = factor(tr);
+    $('[data-info]', tr).textContent = m ? `In stock ${fmtQty(m.qty)} ${m.unit}${packNote(m) ? ` · ${packNote(m)}` : ''} · Last price ${m.last_rate != null ? `${money(m.last_rate * f)} per ${f > 1 ? m.purchase_unit : m.unit}` : 'none yet'}` : '';
+    const ref = Number(tr.dataset.ref) || m?.last_rate || 0, per = rate / f;
+    $('[data-warn]', tr).textContent = m && ref > 0 && per > ref * 1.0001 ? `▲ ${((per - ref) / ref * 100).toFixed(1)}% above the ${tr.dataset.ref ? 'PO' : 'last'} price` : '';
+    $('[data-amount]', tr).textContent = m && qty ? money(qty * rate) : '';
+  };
+  const setItem = (tr, fresh) => {
+    const m = item($('[data-k="material_id"]', tr).value), u = $('[data-k="uom"]', tr);
+    const pack = m?.purchase_unit && m.purchase_unit !== m.unit;
+    u.innerHTML = m ? `${pack ? `<option value="purchase">${esc(m.purchase_unit)}</option>` : ''}<option value="stock">${esc(m.unit)}</option>` : '';
+    if (u.dataset.want && !fresh) u.value = u.dataset.want;
+    if (fresh && m) {
+      $('[data-k="rate"]', tr).value = (m.last_rate ?? m.cost ?? 0) ? round2((m.last_rate ?? m.cost) * factor(tr)) : '';
+      $('[data-k="tax_rate"]', tr).value = m.gst_rate ?? '';
+    }
+    paint(tr);
+  };
+  const setLines = lines => {
+    el.innerHTML = `<table class="small"><thead><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Rate before GST</th><th>GST %</th><th class="num">Amount</th><th></th></tr></thead><tbody>${(lines.length ? lines : [{}]).map(row).join('')}</tbody></table>
+      <button class="btn sm" data-addl>+ Add line</button>`;
+    $$('tbody tr', el).forEach(tr => setItem(tr, false));
+    onChange();
+  };
+  el.onclick = e => {
+    if (e.target.closest('[data-addl]')) { $('tbody', el).insertAdjacentHTML('beforeend', row()); setItem($('tbody', el).lastElementChild, false); }
+    if (e.target.closest('[data-rm]')) { e.target.closest('tr').remove(); onChange(); }
+  };
+  el.addEventListener('input', e => { const tr = e.target.closest('tr'); if (tr && !e.target.matches('select')) { paint(tr); onChange(); } });
+  el.addEventListener('change', e => {
+    const tr = e.target.closest('tr');
+    if (!tr) return;
+    if (e.target.matches('[data-k="material_id"]')) { delete tr.dataset.ref; setItem(tr, true); }
+    if (e.target.matches('[data-k="uom"]')) {
+      const m = item($('[data-k="material_id"]', tr).value), r = $('[data-k="rate"]', tr);
+      if (m && r.value) r.value = round2(Number(r.value) * (e.target.value === 'purchase' ? m.units_per_purchase : 1 / m.units_per_purchase));
+      paint(tr);
+    }
+    onChange();
+  });
+  const read = () => $$('tbody tr', el).map(tr => ({ material_id: Number($('[data-k="material_id"]', tr).value), qty: Number($('[data-k="qty"]', tr).value), rate: Number($('[data-k="rate"]', tr).value), tax_rate: $('[data-k="tax_rate"]', tr).value, uom: $('[data-k="uom"]', tr).value })).filter(r => r.material_id);
+  const total = () => read().reduce((a, r) => a + r.qty * r.rate * (1 + (Number(r.tax_rate) || 0) / 100), 0);
+  setLines(init);
+  return { read, total, setLines, refresh: () => $$('tbody tr', el).forEach(tr => { const s = $('[data-k="material_id"]', tr), v = Number(s.value) || undefined; s.innerHTML = `<option value="">Choose…</option>${opts(v)}`; }) };
+}
 // Rows of material + numbers, with "add line". cols: [[key, label, attrs]]. read() gives [{material_id, key: number}].
 function matLines(el, mats, cols, init = []) {
   const opts = sel => mats.filter(x => x.active).map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.name)} (${esc(x.unit)})</option>`).join('');
@@ -6429,35 +6624,83 @@ views.inventory = async (main, [tab] = []) => {
   if (tab) invTab = tab;
   const canBuy = can('purchase'), canMake = can('production'), canPay = can('finance'), canCount = can('materials');
   const [mats, sups] = await Promise.all([api('/inv/materials'), api('/inv/suppliers')]);
-  const tabs = [['stock', '🧺 Stock'], ['indents', '📋 Material indents'], ['pos', '📝 Purchase orders'], ['purchases', '🛒 Purchases'], ['suppliers', '🏭 Suppliers'], ['recipes', '🥣 Recipes'], ...(S.multi ? [['transfers', '🚛 Transfers']] : [])];
-  main.innerHTML = `<div class="toolbar"><h1>Stores &amp; purchasing</h1>${!canBuy && !canMake && !canPay ? '<span class="small muted">View only. Purchase orders are yours to approve.</span>' : ''}<div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${invTab === k ? 'active' : ''}" data-itab="${k}">${l}</button>`).join('')}</div></div><div id="inv-body"></div>`;
-  $$('[data-itab]', main).forEach(b => b.onclick = () => { invTab = b.dataset.itab; views.inventory(main); });
+  const canOwner = can('po_approve');
+  if (invTab === 'audit' && tab) openAudit = null;
+  const showSend = S.multi || canMake || (await api('/inv/indents')).length > 0;
+  const groups = INV_GROUPS.filter(([k]) => (k !== 'send' || showSend) && (k !== 'recipes' || can(['production', 'oversee'])));   // R68
+  if (!groups.some(([, , subs]) => subs.some(([k]) => k === invTab))) invTab = 'home';
+  const group = groups.find(([, , subs]) => subs.some(([k]) => k === invTab));
+  main.innerHTML = `<div class="toolbar"><h1>Stores &amp; purchasing</h1>${!canBuy && !canMake && !canPay ? '<span class="small muted">View only, apart from your approvals.</span>' : ''}<div class="tabs">${groups.map(([k, l, subs]) => `<button class="tab ${group[0] === k ? 'active' : ''}" data-itab="${subs[0][0]}">${l}</button>`).join('')}</div></div>
+    ${group[2].length > 1 ? `<div class="toolbar"><div class="tabs">${group[2].map(([k, l]) => `<button class="tab ${invTab === k ? 'active' : ''}" data-itab="${k}">${l}</button>`).join('')}</div></div>` : ''}<div id="inv-body"></div>`;
+  $$('[data-itab]', main).forEach(b => b.onclick = () => { invTab = b.dataset.itab; if (invTab === 'audit') openAudit = null; views.inventory(main); });
   const go = () => views.inventory(main);
   const body = $('#inv-body', main);
   const supOpts = sel => sups.filter(s => s.active).map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
-  const PO_S = { raised: ['Waiting for approval', 'open'], approved: ['Approved', 'ready'], partial: ['Part received', 'open'], received: ['Received', 'paid'], cancelled: ['Cancelled', 'cancelled'] };
+  const PO_S = { raised: ['Waiting for approval', 'open'], approved: ['Approved', 'ready'], partial: ['Part received', 'open'], received: ['Received', 'paid'], closed: ['Closed', 'paid'], cancelled: ['Cancelled', 'cancelled'] };
+  const ROUTE_S = { po: 'With PO', urgent: 'Urgent, no PO', daily: 'Daily supplier', local: 'Local market', unlisted: 'Not approved', direct: 'No PO' };
 
+  const supOptions = (sel, blank) => `${blank ? `<option value="">${blank}</option>` : ''}${sups.filter(s => s.active || s.id === sel).map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}${s.confirmed ? '' : ' (new)'}</option>`).join('')}`;
   const editMaterial = mt => {
+    const unitOpts = sel => [...new Set([...UNITS, sel])].map(u => `<option ${u === sel ? 'selected' : ''}>${esc(u)}</option>`).join('');
     const m = modal({
-      title: mt ? mt.name : 'New material',
-      body: `<div class="form"><label class="field">Name *<input id="mt-name" maxlength="80" value="${esc(mt?.name || '')}"></label>
-        <label class="field">Unit<select id="mt-unit">${UNITS.map(u => `<option ${u === (mt?.unit || 'kg') ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
-        <label class="field">Category<input id="mt-cat" maxlength="60" list="mt-cats" value="${esc(mt?.category || '')}"><datalist id="mt-cats">${[...new Set(mats.map(x => x.category).filter(Boolean))].map(c => `<option>${esc(c)}</option>`).join('')}</datalist></label>
-        <label class="field">Type<select id="mt-kind"><option value="raw">Raw material (bought)</option><option value="semi" ${mt?.kind === 'semi' ? 'selected' : ''}>Semi-finished (made here)</option></select></label>
-        <label class="field">Minimum level<input id="mt-min" type="number" min="0" step="any" value="${esc(mt?.min_level ?? 0)}"></label>
+      title: mt ? mt.name : 'New raw material', wide: true,
+      body: `<div class="form"><label class="field">Type<select id="mt-kind" ${mt?.locked ? 'disabled' : ''}><option value="raw">Raw material (bought)</option><option value="semi" ${mt?.kind === 'semi' ? 'selected' : ''}>Semi-finished (made here)</option></select></label>
+        <label class="field" data-raw>Brand *<input id="mt-brand" maxlength="40" placeholder="No brand, for loose items" value="${esc(mt?.brand || '')}"></label>
+        <label class="field">Item name *<input id="mt-name" maxlength="80" value="${esc(mt?.item || mt?.name || '')}"></label>
+        <label class="field">Category *<input id="mt-cat" maxlength="60" list="mt-cats" value="${esc(mt?.category || '')}"><datalist id="mt-cats">${[...new Set(mats.map(x => x.category).filter(Boolean))].map(c => `<option>${esc(c)}</option>`).join('')}</datalist></label>
+        <label class="field">Stock unit *<select id="mt-unit" ${mt?.locked ? 'disabled' : ''}>${unitOpts(mt?.unit || 'kg')}</select>${mt?.locked ? '<span class="small muted">Locked, because it has stock entries</span>' : ''}</label>
+        <label class="field" data-raw>Purchase unit *<select id="mt-punit">${unitOpts(mt?.purchase_unit || mt?.unit || 'kg')}</select></label>
+        <label class="field" data-raw>Stock units in one purchase unit *<input id="mt-factor" type="number" min="0" step="any" value="${esc(mt?.units_per_purchase ?? 1)}"></label>
+        <label class="field" data-raw>Approved supplier 1 *<select id="mt-s1">${supOptions(mt?.supplier1_id, 'Choose…')}</select></label>
+        <label class="field" data-raw>Approved supplier 2<select id="mt-s2">${supOptions(mt?.supplier2_id, 'None')}</select></label>
+        <label class="field">Minimum stock level *<input id="mt-min" type="number" min="0" step="any" value="${esc(mt?.min_level ?? '')}"></label>
+        <label class="field" data-raw>Danger level *<input id="mt-danger" type="number" min="0" step="any" value="${esc(mt?.danger_level ?? '')}"></label>
         <label class="field">GST % on purchase<input id="mt-gst" type="number" min="0" max="40" step="0.01" value="${esc(mt?.gst_rate ?? '')}"></label>
         <label class="field">HSN<input id="mt-hsn" maxlength="8" value="${esc(mt?.hsn || '')}"></label>
-        ${mt ? `<label class="check"><input type="checkbox" id="mt-on" ${mt.active ? 'checked' : ''}> In use</label>` : `<label class="field">Opening stock<input id="mt-open" type="number" min="0" step="any"></label>
-        <label class="field">Price per unit<input id="mt-cost" type="number" min="0" step="any"></label>`}</div>
-        ${mt ? `<h3 style="margin-top:12px">Recent movements</h3><div id="mt-moves" class="small muted">Loading…</div>` : ''}`,
-      foot: `<button class="btn" data-close>${canBuy ? 'Cancel' : 'Close'}</button>${canBuy ? '<button class="btn primary" id="mt-save">Save</button>' : ''}`, wide: !!mt,
+        ${mt ? `<div class="field"><span>Average price</span><strong>${money(mt.cost)} per ${esc(mt.unit)}</strong><span class="small muted">Calculated from bills</span></div><label class="check"><input type="checkbox" id="mt-on" ${mt.active ? 'checked' : ''}> In use</label>`
+          : `<label class="field">Opening stock (in stock units)<input id="mt-open" type="number" min="0" step="any"></label>
+        <label class="field">Opening price per stock unit<input id="mt-cost" type="number" min="0" step="any"></label>`}</div>
+        ${mt ? '<h3 style="margin-top:12px">Recent movements</h3><div id="mt-moves" class="small muted">Loading…</div>' : ''}`,
+      foot: `<button class="btn" data-close>${canBuy ? 'Cancel' : 'Close'}</button>${canBuy ? '<button class="btn primary" id="mt-save">Save</button>' : ''}`,
     });
+    const syncKind = () => $$('[data-raw]', m.el).forEach(x => { x.style.display = $('#mt-kind', m.el).value === 'semi' ? 'none' : ''; });
+    $('#mt-kind', m.el).onchange = syncKind;
+    syncKind();
     if (mt) api(`/inv/materials/${mt.id}/moves`).then(ms => { $('#mt-moves', m.el).innerHTML = ms.length ? `<table><tbody>${ms.slice(0, 40).map(x => `<tr><td>${esc(fmtDateTime(x.created_at))}</td><td>${esc(x.kind.replace('_', ' '))}</td><td class="num">${x.qty > 0 ? '+' : ''}${fmtQty(x.qty)}</td><td>${esc(x.note || '')}</td><td>${esc(x.created_by || '')}</td></tr>`).join('')}</tbody></table>` : 'None yet'; }).catch(() => {});
     if (canBuy) $('#mt-save', m.el).onclick = async () => {
-      const b = { name: $('#mt-name', m.el).value, unit: $('#mt-unit', m.el).value, category: $('#mt-cat', m.el).value, kind: $('#mt-kind', m.el).value, min_level: Number($('#mt-min', m.el).value) || 0,
-        gst_rate: $('#mt-gst', m.el).value === '' ? null : Number($('#mt-gst', m.el).value), hsn: $('#mt-hsn', m.el).value,
-        ...(mt ? { active: $('#mt-on', m.el).checked } : { opening: Number($('#mt-open', m.el).value) || 0, cost: Number($('#mt-cost', m.el).value) || 0 }) };
+      const val = id => $(id, m.el).value;
+      const b = { kind: val('#mt-kind'), brand: val('#mt-brand'), item: val('#mt-name'), category: val('#mt-cat'), unit: val('#mt-unit'), purchase_unit: val('#mt-punit'), units_per_purchase: val('#mt-factor'), supplier1_id: Number(val('#mt-s1')) || null, supplier2_id: Number(val('#mt-s2')) || null,
+        min_level: val('#mt-min'), danger_level: val('#mt-danger'), gst_rate: val('#mt-gst') === '' ? null : Number(val('#mt-gst')), hsn: val('#mt-hsn'),
+        ...(mt ? { active: $('#mt-on', m.el).checked } : { opening: Number(val('#mt-open')) || 0, cost: Number(val('#mt-cost')) || 0 }) };
       try { await api(mt ? `/inv/materials/${mt.id}` : '/inv/materials', { method: mt ? 'PUT' : 'POST', body: b }); m.close(); toast('Saved'); go(); } catch (e) { fail(e); }
+    };
+  };
+  // R65: upload, preview, then confirm. Nothing saves before the confirm.
+  const uploadMaterials = () => {
+    const m = modal({ title: 'Upload raw materials from Excel', wide: true,
+      body: `<p class="small muted">Use the downloaded format and keep its column headers. An upload never changes the stock or average price of an existing item.</p>
+        <label class="field full">Excel file (.xlsx)<input id="xl-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label><div id="xl-preview"></div>`,
+      foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="xl-go" disabled>Confirm upload</button>' });
+    let file = null;
+    const names = (list, more) => list.slice(0, 8).map(x => esc(x.name || x)).join(', ') + (list.length > 8 ? ` and ${list.length - 8} more` : '') + (more || '');
+    $('#xl-file', m.el).onchange = async e => {
+      const f = e.target.files[0];
+      file = null; $('#xl-go', m.el).disabled = true; $('#xl-preview', m.el).innerHTML = '';
+      if (!f) return;
+      const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('That file could not be opened')); r.readAsDataURL(f); }).catch(fail);
+      if (!data) return;
+      try {
+        const p = await api('/inv/materials/import/preview', { method: 'POST', body: { file: data } });
+        $('#xl-preview', m.el).innerHTML = `<div class="grid g4" style="margin:10px 0"><div class="card kpi"><div class="v">${p.added.length}</div><div class="l">New items</div></div><div class="card kpi"><div class="v">${p.changed.length}</div><div class="l">Changed items</div></div>
+            <div class="card kpi"><div class="v">${p.unchanged}</div><div class="l">Unchanged</div></div><div class="card kpi"><div class="v ${p.errors.length ? 'bad' : ''}">${p.errors.length}</div><div class="l">Errors</div></div></div>
+          ${p.added.length ? `<p class="small"><strong>New:</strong> ${names(p.added)}</p>` : ''}${p.changed.length ? `<p class="small"><strong>Changed:</strong> ${names(p.changed)}</p>` : ''}
+          ${p.new_suppliers.length ? `<p class="small"><strong>New suppliers, for the owner to confirm:</strong> ${names(p.new_suppliers)}</p>` : ''}
+          ${p.errors.length ? `<p class="bad small">Fix these in the file and upload it again. Nothing has been saved.</p><div class="table-wrap"><table class="small"><thead><tr><th>Excel row</th><th>Item</th><th>Problem</th></tr></thead><tbody>${p.errors.slice(0, 200).map(x => `<tr><td>${x.row}</td><td>${esc(x.item || '')}</td><td>${esc(x.message)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+        if (!p.errors.length && (p.added.length || p.changed.length)) { file = data; $('#xl-go', m.el).disabled = false; }
+      } catch (er) { fail(er); }
+    };
+    $('#xl-go', m.el).onclick = async () => {
+      try { const r = await api('/inv/materials/import/confirm', { method: 'POST', body: { file } }); m.close(); toast(`Saved: ${r.added.length} new, ${r.changed.length} changed`); go(); } catch (e) { fail(e); }
     };
   };
   const stockEntryModal = kind => {
@@ -6502,26 +6745,67 @@ views.inventory = async (main, [tab] = []) => {
       try { await api(`/inv/recipes/${r.id}`, { method: 'DELETE' }); m.close(); go(); } catch (e) { fail(e); }
     });
   };
+  const PAY_ON_SPOT = sup => (canPay ? ['cash', 'upi', 'bank', 'cheque', 'card', 'other', 'petty'] : sup?.is_local ? ['cash', 'petty'] : []);
   const purchaseModal = po => {
     const m = modal({
       title: po ? `Receive PO-${po.id} · ${po.supplier}` : 'Purchase bill', xl: true,
       body: `<div class="form"><label class="field">Supplier *<select id="pu-sup" ${po ? 'disabled' : ''}>${supOpts(po?.supplier_id)}</select></label>
-        <label class="field">Bill no.<input id="pu-no" maxlength="40"></label><label class="field">Bill date<input id="pu-date" type="date" value="${todayStr()}" max="${todayStr()}"></label>
+        <label class="field">Supplier's bill no.<input id="pu-no" maxlength="40"></label><label class="field">Bill date<input id="pu-date" type="date" value="${todayStr()}" max="${todayStr()}"></label>
         <label class="field">Pay by<input id="pu-due" type="date"></label></div>
-        <div id="pu-lines"></div>
-        <div class="form" style="margin-top:10px"><label class="field" ${canPay ? '' : 'style="display:none"'}>Paid now<input id="pu-paid" type="number" min="0" step="0.01" value="0"></label>
-          <label class="field" ${canPay ? '' : 'style="display:none"'}>Paid by<select id="pu-pm">${['cash', 'upi', 'bank', 'cheque', 'card', 'other'].map(x => `<option value="${x}">${PAY_NAME[x]}</option>`).join('')}</select></label>
+        <div id="pu-rule" class="small" style="margin:8px 0"></div>
+        <div id="pu-urgent" style="display:none"><label class="check"><input type="checkbox" id="pu-isurgent"> Urgent, no PO: the goods are at the door</label><label class="field full">Why is there no PO? *<input id="pu-why" maxlength="200"></label></div>
+        ${po ? '' : '<button class="btn sm" id="pu-copy">Copy this supplier\'s last bill</button>'}
+        <div id="pu-lines" style="margin-top:8px"></div>
+        <div class="form" style="margin-top:10px"><label class="field">Cartage<input id="pu-cart" type="number" min="0" step="0.01" value="${po?.status === 'approved' && po.cartage ? po.cartage : ''}"></label>
+          <div class="field"><span>Bill total&nbsp;</span><strong id="pu-total"></strong></div>
+          <label class="field" data-spot>Paid now<input id="pu-paid" type="number" min="0" step="0.01" value="0"></label>
+          <label class="field" data-spot>Paid by<select id="pu-pm"></select></label>
           <label class="field full">Notes<input id="pu-notes" maxlength="300"></label></div>
-        <p class="small muted">The stock goes up and each material's average price is updated. A cash payment comes out of the drawer.</p>`,
+        <p class="small muted">The stock goes up and each item's average price is updated. Cash paid from the counter comes out of the drawer.</p>`,
       foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="pu-go">Save bill</button>',
     });
-    const init = po ? po.items.filter(i => i.qty > i.received_qty).map(i => ({ material_id: i.material_id, qty: r3c(i.qty - i.received_qty), rate: i.rate, tax_rate: mats.find(x => x.id === i.material_id)?.gst_rate ?? 0 })) : [];
-    const read = matLines($('#pu-lines', m.el), mats.filter(x => x.kind !== 'semi'), [['qty', 'Qty'], ['rate', 'Rate (before GST)'], ['tax_rate', 'GST %']], init);
-    $('#pu-go', m.el).onclick = async () => {
-      const paid = Number($('#pu-paid', m.el).value) || 0;
+    const supNow = () => sups.find(s => s.id === Number($('#pu-sup', m.el).value));
+    const lineOf = i => {
+      const left = r3c(i.qty - i.received_qty), pack = i.entered_unit && i.entered_unit === i.purchase_unit && i.purchase_unit !== i.unit;
+      return pack ? { material_id: i.material_id, qty: r3c(left / i.units_per_purchase), rate: i.entered_rate, uom: 'purchase', tax_rate: i.tax_rate, ref_rate: i.rate } : { material_id: i.material_id, qty: left, rate: i.rate, uom: 'stock', tax_rate: i.tax_rate, ref_rate: i.rate };
+    };
+    const init = po ? po.items.filter(i => i.qty > i.received_qty).map(lineOf) : [];
+    let lines = null;
+    const sum = () => { $('#pu-total', m.el).textContent = money(lines.total() + (Number($('#pu-cart', m.el).value) || 0)); };
+    lines = buyLines($('#pu-lines', m.el), mats, { init, supplierId: () => supNow()?.id, onChange: () => { if ($('#pu-total', m.el) && lines) sum(); } });
+    sum();
+    $('#pu-cart', m.el).oninput = sum;
+    const paint = async () => {
+      const s = supNow(), rule = $('#pu-rule', m.el), urgent = $('#pu-urgent', m.el), methods = PAY_ON_SPOT(s);
+      $$('[data-spot]', m.el).forEach(x => { x.style.display = methods.length ? '' : 'none'; });
+      $('#pu-pm', m.el).innerHTML = methods.map(x => `<option value="${x}">${x === 'cash' ? 'Counter cash' : PAY_NAME[x]}</option>`).join('');
+      urgent.style.display = 'none';
+      if (po || !s) { rule.textContent = ''; return; }
+      lines.refresh();
+      if (!s.needs_po) { rule.textContent = s.is_local ? 'Local market: no PO needed.' : s.is_daily ? 'Daily supplier: no PO needed.' : s.approved ? 'No PO needed.' : 'Not an approved supplier: no PO needed. It shows in the no-PO report.'; return; }
+      const open = (await api('/inv/pos?open=1')).filter(p => p.supplier_id === s.id && ['approved', 'partial'].includes(p.status));
+      rule.innerHTML = `<strong>${esc(s.name)} is an approved supplier, so a PO is required.</strong> ${open.length ? `Receive against: ${open.map(p => `<button class="btn sm primary" data-frompo="${p.id}">PO-${p.id} · ${money(p.value)}</button>`).join(' ')}` : 'There is no open PO for this supplier.'}`;
+      urgent.style.display = '';
+      $$('[data-frompo]', rule).forEach(b => b.onclick = () => { m.close(); purchaseModal(open.find(p => p.id === Number(b.dataset.frompo))); });
+    };
+    $('#pu-sup', m.el).onchange = paint;
+    paint();
+    $('#pu-copy', m.el)?.addEventListener('click', async () => {
+      const s = supNow();
       try {
-        await api('/inv/purchases', { method: 'POST', body: { supplier_id: Number($('#pu-sup', m.el).value), po_id: po?.id, bill_no: $('#pu-no', m.el).value, bill_date: $('#pu-date', m.el).value,
-          due_date: $('#pu-due', m.el).value || null, notes: $('#pu-notes', m.el).value, items: read(), paid: paid > 0 ? { amount: paid, method: $('#pu-pm', m.el).value } : null } });
+        const last = (await api(`/inv/suppliers/${s.id}`)).purchases.find(p => p.kind === 'purchase');
+        if (!last) return toast('No earlier bill from this supplier', true);
+        const b = await api(`/inv/purchases/${last.id}`);
+        lines.setLines(b.items.map(i => { const pack = i.entered_unit && i.entered_unit === i.purchase_unit && i.purchase_unit !== i.unit; return { material_id: i.material_id, qty: pack ? i.entered_qty : i.qty, rate: pack ? i.entered_rate : i.rate, uom: pack ? 'purchase' : 'stock', tax_rate: i.tax_rate }; }));
+        sum();
+      } catch (e) { fail(e); }
+    });
+    $('#pu-go', m.el).onclick = async () => {
+      const paid = Number($('#pu-paid', m.el).value) || 0, s = supNow();
+      if (!po && s?.needs_po && !$('#pu-isurgent', m.el).checked) return toast('Receive against a PO, or tick Urgent, no PO and say why', true);
+      try {
+        await api('/inv/purchases', { method: 'POST', body: { supplier_id: s.id, po_id: po?.id, bill_no: $('#pu-no', m.el).value, bill_date: $('#pu-date', m.el).value, cartage: Number($('#pu-cart', m.el).value) || 0, urgent_reason: $('#pu-isurgent', m.el).checked ? $('#pu-why', m.el).value : null,
+          due_date: $('#pu-due', m.el).value || null, notes: $('#pu-notes', m.el).value, items: lines.read(), paid: paid > 0 ? { amount: paid, method: $('#pu-pm', m.el).value } : null } });
         m.close(); toast('Purchase saved'); go();
       } catch (e) { fail(e); }
     };
@@ -6540,16 +6824,68 @@ views.inventory = async (main, [tab] = []) => {
     };
   };
 
-  if (invTab === 'stock') {
-    const value = mats.reduce((s, x) => s + (x.active ? x.value : 0), 0), low = mats.filter(x => x.active && x.qty < x.min_level);
+  if (invTab === 'home') {
+    const d = await api('/inv/home');
+    const tile = (label, value, tab2, cls = '') => `<button class="card kpi" style="text-align:left;cursor:pointer" data-goto="${tab2}"><div class="v ${cls}">${value}</div><div class="l">${esc(label)}</div></button>`;
+    const hasWork = d.pos_waiting.length + d.reviews.length + d.new_suppliers + d.audit_waiting.length;
+    body.innerHTML = `<div class="grid g4">${tile('Low stock', `${d.danger.length} danger · ${d.low.length} low`, 'stock', d.danger.length ? 'bad' : '')}${tile('To approve or review', d.pos_waiting.length + d.reviews.length, 'pos', d.pos_waiting.length + d.reviews.length ? 'bad' : '')}
+        ${tile('To pay suppliers', money(d.dues), 'suppliers')}${tile('Price rises this month', d.price_rises.length, 'purchases', d.price_rises.length ? 'bad' : '')}${tile(`No-PO purchases this month (${d.no_po.share}% of value)`, `${d.no_po.no_po_bills} · ${money(d.no_po.no_po_value)}`, 'report')}</div>
+      <div class="spacer"></div>
+      ${d.audits_open.length ? `<div class="card"><strong>Month-end audit:</strong> ${d.audits_open.map(esc).join(', ')} is open for counting. <button class="btn sm primary" data-goto="audit">Open</button></div><div class="spacer"></div>` : ''}
+      ${d.audit_waiting.length ? `<div class="card"><strong>Month-end audit waiting for the owner:</strong> ${d.audit_waiting.map(a => `${esc(a.month)}${a.outlet ? `, ${esc(a.outlet)}` : ''}`).join(' · ')} <button class="btn sm primary" data-goto="audit">Open</button></div><div class="spacer"></div>` : ''}
+      ${d.details_missing ? `<div class="card"><strong>${d.details_missing} raw material${d.details_missing === 1 ? ' has' : 's have'} details missing.</strong> <button class="btn sm" data-goto="materials">Fill in</button></div><div class="spacer"></div>` : ''}
+      ${d.new_suppliers ? `<div class="card"><strong>${d.new_suppliers} new supplier${d.new_suppliers === 1 ? '' : 's'} to confirm.</strong> <button class="btn sm" data-goto="suppliers">Open</button></div><div class="spacer"></div>` : ''}
+      ${d.pos_stale ? `<div class="card"><strong>${d.pos_stale} PO${d.pos_stale === 1 ? ' has' : 's have'} been open more than 15 days.</strong> Receive or close ${d.pos_stale === 1 ? 'it' : 'them'}. <button class="btn sm" data-goto="pos">Open</button></div><div class="spacer"></div>` : ''}
+      ${d.pos_waiting.length ? `<div class="card table-wrap"><h3>Purchase orders waiting for approval</h3><table><thead><tr><th>PO</th><th>Supplier</th><th>Why</th><th>Raised by</th><th class="num">Value</th><th></th></tr></thead><tbody>
+        ${d.pos_waiting.map(p => `<tr><td>PO-${p.id}</td><td>${esc(p.supplier)}</td><td class="small">${esc(p.approval_reason || '')}</td><td>${esc(p.raised_by || '')}</td><td class="num">${money(p.value)}</td><td class="right"><button class="btn sm" data-goto="pos">Open</button></td></tr>`).join('')}</tbody></table></div><div class="spacer"></div>` : ''}
+      ${d.reviews.length ? `<div class="card table-wrap"><h3>Bills for the owner to review</h3><table><thead><tr><th>Date</th><th>Bill</th><th>Supplier</th><th>Why</th><th>Saved by</th><th class="num">Total</th><th></th></tr></thead><tbody>
+        ${d.reviews.map(p => `<tr data-rev="${p.id}"><td>${esc(fmtDate(p.bill_date))}</td><td>${esc(p.bill_no || `#${p.id}`)}</td><td>${esc(p.supplier)}</td><td class="small">${esc(p.review_reason || '')}</td><td>${esc(p.created_by || '')}</td><td class="num">${money(p.total)}</td>
+          <td class="right nowrap">${canOwner ? '<button class="btn sm primary" data-reviewed>Mark reviewed</button>' : ''}</td></tr>`).join('')}</tbody></table></div><div class="spacer"></div>` : ''}
+      ${d.danger.length || d.low.length ? `<div class="card table-wrap"><h3>Running out</h3><table><thead><tr><th>Item</th><th class="num">In stock</th><th class="num">Level</th><th></th></tr></thead><tbody>
+        ${[...d.danger.map(x => ({ ...x, tag: '<span class="badge due">Danger</span>' })), ...d.low.map(x => ({ ...x, tag: '<span class="badge open">Low</span>' }))].map(x => `<tr><td>${esc(x.name)}</td><td class="num">${fmtQty(x.qty)} ${esc(x.unit)}</td><td class="num">${fmtQty(x.level)}</td><td>${x.tag}</td></tr>`).join('')}</tbody></table></div><div class="spacer"></div>` : ''}
+      ${d.price_rises.length ? `<div class="card table-wrap"><h3>Price rises this month</h3><table><thead><tr><th>Item</th><th>Supplier</th><th>Date</th><th class="num">Was</th><th class="num">Now</th><th class="num">Up</th></tr></thead><tbody>
+        ${d.price_rises.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.supplier)}</td><td>${esc(fmtDate(x.bill_date))}</td><td class="num">${money(x.prev_rate)}</td><td class="num">${money(x.rate)}</td><td class="num bad">${x.pct}%</td></tr>`).join('')}</tbody></table></div><div class="spacer"></div>` : ''}
+      ${can('admin') ? `<div class="card"><h3>Purchase rules</h3><div class="form"><label class="field">Approval limit per supplier per day<input id="rl-limit" type="number" min="0" step="1" value="${esc(d.limit)}"></label>
+          <label class="field">Audit difference that needs a reason, above<input id="rl-audit" type="number" min="0" step="1" value="${esc(S.settings.audit_reason_above ?? 200)}"></label>
+          <label class="check"><input type="checkbox" id="rl-req" ${d.po_required ? 'checked' : ''}> Require a PO from approved suppliers</label><label class="field full">Terms printed on every PO<textarea id="rl-terms" rows="3" maxlength="1000">${esc(S.settings.po_terms || '')}</textarea></label></div>
+          <button class="btn primary" id="rl-save">Save rules</button></div>` : ''}${!hasWork && !d.danger.length && !d.low.length && !d.price_rises.length && !can('admin') ? '<div class="card empty">Nothing needs you right now.</div>' : ''}`;
+    $('#rl-save', body)?.addEventListener('click', async () => {
+      try {
+        S.settings = await api('/settings', { method: 'PUT', body: { po_approval_limit: Number($('#rl-limit', body).value) || 0, audit_reason_above: Number($('#rl-audit', body).value) || 0, po_required: $('#rl-req', body).checked ? '1' : '0', po_terms: $('#rl-terms', body).value } });
+        toast('Rules saved'); go();
+      } catch (e) { fail(e); }
+    });
+    body.onclick = async e => {
+      const g = e.target.closest('[data-goto]');
+      if (g) {
+        if (g.dataset.goto === 'report') { repState = { ...repState, kind: 'inv_no_po', params: { ...DEFAULT_PARAMS.inv_no_po }, saved: null, inbox: null }; location.hash = '#/reports'; return; }
+        invTab = g.dataset.goto; openAudit = null; return go();
+      }
+      if (e.target.closest('[data-reviewed]')) {
+        try { await api(`/inv/purchases/${e.target.closest('[data-rev]').dataset.rev}/review`, { method: 'POST', body: {} }); toast('Reviewed'); go(); } catch (er) { fail(er); }
+      }
+    };
+  } else if (invTab === 'materials') {
+    const raw = mats;
+    body.innerHTML = `<div class="toolbar"><input id="mm-q" placeholder="Search items, brands or suppliers" style="min-width:240px"><span class="grow small muted">${raw.filter(x => x.details_missing).length ? `${raw.filter(x => x.details_missing).length} with details missing` : ''}</span>
+        <button class="btn" id="mm-format">⬇ Download format</button><button class="btn" id="mm-list">⬇ Download current list</button>${canBuy ? '<button class="btn" id="mm-up">⬆ Upload Excel</button><button class="btn primary" id="iv-new">+ Raw material</button>' : ''}</div>
+      <div class="card table-wrap">${raw.length ? `<table id="mm-table"><thead><tr><th>Item</th><th>Category</th><th>Units</th><th>Approved supplier 1</th><th>Approved supplier 2</th><th class="num">Minimum</th><th class="num">Danger</th><th class="num">Average price</th><th></th></tr></thead><tbody>
+        ${raw.map(x => `<tr class="click ${x.active ? '' : 'muted'}" data-mat="${x.id}"><td><strong>${esc(x.name)}</strong>${x.kind === 'semi' ? ' <span class="small muted">Semi-finished</span>' : ''}</td><td>${esc(x.category || '')}</td><td>${esc(packNote(x) || x.unit)}</td><td>${esc(x.supplier1 || '')}</td><td>${esc(x.supplier2 || '')}</td>
+          <td class="num">${fmtQty(x.min_level)}</td><td class="num">${fmtQty(x.danger_level)}</td><td class="num">${money(x.cost)} / ${esc(x.unit)}</td><td>${x.details_missing ? '<span class="badge open nowrap">Details missing</span>' : x.active ? '' : '<span class="badge cancelled">Not in use</span>'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Add your raw materials, one by one or from Excel.</div>'}</div>`;
+    $('#mm-q', body).oninput = e => { const q = e.target.value.toLowerCase(); $$('#mm-table tbody tr', body).forEach(tr => { tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none'; }); };
+    $('#mm-format', body).onclick = () => invDownload('/api/inv/materials/template.xlsx', 'Raw materials format.xlsx');
+    $('#mm-list', body).onclick = () => invDownload('/api/inv/materials/export.xlsx', 'Raw materials.xlsx');
+    if (canBuy) { $('#mm-up', body).onclick = uploadMaterials; $('#iv-new', body).onclick = () => editMaterial(null); }
+    body.onclick = e => { const r = e.target.closest('[data-mat]'); if (r) editMaterial(mats.find(x => x.id === Number(r.dataset.mat))); };
+  } else if (invTab === 'stock') {
+    const value = mats.reduce((s, x) => s + (x.active ? x.value : 0), 0), danger = x => x.danger_level > 0 && x.qty <= x.danger_level, low = mats.filter(x => x.active && x.qty < x.min_level);
     body.innerHTML = `<div class="toolbar"><span class="grow"><strong>${money(value)}</strong> in stock${low.length ? ` · <span class="bad">${low.length} below minimum</span>` : ''}</span>
-        ${canCount ? '<button class="btn" id="iv-count">📋 Stock count</button><button class="btn" id="iv-waste">🗑 Wastage</button><button class="btn" id="iv-adj">± Adjust</button>' : ''}
-        ${canMake && mats.some(x => x.kind === 'semi') ? '<button class="btn" id="iv-make">🥣 Make</button>' : ''}${canBuy ? '<button class="btn primary" id="iv-new">+ Material</button>' : ''}</div>
-      <div class="card table-wrap">${mats.length ? `<table><thead><tr><th>Material</th><th>Category</th><th>Type</th><th class="num">In stock</th><th class="num">Minimum</th><th class="num">Average price</th><th class="num">Value</th><th></th></tr></thead><tbody>
-        ${mats.map(x => `<tr class="click ${x.active ? '' : 'muted'}" data-mat="${x.id}"><td><strong>${esc(x.name)}</strong></td><td>${esc(x.category || '')}</td><td>${x.kind === 'semi' ? 'Semi-finished' : 'Raw'}</td>
-          <td class="num">${fmtQty(x.qty)} ${esc(x.unit)}</td><td class="num">${fmtQty(x.min_level)}</td><td class="num">${money(x.cost)}</td><td class="num">${money(x.value)}</td>
-          <td>${x.qty <= 0 ? '<span class="badge due">Out</span>' : x.qty < x.min_level ? '<span class="badge open">Low</span>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Add your raw materials (flour, butter, sugar…) to start.</div>'}</div>`;
-    if (canBuy) $('#iv-new').onclick = () => editMaterial(null);
+        ${canCount ? '<button class="btn" id="iv-count">📋 Spot count</button><button class="btn" id="iv-waste">🗑 Wastage</button><button class="btn" id="iv-adj">± Adjust</button>' : ''}
+        ${canMake && mats.some(x => x.kind === 'semi') ? '<button class="btn" id="iv-make">🥣 Make</button>' : ''}</div>
+      <div class="card table-wrap">${mats.length ? `<table><thead><tr><th>Item</th><th>Category</th><th class="num">In stock</th><th class="num">Minimum</th><th class="num">Danger</th><th class="num">Average price</th><th class="num">Value</th><th></th></tr></thead><tbody>
+        ${mats.filter(x => x.active).map(x => `<tr class="click" data-mat="${x.id}"><td><strong>${esc(x.name)}</strong></td><td>${esc(x.category || '')}</td>
+          <td class="num">${fmtQty(x.qty)} ${esc(x.unit)}<span class="small muted">${esc(inPacks(x))}</span></td><td class="num">${fmtQty(x.min_level)}</td><td class="num">${fmtQty(x.danger_level)}</td><td class="num">${money(x.cost)}</td><td class="num">${money(x.value)}</td>
+          <td>${x.qty <= 0 ? '<span class="badge due">Out</span>' : danger(x) ? '<span class="badge due">Danger</span>' : x.qty < x.min_level ? '<span class="badge open">Low</span>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Add your raw materials under Raw materials to start.</div>'}</div>`;
     if (canCount) {
       $('#iv-count').onclick = () => stockEntryModal('count');
       $('#iv-waste').onclick = () => stockEntryModal('waste');
@@ -6564,6 +6900,65 @@ views.inventory = async (main, [tab] = []) => {
       $('#mk-go', m.el).onclick = async () => { try { await api('/inv/production', { method: 'POST', body: { material_id: Number($('#mk-m', m.el).value), qty: Number($('#mk-q', m.el).value) } }); m.close(); toast('Saved'); go(); } catch (e) { fail(e); } };
     });
     body.onclick = e => { const r = e.target.closest('[data-mat]'); if (r) editMaterial(mats.find(x => x.id === Number(r.dataset.mat))); };
+  } else if (invTab === 'audit') {
+    // R66: count blind, lock, explain the differences, the owner approves.
+    const AUDIT_S = { counting: ['Counting', 'open'], reasons: ['Differences to explain', 'open'], waiting: ['Waiting for the owner', 'open'], approved: ['Closed', 'paid'], reopened: ['Reopened', 'due'] };
+    if (openAudit) {
+      const a = await api(`/inv/audits/${openAudit}`);
+      const head = `<div class="toolbar"><button class="btn" id="au-back">← All audits</button><h2 style="margin:0">Audit ${esc(a.month)} · ${esc(a.outlet || '')}</h2><span class="badge ${AUDIT_S[a.status][1]}">${AUDIT_S[a.status][0]}</span><span class="grow small muted">${esc(a.owner_note || '')}</span>`;
+      const packed = i => i.purchase_unit && i.purchase_unit !== i.unit && i.units_per_purchase > 0;
+      if (a.status === 'counting') {
+        const counted = a.items.filter(i => i.counted_qty != null).length;
+        body.innerHTML = `${head}${canCount ? '<button class="btn" id="au-print">🖨 Print count sheet</button><button class="btn" id="au-save">Save progress</button><button class="btn primary" id="au-submit">Submit counts</button>' : ''}</div>
+          <p class="small muted">Enter what is physically there. ${counted} of ${a.items.length} counted. The system quantity stays hidden until the counts are submitted, and then they can't be changed.</p>
+          <div class="card table-wrap"><table><thead><tr><th>Item</th><th>Category</th><th>Counted</th></tr></thead><tbody>
+          ${a.items.map(i => { const f = packed(i) ? i.units_per_purchase : 0, packs = f && i.counted_qty != null ? Math.floor(i.counted_qty / f + 1e-9) : '', loose = f && i.counted_qty != null ? r3c(i.counted_qty - packs * f) : i.counted_qty ?? '';
+            return `<tr data-ai="${i.material_id}" data-f="${f}"><td><strong>${esc(i.name)}</strong></td><td>${esc(i.category || '')}</td><td class="nowrap">${f ? `<input data-packs type="number" min="0" step="1" value="${packs}" style="width:70px" ${canCount ? '' : 'disabled'}> ${esc(i.purchase_unit)} + ` : ''}<input data-loose type="number" min="0" step="any" value="${loose}" style="width:80px" ${canCount ? '' : 'disabled'}> ${esc(i.unit)}</td></tr>`; }).join('')}</tbody></table></div>`;
+        const countsNow = () => $$('[data-ai]', body).map(tr => { const f = Number(tr.dataset.f), p = $('[data-packs]', tr)?.value ?? '', l = $('[data-loose]', tr).value; return { material_id: Number(tr.dataset.ai), counted_qty: p === '' && l === '' ? null : (Number(p) || 0) * f + (Number(l) || 0) }; });
+        $('#au-print', body)?.addEventListener('click', () => printHtml(`<div class="doc"><h2>Stock count sheet ${esc(a.month)}</h2><p>${esc(a.outlet || '')}. Counted by: ____________</p><table class="doc-items"><thead><tr><th>Item</th><th>Category</th><th>Counted</th></tr></thead><tbody>${a.items.map(i => `<tr><td>${esc(i.name)}</td><td>${esc(i.category || '')}</td><td>${packed(i) ? `____ ${esc(i.purchase_unit)} + ` : ''}____ ${esc(i.unit)}</td></tr>`).join('')}</tbody></table></div>`));
+        $('#au-save', body)?.addEventListener('click', async () => { try { await api(`/inv/audits/${a.id}/counts`, { method: 'PUT', body: { items: countsNow() } }); toast('Saved'); go(); } catch (e) { fail(e); } });
+        $('#au-submit', body)?.addEventListener('click', async () => {
+          try {
+            await api(`/inv/audits/${a.id}/counts`, { method: 'PUT', body: { items: countsNow() } });
+            if (!(await confirmBox('Submit the counts? They lock, and the differences appear.', 'Submit counts'))) return go();
+            await api(`/inv/audits/${a.id}/submit`, { method: 'POST' }); go();
+          } catch (e) { fail(e); }
+        });
+      } else {
+        const lines = a.items.filter(i => i.diff_qty !== 0), editing = a.status === 'reasons' && canCount;
+        body.innerHTML = `${head}${editing ? '<button class="btn primary" id="au-send">Send to the owner</button>' : ''}${canOwner && ['reasons', 'waiting'].includes(a.status) ? '<button class="btn" id="au-back2">Send back for a recount</button>' : ''}${canOwner && a.status === 'waiting' ? '<button class="btn primary" id="au-ok">Approve and close the month</button>' : ''}${canOwner && a.status === 'approved' ? '<button class="btn" id="au-reopen">Reopen the month</button>' : ''}${canOwner && a.status === 'reopened' ? '<button class="btn primary" id="au-relock">Close the month again</button>' : ''}<button class="btn" id="au-nopo">No-PO report</button></div>
+          <div class="grid g4" style="margin-bottom:12px"><div class="card kpi"><div class="v">${a.items.length}</div><div class="l">Items counted</div></div><div class="card kpi"><div class="v">${lines.length}</div><div class="l">With a difference</div></div>
+            <div class="card kpi"><div class="v bad">${money(a.loss_value)}</div><div class="l">Stock missing</div></div><div class="card kpi"><div class="v">${money(a.gain_value)}</div><div class="l">Extra stock</div></div></div>
+          ${a.gain_value > 0 ? '<p class="small"><strong>Extra stock can mean goods were bought and not recorded.</strong> Check these items against recent deliveries.</p>' : ''}
+          <div class="card table-wrap">${lines.length ? `<table><thead><tr><th>Item</th><th class="num">System</th><th class="num">Counted</th><th class="num">Difference</th><th class="num">Value</th><th>Reason</th></tr></thead><tbody>
+          ${lines.map(i => `<tr data-ai="${i.material_id}"><td><strong>${esc(i.name)}</strong>${i.diff_qty > 0 ? ' <span class="badge open">Extra stock</span>' : ''}</td><td class="num">${fmtQty(i.system_qty)} ${esc(i.unit)}</td><td class="num">${fmtQty(i.counted_qty)}</td><td class="num ${i.diff_qty < 0 ? 'bad' : ''}">${i.diff_qty > 0 ? '+' : ''}${fmtQty(i.diff_qty)}</td><td class="num">${money(i.diff_value)}</td>
+            <td>${editing ? `<input data-why maxlength="200" value="${esc(i.reason || '')}" placeholder="${Math.abs(i.diff_value) > a.reason_above ? 'Reason required' : 'Reason'}">` : esc(i.reason || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Every count matched the system.</div>'}</div>`;
+        const act = (id, fn) => $(id, body)?.addEventListener('click', async () => { try { await fn(); go(); } catch (e) { fail(e); } });
+        act('#au-send', () => api(`/inv/audits/${a.id}/send`, { method: 'POST', body: { items: $$('[data-why]', body).map(x => ({ material_id: Number(x.closest('[data-ai]').dataset.ai), reason: x.value })) } }));
+        act('#au-ok', async () => { if (await confirmBox(`Approve the audit? Stock is corrected by the differences and ${a.month} locks.`, 'Approve')) await api(`/inv/audits/${a.id}/approve`, { method: 'POST' }); });
+        act('#au-back2', async () => { const reason = await askReason('Send back for a recount?', 'Why?', 'Send back'); if (reason) await api(`/inv/audits/${a.id}/send-back`, { method: 'POST', body: { reason } }); });
+        act('#au-reopen', async () => { const reason = await askReason(`Reopen ${a.month}?`, 'Why is it reopened?', 'Reopen'); if (reason) await api(`/inv/audits/${a.id}/reopen`, { method: 'POST', body: { reason } }); });
+        act('#au-relock', () => api(`/inv/audits/${a.id}/relock`, { method: 'POST' }));
+        $('#au-nopo', body).onclick = () => {
+          const [y, mo] = a.month.split('-').map(Number), to = `${a.month}-${String(new Date(y, mo, 0).getDate()).padStart(2, '0')}`;
+          repState = { ...repState, kind: 'inv_no_po', params: { range: 'custom', from: `${a.month}-01`, to }, saved: null, inbox: null };
+          location.hash = '#/reports';
+        };
+      }
+      $('#au-back', body).onclick = () => { openAudit = null; go(); };
+    } else {
+      const { audits, months_open: open } = await api('/inv/audits');
+      body.innerHTML = `<div class="toolbar"><span class="grow small muted">Count every item at month end. The owner approves, and the month then locks against backdated bills.</span>
+          ${canCount ? open.map(mo => `<button class="btn primary" data-start="${esc(mo)}">Start audit for ${esc(mo)}</button>`).join(' ') : ''}</div>
+        <div class="card table-wrap">${audits.length ? `<table><thead><tr><th>Month</th><th>Status</th><th>Started by</th><th>Approved by</th><th class="num">Items</th><th class="num">Missing</th><th class="num">Extra</th></tr></thead><tbody>
+          ${audits.map(x => `<tr class="click" data-open="${x.id}"><td><strong>${esc(x.month)}</strong><div class="small muted">${esc(x.outlet || '')}</div></td><td><span class="badge ${AUDIT_S[x.status][1]}">${AUDIT_S[x.status][0]}</span></td><td>${esc(x.started_by || '')}</td><td>${esc(x.approved_by || '')}</td><td class="num">${x.items}</td><td class="num">${['counting'].includes(x.status) ? '' : money(x.loss_value)}</td><td class="num">${['counting'].includes(x.status) ? '' : money(x.gain_value)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No audits yet. The audit for a month opens on its last day, after End of Day.</div>'}</div>`;
+      body.onclick = async e => {
+        const s = e.target.closest('[data-start]');
+        if (s) { try { openAudit = (await api('/inv/audits', { method: 'POST', body: { month: s.dataset.start } })).id; go(); } catch (er) { fail(er); } return; }
+        const r = e.target.closest('[data-open]');
+        if (r) { openAudit = Number(r.dataset.open); go(); }
+      };
+    }
   } else if (invTab === 'recipes') {
     const rs = await api('/inv/recipes');
     const items = rs.filter(r => r.product_id), semi = rs.filter(r => r.material_id);
@@ -6579,8 +6974,8 @@ views.inventory = async (main, [tab] = []) => {
   } else if (invTab === 'purchases') {
     const list = await api(`/inv/purchases?from=${addDays(todayStr(), -60)}&to=${todayStr()}`);
     body.innerHTML = `<div class="toolbar"><span class="grow small muted">Last 60 days. Reports → Inventory has every period.</span>${canBuy ? '<button class="btn primary" id="pu-new">+ Purchase bill</button>' : ''}</div>
-      <div class="card table-wrap">${list.length ? `<table><thead><tr><th>Date</th><th>Bill</th><th>Supplier</th><th></th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th></tr></thead><tbody>
-        ${list.map(p => `<tr class="click" data-pu="${p.id}"><td>${esc(fmtDate(p.bill_date))}</td><td>${esc(p.bill_no || `#${p.id}`)}</td><td>${esc(p.supplier)}</td><td>${p.kind === 'return' ? '<span class="badge cancelled">Return</span>' : ''}</td>
+      <div class="card table-wrap">${list.length ? `<table><thead><tr><th>Date</th><th>Bill</th><th>Supplier</th><th>How</th><th class="num">Total</th><th class="num">Paid</th><th class="num">Balance</th></tr></thead><tbody>
+        ${list.map(p => `<tr class="click" data-pu="${p.id}"><td>${esc(fmtDate(p.bill_date))}</td><td>${esc(p.bill_no || `#${p.id}`)}</td><td>${esc(p.supplier)}</td><td>${p.kind === 'return' ? '<span class="badge cancelled">Return</span>' : esc(ROUTE_S[p.route] || '')}${p.review_status === 'pending' ? ' <span class="badge open">To review</span>' : ''}${p.off_list ? ' <span class="badge open">Off-list</span>' : ''}</td>
           <td class="num">${money(p.total)}</td><td class="num">${p.kind === 'return' ? '' : money(p.paid)}</td><td class="num">${p.kind === 'return' ? '' : money(round2(p.total - p.paid))}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No purchases yet.</div>'}</div>`;
     if (canBuy) $('#pu-new').onclick = () => (sups.length ? purchaseModal(null) : toast('Add a supplier first', true));
     body.onclick = async e => {
@@ -6592,33 +6987,44 @@ views.inventory = async (main, [tab] = []) => {
         title: `${p.kind === 'return' ? 'Purchase return' : 'Purchase'} ${p.bill_no || `#${p.id}`} · ${p.supplier}`, wide: true,
         body: `<table class="small"><thead><tr><th>Material</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">GST</th><th class="num">Amount</th></tr></thead><tbody>
           ${p.items.map(i => `<tr><td>${esc(i.name)}</td><td class="num">${fmtQty(i.qty)} ${esc(i.unit)}</td><td class="num">${money(i.rate)}</td><td class="num">${money(i.tax)}</td><td class="num">${money(i.amount + i.tax)}</td></tr>`).join('')}</tbody></table>
-          <p>Total ${money(p.total)}${p.kind === 'purchase' ? ` · paid ${money(p.paid)} · returned ${money(p.returned)}` : ''}${p.notes ? `<br><span class="muted">${esc(p.notes)}</span>` : ''}</p>
+          <p>${p.cartage ? `Cartage ${money(p.cartage)} · ` : ''}Total ${money(p.total)}${p.kind === 'purchase' ? ` · paid ${money(p.paid)} · returned ${money(p.returned)}` : ''}${p.notes ? `<br><span class="muted">${esc(p.notes)}</span>` : ''}</p>
+          ${p.review_reason ? `<p class="small"><strong>${p.review_status === 'pending' ? 'Waiting for the owner' : `Reviewed by ${esc(p.reviewed_by || '')}`}:</strong> ${esc(p.review_reason)}${p.review_note ? ` · ${esc(p.review_note)}` : ''}</p>` : ''}
           ${p.kind === 'purchase' ? '<h3>Return items</h3><div id="pr-lines"></div><label class="field full">Reason<input id="pr-notes" maxlength="200"></label>' : ''}`,
-        foot: `<button class="btn" data-close>Close</button>${p.kind === 'purchase' ? `${canBuy ? '<button class="btn danger" id="pr-go">Return these</button>' : ''}${canPay && p.total - p.paid > 0.009 ? '<button class="btn primary" id="pr-pay">Pay</button>' : ''}` : ''}`,
+        foot: `<button class="btn" data-close>Close</button>${p.kind === 'purchase' ? `${canBuy ? '<button class="btn danger" id="pr-go">Return these</button>' : ''}${canOwner && p.review_status === 'pending' ? '<button class="btn primary" id="pr-rev">Mark reviewed</button>' : ''}${canPay && p.total - p.paid > 0.009 && !(p.route === 'urgent' && p.review_status === 'pending') ? '<button class="btn primary" id="pr-pay">Pay</button>' : ''}` : ''}`,
       });
       const pmats = mats.filter(x => p.items.some(i => i.material_id === x.id));
       const read = p.kind === 'purchase' ? matLines($('#pr-lines', m.el), pmats, [['qty', 'Qty back']]) : null;
       $('#pr-pay', m.el)?.addEventListener('click', () => { m.close(); payModalSup(sup, p); });
+      $('#pr-rev', m.el)?.addEventListener('click', async () => { try { await api(`/inv/purchases/${p.id}/review`, { method: 'POST', body: {} }); m.close(); toast('Reviewed'); go(); } catch (er) { fail(er); } });
       $('#pr-go', m.el)?.addEventListener('click', async () => {
         try { await api(`/inv/purchases/${p.id}/return`, { method: 'POST', body: { items: read(), notes: $('#pr-notes', m.el).value } }); m.close(); toast('Returned to the supplier'); go(); } catch (er) { fail(er); }
       });
     };
   } else if (invTab === 'pos') {
     const pos = await api('/inv/pos');
-    body.innerHTML = `<div class="toolbar"><span class="grow small muted">The purchase manager raises a PO, the owner approves it, and it is received as a purchase bill.</span>${canBuy ? '<button class="btn primary" id="po-new">+ Purchase order</button>' : ''}</div>
+    const limit = Number(S.settings.po_approval_limit) || 0;
+    body.innerHTML = `<div class="toolbar"><span class="grow small muted">Up to ${money(limit)} per supplier per day is approved automatically. Above that, the owner approves.</span>${canBuy ? '<button class="btn primary" id="po-new">+ Purchase order</button>' : ''}</div>
       <div class="card table-wrap">${pos.length ? `<table><thead><tr><th>PO</th><th>Date</th><th>Supplier</th><th>Status</th><th>Raised by</th><th>Approved by</th><th class="num">Value</th><th></th></tr></thead><tbody>
-        ${pos.map(p => `<tr data-po="${p.id}"><td>PO-${p.id}</td><td>${esc(fmtDate(p.created_at.slice(0, 10)))}</td><td>${esc(p.supplier)}</td><td><span class="badge ${PO_S[p.status][1]}">${PO_S[p.status][0]}</span></td>
+        ${pos.map(p => `<tr data-po="${p.id}"><td>PO-${p.id}</td><td>${esc(fmtDate(p.created_at.slice(0, 10)))}</td><td>${esc(p.supplier)}</td><td><span class="badge ${PO_S[p.status][1]}">${PO_S[p.status][0]}</span>${p.status === 'raised' && p.approval_reason ? `<div class="small muted">${esc(p.approval_reason)}</div>` : ''}</td>
           <td>${esc(p.raised_by || '')}</td><td>${esc(p.approved_by || '')}</td><td class="num">${money(p.value)}</td>
-          <td class="right nowrap">${p.status === 'raised' && can('po_approve') ? '<button class="btn sm primary" data-poa="approve">Approve</button> <button class="btn sm danger" data-poa="reject">Reject</button> ' : ''}${canBuy && ['approved', 'partial'].includes(p.status) ? '<button class="btn sm primary" data-poa="receive">Receive</button> ' : ''}
-            ${canBuy && ['raised', 'approved'].includes(p.status) ? '<button class="btn sm danger" data-poa="cancel">✕</button>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No purchase orders yet.</div>'}</div>`;
+          <td class="right nowrap"><button class="btn sm" data-poa="print" aria-label="Print PO-${p.id}">🖨</button> ${p.status === 'raised' && canOwner ? '<button class="btn sm primary" data-poa="approve">Approve</button> <button class="btn sm danger" data-poa="reject">Reject</button> ' : ''}${canBuy && ['approved', 'partial'].includes(p.status) ? '<button class="btn sm primary" data-poa="receive">Receive</button> <button class="btn sm" data-poa="close">Close PO</button> ' : ''}
+            ${canBuy && ['raised', 'approved'].includes(p.status) ? '<button class="btn sm danger" data-poa="cancel" aria-label="Cancel PO-' + p.id + '">✕</button>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No purchase orders yet.</div>'}</div>`;
+    const printPo = p => printHtml(`<div class="doc">${shopHead()}${S.settings.gstin ? `<div>GSTIN ${esc(S.settings.gstin)}</div>` : ''}<h2>Purchase order PO-${p.id}</h2><p>Date ${esc(fmtDate(p.created_at.slice(0, 10)))}${p.expected_on ? ` · Expected ${esc(fmtDate(p.expected_on))}` : ''}<br>To: <strong>${esc(p.supplier)}</strong>${p.outlet ? `<br>Deliver to: ${esc(p.outlet)}` : ''}</p>
+      <table class="doc-items"><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">GST %</th><th class="num">Amount</th></tr></thead><tbody>${p.items.map(i => `<tr><td>${esc(i.name)}</td><td class="num">${fmtQty(i.entered_qty ?? i.qty)} ${esc(i.entered_unit || i.unit)}</td><td class="num">${money(i.entered_rate ?? i.rate)}</td><td class="num">${i.tax_rate || 0}</td><td class="num">${money(i.qty * i.rate * (1 + (i.tax_rate || 0) / 100))}</td></tr>`).join('')}</tbody></table>
+      <p>${p.cartage ? `Cartage ${money(p.cartage)}<br>` : ''}<strong>Total ${money(p.value)}</strong></p>${p.approved_by ? `<p class="small">Approved: ${esc(p.approved_by)}</p>` : ''}${p.notes ? `<p class="small">${esc(p.notes)}</p>` : ''}${S.settings.po_terms ? `<h3>Terms</h3><p class="small" style="white-space:pre-line">${esc(S.settings.po_terms)}</p>` : ''}</div>`);
     if (canBuy) $('#po-new').onclick = () => {
       if (!sups.length) return toast('Add a supplier first', true);
-      const m = modal({ title: 'Purchase order', wide: true, body: `<div class="form"><label class="field">Supplier<select id="po-sup">${supOpts()}</select></label>
-          <label class="field">Expected on<input id="po-exp" type="date" min="${todayStr()}"></label><label class="field full">Notes<input id="po-notes" maxlength="300"></label></div><div id="po-lines"></div>`,
+      const m = modal({ title: 'Purchase order', xl: true, body: `<div class="form"><label class="field">Supplier *<select id="po-sup">${supOpts()}</select></label>
+          <label class="field">Expected on<input id="po-exp" type="date" min="${todayStr()}"></label><label class="field">Cartage<input id="po-cart" type="number" min="0" step="0.01"></label><div class="field"><span>Total with GST&nbsp;</span><strong id="po-total"></strong><div class="small muted" id="po-hint"></div></div><label class="field full">Notes<input id="po-notes" maxlength="300"></label></div><div id="po-lines"></div>`,
         foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="po-go">Raise PO</button>' });
-      const read = matLines($('#po-lines', m.el), mats.filter(x => x.kind !== 'semi'), [['qty', 'Qty'], ['rate', 'Rate']]);
+      let lines = null;
+      const sum = () => { const v = lines.total() + (Number($('#po-cart', m.el).value) || 0); $('#po-total', m.el).textContent = money(v); $('#po-hint', m.el).textContent = v > limit ? 'Goes to the owner for approval' : ''; };
+      lines = buyLines($('#po-lines', m.el), mats, { supplierId: () => Number($('#po-sup', m.el).value), onChange: () => { if ($('#po-total', m.el) && lines) sum(); } });
+      sum();
+      $('#po-cart', m.el).oninput = sum;
+      $('#po-sup', m.el).onchange = () => lines.refresh();
       $('#po-go', m.el).onclick = async () => {
-        try { await api('/inv/pos', { method: 'POST', body: { supplier_id: Number($('#po-sup', m.el).value), expected_on: $('#po-exp', m.el).value || null, notes: $('#po-notes', m.el).value, items: read() } }); m.close(); toast('PO raised'); go(); } catch (e) { fail(e); }
+        try { const po = await api('/inv/pos', { method: 'POST', body: { supplier_id: Number($('#po-sup', m.el).value), expected_on: $('#po-exp', m.el).value || null, cartage: Number($('#po-cart', m.el).value) || 0, notes: $('#po-notes', m.el).value, items: lines.read() } }); m.close(); toast(po.status === 'approved' ? 'PO raised and approved: it is within the limit' : 'PO sent to the owner for approval'); go(); } catch (e) { fail(e); }
       };
     };
     body.onclick = async e => {
@@ -6626,6 +7032,7 @@ views.inventory = async (main, [tab] = []) => {
       if (!b) return;
       const po = pos.find(p => p.id === Number(b.closest('[data-po]').dataset.po));
       if (b.dataset.poa === 'receive') return purchaseModal(po);
+      if (b.dataset.poa === 'print') return printPo(po);
       if (b.dataset.poa === 'reject') {
         const reason = await askReason(`Reject PO-${po.id}?`, 'Why is it rejected?', 'Reject');
         if (!reason) return;
@@ -6636,10 +7043,13 @@ views.inventory = async (main, [tab] = []) => {
       try { await api(`/inv/pos/${po.id}/${b.dataset.poa}`, { method: 'POST' }); go(); } catch (er) { fail(er); }
     };
   } else if (invTab === 'suppliers') {
-    body.innerHTML = `<div class="toolbar"><span class="grow"></span>${canBuy ? '<button class="btn primary" id="su-new">+ Supplier</button>' : ''}</div>
-      <div class="card table-wrap">${sups.length ? `<table><thead><tr><th>Supplier</th><th>Phone</th><th>GSTIN</th><th class="num">To pay</th><th></th></tr></thead><tbody>
-        ${sups.map(s => `<tr data-su="${s.id}" class="${s.active ? '' : 'muted'}"><td><strong>${esc(s.name)}</strong></td><td>${esc(s.phone || '')}</td><td>${esc(s.gstin || '')}</td><td class="num">${money(s.balance)}</td>
-          <td class="right nowrap">${canBuy ? '<button class="btn sm" data-sua="edit">Edit</button> ' : ''}${canPay && s.balance > 0.009 ? '<button class="btn sm primary" data-sua="pay">Pay</button>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No suppliers yet.</div>'}</div>`;
+    const fresh = sups.filter(s => !s.confirmed);
+    const tags = s => [s.is_local ? '<span class="badge ready">Local market</span>' : '', s.approved ? `<span class="badge paid">Approved · ${s.items} item${s.items === 1 ? '' : 's'}</span>` : '', s.is_daily ? '<span class="badge ready">Daily, no PO</span>' : '', s.confirmed ? '' : '<span class="badge open">New</span>'].join(' ');
+    body.innerHTML = `<div class="toolbar"><span class="grow small muted">A supplier is approved once it is confirmed and named on an item. Approved suppliers need a PO.</span>${canOwner && fresh.length > 1 ? `<button class="btn" id="su-all">Confirm all ${fresh.length} new</button>` : ''}${canBuy ? '<button class="btn primary" id="su-new">+ Supplier</button>' : ''}</div>
+      <div class="card table-wrap">${sups.length ? `<table><thead><tr><th>Supplier</th><th></th><th>Phone</th><th>GSTIN</th><th class="num">To pay</th><th></th></tr></thead><tbody>
+        ${sups.map(s => `<tr data-su="${s.id}" class="${s.active ? '' : 'muted'}"><td><strong>${esc(s.name)}</strong></td><td>${tags(s)}</td><td>${esc(s.phone || '')}</td><td>${esc(s.gstin || '')}</td><td class="num">${money(s.balance)}</td>
+          <td class="right nowrap">${canOwner && !s.confirmed ? '<button class="btn sm primary" data-sua="confirm">Confirm</button> ' : ''}${canOwner && !s.is_local ? `<button class="btn sm" data-sua="daily">${s.is_daily ? 'Not daily' : 'Daily supplier'}</button> ` : ''}${canBuy ? '<button class="btn sm" data-sua="edit">Edit</button> ' : ''}${canPay && s.balance > 0.009 ? '<button class="btn sm primary" data-sua="pay">Pay</button>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No suppliers yet.</div>'}</div>`;
+    $('#su-all', body)?.addEventListener('click', async () => { try { await api('/inv/suppliers/confirm-all', { method: 'POST', body: {} }); toast('Confirmed'); go(); } catch (e) { fail(e); } });
     const editSup = s => {
       const m = modal({ title: s ? s.name : 'New supplier', body: `<div class="form"><label class="field">Name *<input id="su-name" maxlength="80" value="${esc(s?.name || '')}"></label>
           <label class="field">Phone<input id="su-phone" maxlength="20" value="${esc(s?.phone || '')}"></label><label class="field">Email<input id="su-email" maxlength="80" value="${esc(s?.email || '')}"></label>
@@ -6659,7 +7069,9 @@ views.inventory = async (main, [tab] = []) => {
       const b = e.target.closest('[data-sua]');
       if (!b) return;
       const s = sups.find(x => x.id === Number(b.closest('[data-su]').dataset.su));
-      if (b.dataset.sua === 'edit') editSup(s); else payModalSup(s, null);
+      if (b.dataset.sua === 'confirm' || b.dataset.sua === 'daily') {
+        api(`/inv/suppliers/${s.id}/owner`, { method: 'POST', body: b.dataset.sua === 'confirm' ? { confirmed: true } : { is_daily: !s.is_daily } }).then(() => { toast('Saved'); go(); }).catch(fail);
+      } else if (b.dataset.sua === 'edit') editSup(s); else payModalSup(s, null);
     };
   } else if (invTab === 'indents') {
     // R53, R54: the production manager asks; the purchase manager sends against it.
@@ -6734,6 +7146,9 @@ views.inventory = async (main, [tab] = []) => {
   }
 };
 const r3c = n => Math.round(Number(n) * 1000) / 1000;
+
+// R76: every table gets paging, filters, Print / PDF and CSV. CSV follows the same right as report downloads.
+initTables({ print: printHtml, head: shopHead });
 
 // ---------- Boot ----------
 boot().catch(err => { $('#view').innerHTML = `<div class="empty">⚠️ Can't reach the server: ${esc(err.message)}</div>`; });

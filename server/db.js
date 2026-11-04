@@ -1211,6 +1211,22 @@ addColumn('tabs', 'pax', 'INTEGER');
 addColumn('tabs', 'served_by', 'TEXT');
 // Items: group (above category), brand, tags (comma list) and the commission per unit sold (% of price, or a fixed amount).
 for (const [c, def] of [['item_group', 'TEXT'], ['brand', 'TEXT'], ['tags', 'TEXT'], ['commission_pct', 'REAL'], ['commission_amt', 'REAL']]) addColumn('products', c, def);
+// R78: Veg, Non-veg or Eggless, the sizes an item comes in (a product with sizes has kind = 'sized') and the add-ons it offers.
+addColumn('products', 'food_type', 'TEXT');
+db.exec(`CREATE TABLE IF NOT EXISTS product_variations (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  price      REAL NOT NULL,
+  sort       INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS product_addons (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  price      REAL NOT NULL,
+  sort       INTEGER NOT NULL DEFAULT 0
+);`);
 addColumn('customers', 'locality', 'TEXT');
 addColumn('customers', 'wallet_balance', 'REAL NOT NULL DEFAULT 0');
 // KOT process time: when the counter marked it done.
@@ -1464,6 +1480,64 @@ CREATE TABLE IF NOT EXISTS material_indent_items (
   PRIMARY KEY (indent_id, material_id)
 )`);
 addColumn('material_transfers', 'indent_id', 'INTEGER REFERENCES material_indents(id)');
+// R61 to R67: the stores and purchasing module.
+addColumn('materials', 'brand', 'TEXT');
+addColumn('materials', 'item', 'TEXT');
+addColumn('materials', 'purchase_unit', 'TEXT');
+addColumn('materials', 'units_per_purchase', 'REAL NOT NULL DEFAULT 1');
+addColumn('materials', 'danger_level', 'REAL NOT NULL DEFAULT 0');
+addColumn('materials', 'supplier1_id', 'INTEGER');
+addColumn('materials', 'supplier2_id', 'INTEGER');
+addColumn('suppliers', 'is_local', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('suppliers', 'is_daily', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('suppliers', 'confirmed', 'INTEGER NOT NULL DEFAULT 1');   // existing suppliers count as confirmed; new ones start at 0
+addColumn('purchase_orders', 'cartage', 'REAL NOT NULL DEFAULT 0');
+addColumn('purchase_orders', 'approval_reason', 'TEXT');
+addColumn('po_items', 'tax_rate', 'REAL NOT NULL DEFAULT 0');
+addColumn('po_items', 'entered_qty', 'REAL');
+addColumn('po_items', 'entered_unit', 'TEXT');
+addColumn('po_items', 'entered_rate', 'REAL');
+addColumn('purchases', 'cartage', 'REAL NOT NULL DEFAULT 0');
+addColumn('purchases', 'route', 'TEXT');           // po | urgent | daily | local | unlisted | direct; empty on bills from before R63
+addColumn('purchases', 'urgent_reason', 'TEXT');
+addColumn('purchases', 'review_status', 'TEXT');   // pending | reviewed
+addColumn('purchases', 'review_reason', 'TEXT');
+addColumn('purchases', 'reviewed_by', 'TEXT');
+addColumn('purchases', 'reviewed_at', 'TEXT');
+addColumn('purchases', 'review_note', 'TEXT');
+addColumn('purchases', 'off_list', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('purchases', 'extra_value', 'REAL NOT NULL DEFAULT 0');
+addColumn('purchase_items', 'prev_rate', 'REAL');
+addColumn('purchase_items', 'entered_qty', 'REAL');
+addColumn('purchase_items', 'entered_unit', 'TEXT');
+addColumn('purchase_items', 'entered_rate', 'REAL');
+db.exec(`CREATE TABLE IF NOT EXISTS stock_audits (   -- R66: the month-end count of one location
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  outlet_id    INTEGER NOT NULL REFERENCES outlets(id),
+  month        TEXT NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'counting',       -- counting | reasons | waiting | approved | reopened
+  started_by   TEXT,
+  started_at   TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  submitted_by TEXT,
+  submitted_at TEXT,
+  approved_by  TEXT,
+  approved_at  TEXT,
+  owner_note   TEXT,
+  UNIQUE (outlet_id, month)
+);
+CREATE TABLE IF NOT EXISTS stock_audit_items (
+  audit_id    INTEGER NOT NULL REFERENCES stock_audits(id) ON DELETE CASCADE,
+  material_id INTEGER NOT NULL REFERENCES materials(id),
+  system_qty  REAL NOT NULL,
+  counted_qty REAL,
+  diff_qty    REAL,
+  rate        REAL,
+  diff_value  REAL,
+  reason      TEXT,
+  PRIMARY KEY (audit_id, material_id)
+)`);
+for (const [k, v] of [['po_approval_limit', '500'], ['po_required', '1'], ['audit_reason_above', '200'], ['po_terms', '']]) db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)').run(k, v);
+if (!db.prepare('SELECT 1 FROM suppliers WHERE is_local = 1').get()) db.prepare("INSERT INTO suppliers (name, is_local, confirmed) VALUES ('Local market', 1, 1)").run();
 // R3: a walk-in bill starts as an estimate. It is not a sale: the invoice, KOTs and stock come when the cashier collects or accepts it.
 db.exec(`CREATE TABLE IF NOT EXISTS estimates (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,

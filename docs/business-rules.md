@@ -21,8 +21,8 @@ Decision (2 Nov 2026, owner's note): there are **two applications**. The **POS**
 | Icing team | POS | Chooses the chef, makes cakes, adds the finished photo and marks them prepared (R25), sees Kitchen reports (R26) | Sees prices or the guest's phone |
 | Finance manager | Dashboard | Refunds, approves day close, supplier payments, assigns rush-hour cashiers (R38), settles due bills (R39) | Bills |
 | Production manager | Dashboard | Raises indents for raw materials, records finished goods, transfers them to outlets | Raises purchase orders |
-| Purchase manager | Dashboard | Maintains raw-material stock, raises purchase orders, receives goods, transfers materials to production | Records finished goods |
-| Admin (owner) | Dashboard | Menu, prices, discount codes, staff, approvals, all reports; can view the production module but not change it, apart from approving purchase orders (R57) | — |
+| Purchase manager | Dashboard | Maintains raw-material stock, raises purchase orders, receives goods, transfers materials to production | Records finished goods. Does not see the bake list, finished goods or recipes (R68) |
+| Admin (owner) | Dashboard | Menu, prices, discount codes, staff, approvals, all reports; can view the production module but not change it, apart from the purchasing decisions in R57 | — |
 
 R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + cashier), but each action is still recorded under the role used.
 
@@ -31,6 +31,7 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 ### Billing (walk-in sale)
 - R2 **(you said)** The biller builds the bill; the customer pays at the cashier. The biller's screen never records money.
 - R3 **(you said, 2 Nov 2026)** A walk-in bill starts as a numbered estimate, marked "Not a tax invoice", at a frozen price with its stock reserved. The tax invoice, KOTs and stock movement come only when the cashier collects the full amount. Due and complimentary bills go to the cashier too, who accepts them, so the maker and the checker are different people. Goods are handed over only against an invoice with the seal (PAID, DUE BILL or COMPLIMENTARY).
+- R77 **(you said, 4 Nov 2026)** On New Sale / Order, the menu is on the left, the bill for this customer is in the centre, and the products with their search and categories are on the right. The bill shows at least five or six items, then a slider at its side moves through the rest. A newly added item comes into view. On a narrow screen the two stack, with products first.
 - R4 **(you said)** A bill can be put on hold and resumed later on any till of the same shop. Holding gives no invoice number, takes no payment and does not touch stock.
 - R5 **(confirmed)** Deleting a held bill needs a reason and is recorded.
 - R6 **(you said)** Day close is blocked while held bills are still open.
@@ -83,14 +84,74 @@ R1 **(confirmed)** One person may hold two roles at a small shop (e.g. biller + 
 
 ### Production module (dashboard, from the owner's note of 2 Nov 2026)
 - R50 **(you said)** The purchase manager maintains raw-material stock and raises purchase orders (indents) for raw materials.
-- R51 **(you said)** A purchase order goes to the owner, who approves or rejects it.
+- R51 **(you said, changed 3 Nov 2026)** A purchase order above the central approval limit (₹500 to start) goes to the owner, who approves or rejects it. Up to the limit it is approved automatically. See R62.
 - R52 **(you said)** When the goods are received, raw-material stock is updated.
 - R53 **(you said)** The production manager gives an indent for the raw materials production needs.
 - R54 **(you said)** The purchase manager transfers raw materials to the production team as per that indent.
 - R55 **(you said)** The production manager updates finished goods and transfers them to the outlets.
 - R56 **(you said)** Labels are left out for now. Whether and how they are made is decided per client, from that client's requirement.
-- R57 **(you said)** The admin can view the production module but cannot update or modify anything in it. The one exception is approving or rejecting purchase orders (R51).
+- R57 **(you said)** The admin can view the production module but cannot update or modify anything in it. The exceptions are the owner's purchasing decisions: approving or rejecting purchase orders (R51), reviewing bills (R64), confirming new suppliers and marking daily suppliers (R63), and approving the month-end audit (R66).
 - R58 **(you said)** The supervisor can ask for finished goods with an indent, and the production manager fills it; the production manager can also send stock unasked. Either way the supervisor counts it on receipt.
+
+### Stores and purchasing (owner's decisions, 3 Nov 2026)
+- R61 **(you said)** Every raw material has a master record: brand with item name, category, stock unit, purchase unit and how many stock units are in one purchase unit, approved supplier 1, approved supplier 2, minimum stock level, danger level and average price. The danger level can't be higher than the minimum. The average price is calculated from bills and is not typed.
+  - The stock unit locks after the item's first stock entry. Changing the purchase unit applies to future bills only.
+  - Items saved before this rule keep working and show "Details missing" until filled in. An old item keeps a stock unit that is not on today's list, such as "each"; new items choose from the list.
+- R62 **(you said)** The approval limit is one central setting that only the owner changes. It is checked against each supplier's total for the day, including GST and cartage, so splitting an order does not avoid it. A purchase order also goes to the owner, whatever the amount, if the supplier is new or is not on the approved list of an item on the order.
+- R63 **(you said)** A purchase order is required for approved suppliers and optional for everyone else.
+  - A supplier is approved when it is confirmed by the owner and named as supplier 1 or 2 on an item in use.
+  - The ready-made "Local market" supplier is never approved.
+  - The owner can mark a supplier "Daily supplier, no PO needed".
+  - New suppliers stay "new" until the owner confirms them. A second supplier with the same name or GST number is refused.
+  - The owner can turn the PO requirement off in the module's Home screen, for a small bakery.
+- R64 **(you said)** Goods at the door are never refused or left unrecorded. An approved supplier's goods with no PO are saved as "Urgent, no PO", with a compulsory reason and the person's name. The owner reviews the bill, and finance cannot pay it until then. Other bills go on the owner's review list without holding payment: no-PO bills above the limit from anyone other than a daily supplier, and bills with items or quantities not on the PO.
+- R65 **(you said)** The purchase manager can upload raw materials from Excel in the dashboard, and download the format and the current list. Nothing saves until the file has no errors and the manager confirms the preview. An upload never changes the stock or average price of an existing item. A new item can bring an opening stock and price once.
+- R66 **(you said)** Stock is audited at month end for each location, from the last day of the month after End of Day.
+  - Staff count without seeing the system quantity. Once counts are submitted they lock, and the differences appear.
+  - Larger differences need a reason.
+  - The owner approves, stock is corrected and recorded, and the month locks against backdated bills. The owner can send it back for a recount, or reopen a locked month with a reason.
+  - Stock gains are flagged as well as losses, because goods bought and not recorded show up as extra stock.
+- R67 **(you said)** A monthly report shows purchases without a PO: number, value, share of all purchases, by route, supplier, item and person, purchases away from approved suppliers, POs raised shortly before the goods were received, and last period for comparison. The owner's Home screen shows the live count.
+
+- R68 **(you said, 3 Nov 2026)** The purchase manager works on raw materials only and does not see the production manager's work: the bake list, finished goods, recipes and finished-goods stock reports. They still see material indents, because they send materials against them (R54). The owner and finance can still view these screens (R57).
+
+### Sites and syncing (owner approved 4 Nov 2026, not built yet)
+These apply as `docs/multi-site-sync-plan.md` is built. Until then the app works as the other rules say.
+- R69 **(you said, 4 Nov 2026)** The words: a **bakery** is one paying business. An **outlet** is a shop that sells. A **production unit** is a central kitchen. A **central store** is where raw materials are bought and then sent to production units and outlets. A bakery can have many of each. The icing section is not a site, and may become part of a production unit later.
+- R70 **(you approved, 4 Nov 2026)** Each bakery has one cloud copy of its own, for head office, the mobile dashboard and the online shop. Sites work on their own computers first and send their work up, so losing the internet does not stop billing. One bakery's data is never mixed with another's.
+- R71 **(you approved, 4 Nov 2026)** Wallet, gift card, customer credit and loyalty points need the internet, and are refused with a clear message without it, so the same money cannot be spent at two outlets.
+- R72 **(you approved, 4 Nov 2026)** Goods that arrive before their transfer reaches the app are received in the app when the line returns, using the printed slip until then.
+- R73 **(you approved, 4 Nov 2026)** Cancelling a cake that production is already working on needs the internet, so production sees it and R43 is answered correctly.
+- R74 **(you approved, 4 Nov 2026)** Every outlet and production unit has its own server computer. A central store in the same building shares that server. A separate central store may use the cloud copy directly.
+- R75 **(you approved, 4 Nov 2026)** The menu and prices change at head office only. A site server refuses these changes and points to the dashboard.
+
+### Tables on every screen
+- R76 **(you said, 4 Nov 2026)** Every table shows at most ten rows, then pages inside the table, with "Showing 11–20 of 50" and page numbers 1 2 3 4 5 beside it. Above each table are Print, Export PDF and Export CSV, which take every row the filters allow, not only the page on screen. Each column heading has a filter. This is automatic, so new tables get it too.
+  - Left alone: printed documents such as bills, KOTs and order sheets, and tables people type into on each row, such as stock counts, because a row on a hidden page could be missed.
+  - **(you said, 4 Nov 2026)** Anyone who can see a table can export it, so they can take the data to another system. The same goes for a report's Excel and CSV. There is no separate right to download any more. To keep data from someone, don't give them the screen.
+  - Export PDF uses the browser's print window, where you choose "Save as PDF". The file is named after the table and the date.
+  - A table with no column headings gets paging and the buttons once it passes ten rows, and has no filters.
+  - Totals rows always stay on screen, and hide while a filter is on, because they add up all the rows.
+  - "Select all" ticks every row the filters allow, on all pages. A filter unticks any row it hides, so a bulk action never touches a hidden row.
+
+### Menu: variations, add-ons and upload (owner's decisions, 4 Nov 2026)
+- R78 **(you said, 4 Nov 2026)** An item can have variations, such as Small, Medium and Large, and add-ons, such as Extra cheese. When it is tapped on the till, a pop-up asks for them. Items with neither stay one tap.
+  - A variation holds the item's full selling price, so an item with variations has no base price. Its tile says "from" the lowest price. An add-on's price is added on top.
+  - Choosing a variation is compulsory, add-ons are optional. An item with variations and no add-ons goes on the bill at the tap of a variation.
+  - Limits: 4 variations and 5 add-ons for each item.
+  - Each item has one food type: Veg, Non-veg or Eggless, shown as a green, red or yellow dot. It is one label, not separate prices.
+  - The bill and KOT read "Margherita pizza (Large)", with "+ Extra cheese" under it. GST on add-ons follows the item. The server works out the price from the menu, never from the browser.
+  - A table keeps the price the kitchen was sent, even if the menu changes before the bill. A bill waiting at the cashier goes back to the biller if its total has changed (R36).
+  - An item with variations is made to order, so stock is not tracked for it. It can't be sold by weight, and an item with stock in hand or in a bundle can't be given variations until that is cleared. An item sold by weight can't have add-ons.
+  - Sales reports show each variation by its own name. The day's production plan shows each variation on its own row. A recipe deducts the same materials whichever variation is sold.
+  - Items with variations are on the till only for now: not in the online shop, wholesale, bundles or outlet indents. An item with add-ons only still sells in those places without its add-ons.
+  - An outlet can't set its own price for a variation. Changing prices across an outlet skips items with variations.
+- The Products screen has an Add item form with these fields, and a bulk upload from Excel, for people who can manage the menu. Once sites are built, these sit at head office (R75).
+  - The format has one row for each item: serial number, item name, category, food type, has variation, base price, up to 4 variations with prices, has add-ons, up to 5 add-ons with prices, and the optional Sold by and GST %. A Check column in the sheet says OK or what is missing.
+  - The serial number is the short code typed on the till. One already on the menu updates that item, and a new one adds an item. A new name that matches another item is refused.
+  - Nothing saves until the file has no errors and the preview has been confirmed. One bad row stops the whole file.
+  - An upload never deletes an item or changes stock. New items start as made to order with the shop's HSN. Stock tracking, departments and the rest are on the item form.
+  - Download current menu gives the same format with today's items, to change and upload again. An older item with no food type can stay blank there. Bundles and custom cakes are not part of the upload.
 
 ### Features per bakery
 - R60 **(you said, 2 Nov 2026)** Dine-in tables, bundles and the time clock stay. Each bakery switches them on or off in Settings.
@@ -126,6 +187,8 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
 | T17 | R60 | Tables, bundles and the time clock have no on/off setting per bakery. | ✅ Built 2 Nov 2026: Settings, Features for this bakery |
 | T18 | R1 | Actions record the person's name, not the role they used. | ✅ Built 2 Nov 2026: bills and payments record the role used |
 | T19 | R10 | A cake order is accepted with the name "Walk-in" and with no mobile number. | ✅ Built 2 Nov 2026 |
+| T21 | R78 | Variations and add-ons are not offered in the online shop, wholesale, bundles or indents, and recipes do not differ by variation. | Not built |
+| T20 | R69–R75 | Sites, syncing and the cloud copy are not built. Stages are in `docs/multi-site-sync-plan.md`. | Not built |
 ---
 
 ## Part 4 — How it is tested
@@ -212,3 +275,21 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
   - Table bills are asked too, because their items have reached the kitchen.
   - Ingredients of items that never reached the kitchen always go back to stock. Cake orders follow R34 as before.
   - The wastage shows in the Material wastage report, and the answer shows in the bill's history.
+- 3 Nov 2026: stores and purchasing rebuilt from the owner's review of Rezol (R51, R57, R61 to R67). Choices made while building, for the owner to overrule:
+  - The screen tabs are Home, Raw materials, Buy, Send & receive, Stock & audit, Suppliers and Recipes. Recipes stay as a tab because they were left unchanged for now. Send & receive shows for a bakery with several outlets, an indent already raised, or anyone with the production role.
+  - Item names are built as brand + item. "No brand" is used for loose items, and the name is then just the item.
+  - Cartage is one figure on a PO or bill. It adds to what is owed and is spread over the lines in the average price. It carries no GST of its own.
+  - A difference needs a reason in the audit above ₹200 (a setting beside the approval limit).
+  - The audit compares counts with the system quantity at the moment counting started, and corrects by the difference, so sales during the count are not lost. Counting outside working hours gives the cleanest result.
+  - Blind counting holds on the count sheet and in the audit's data. Someone with stock access could still open the Stock screen in another window while counting. This is a known limit.
+  - An item with no approved suppliers yet is not treated as bought off-list.
+  - A PO raised 30 minutes or less before its goods were first received counts as "raised shortly before receipt". A PO open more than 15 days is flagged on Home.
+  - A local market bill paid on the spot can be saved by the purchase manager, as counter cash or petty cash. Counter cash comes out of the drawer as before. Petty cash does not touch it. Other bills paid on the spot still need finance.
+  - Suppliers created by an Excel upload start as "new", and the owner can confirm them one by one or all at once.
+  - An upload is all or nothing: one bad row stops the whole file until it is fixed.
+- 4 Nov 2026: owner approved `docs/multi-site-sync-plan.md` and its six decisions (R70–R75), with the words in R69. Each site runs on its own computer, as seen on Petpooja at Cake Guru's two branches, with one cloud copy per bakery. This replaces the earlier "one server" rule for hosting. Still one codebase, one product, and no PostgreSQL. Nothing is built yet.
+- 4 Nov 2026: owner asked for paging at ten rows, Print / PDF, CSV and column filters on every table (R76). Built once in `public/tables.js`, not screen by screen.
+- 4 Nov 2026: owner overruled the "download reports" right: everyone who can see a table can export it as PDF or CSV (R76). The right is removed from the staff screen. This also ends the earlier choice that the cashier's reports were view only: a cashier, the cake kitchen and every other role can now export what they can see.
+- 4 Nov 2026: owner moved the bill to the centre and the products to the right on New Sale / Order (R77).
+- 4 Nov 2026: owner asked for variations, add-ons, food type, an Add item form and a bulk Excel upload of the menu (R78), and accepted these suggestions: one food type label per item, the full price on each variation, serial number = till code, 4 variations and 5 add-ons, and optional Sold by and GST % columns.
+  - Choices made while building, for the owner to overrule: an item with variations is made to order and is on the till only for now, a variation with no add-ons goes on the bill at one tap, an older item may keep a blank food type on the current menu sheet, and a recipe deducts the same materials for every variation.

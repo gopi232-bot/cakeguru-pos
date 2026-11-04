@@ -70,3 +70,35 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .qty button:disabled { opacity: .35; }
 .qty span { min-width: 24px; text-align: center; font-weight: 700; }
 .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+
+/* ---------- R76: tools on every table (public/tables.js) ---------- */
+.tt-hide { display: none !important; }
+.tt-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; position: sticky; left: 0; font-size: .82rem; }
+.tt-bar[hidden], .tt-btn[hidden] { display: none; }
+.tt-top { justify-content: flex-end; padding: 6px 10px; }
+.tt-bottom { padding: 8px 10px; }
+.tt-btn { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 5px 10px; font: inherit; cursor: pointer; }
+.tt-btn:hover { border-color: var(--muted); }
+.tt-count { color: var(--muted); }
+.tt-note { color: var(--muted); font-size: .78rem; }
+.tt-link { border: none; background: none; color: var(--brand); padding: 0; font: inherit; cursor: pointer; text-decoration: underline; }
+.tt-pages { display: flex; gap: 4px; margin-left: auto; flex-wrap: wrap; }
+.tt-pages button { min-width: 32px; min-height: 32px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; font: inherit; cursor: pointer; }
+.tt-pages button.on { background: var(--brand); border-color: var(--brand); color: var(--brand-ink, #fff); font-weight: 700; }
+.tt-gap { align-self: center; color: var(--muted); padding: 0 2px; }
+.tt-f { border: none; background: none; color: var(--muted); cursor: pointer; padding: 0 3px; margin-left: 2px; font-size: .85rem; line-height: 1; }
+.tt-f:hover { color: var(--ink); }
+.tt-f.on { color: var(--brand-ink, #fff); background: var(--brand); border-radius: 4px; }
+.tt-pop { position: fixed; z-index: 100; width: 260px; max-width: calc(100vw - 16px); background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .25); padding: 10px; font-size: .86rem; }
+.tt-pop-h { font-weight: 700; margin-bottom: 6px; }
+.tt-q { width: 100%; box-sizing: border-box; margin-bottom: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+.tt-pop label { display: flex; gap: 6px; align-items: flex-start; padding: 3px 0; cursor: pointer; }
+.tt-pop label span { flex: 1; overflow-wrap: anywhere; }
+.tt-pop em { color: var(--muted); font-style: normal; font-size: .78rem; }
+.tt-all { border-bottom: 1px solid var(--line); margin-bottom: 4px; font-weight: 600; }
+.tt-list { max-height: 220px; overflow: auto; }
+.tt-pop-f { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+.tt-apply { border: 1px solid var(--brand); background: var(--brand); color: var(--brand-ink, #fff); border-radius: 8px; padding: 6px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+@media print { .tt-bar, .tt-f, .tt-pop { display: none !important; } }
+@media print { body > *:not(#print-area) { display: none !important; } #print-area { display: block !important; } }
+#print-area { display: none; }

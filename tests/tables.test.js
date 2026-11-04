@@ -1,0 +1,72 @@
+// R76: the shared table tool's arithmetic and files. What it does on screen is checked in a browser walk.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { PAGE_SIZE, clampPage, csvCell, csvText, csvValue, fileSlug, pageButtons, pageCount, plainClass, rangeLabel } from '../public/tables.js';
+
+test('R76 a table shows ten rows to a page and says where you are', () => {
+  assert.equal(PAGE_SIZE, 10);
+  assert.equal(pageCount(0), 1);
+  assert.equal(pageCount(10), 1);
+  assert.equal(pageCount(11), 2);
+  assert.equal(pageCount(50), 5);
+  assert.equal(rangeLabel(1, 50), 'Showing 1–10 of 50');
+  assert.equal(rangeLabel(2, 50), 'Showing 11–20 of 50');
+  assert.equal(rangeLabel(6, 53), 'Showing 51–53 of 53');
+  assert.equal(rangeLabel(1, 0), 'Showing 0 of 0');
+});
+
+test('R76 a filter that shrinks a table never leaves you on a page that no longer exists', () => {
+  assert.equal(clampPage(5, 12), 2);
+  assert.equal(clampPage(5, 0), 1);
+  assert.equal(clampPage(0, 50), 1);
+  assert.equal(clampPage(3, 50), 3);
+});
+
+test('R76 page numbers show in full when they fit and shorten when they do not', () => {
+  assert.deepEqual(pageButtons(1, 5), [1, 2, 3, 4, 5]);
+  assert.deepEqual(pageButtons(1, 7), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(pageButtons(1, 20), [1, 2, null, 20]);
+  assert.deepEqual(pageButtons(10, 20), [1, null, 9, 10, 11, null, 20]);
+  assert.deepEqual(pageButtons(20, 20), [1, null, 19, 20]);
+});
+
+test('R76 a CSV has plain numbers a spreadsheet can add, and cannot run a formula', () => {
+  assert.equal(csvValue('₹1,200.50'), '1200.50');
+  assert.equal(csvValue('₹1,20,000'), '120000');
+  assert.equal(csvValue('−₹50'), '-50');
+  assert.equal(csvValue('-5'), '-5');
+  assert.equal(csvValue('12'), '12');
+  assert.equal(csvValue('=SUM(A1)'), "'=SUM(A1)");
+  assert.equal(csvValue('+91 98765'), "'+91 98765");
+  assert.equal(csvValue('@cmd'), "'@cmd");
+  assert.equal(csvValue('26-27/GN/10/0001'), '26-27/GN/10/0001');
+  assert.equal(csvCell('Say "hi", now'), '"Say ""hi"", now"');
+  assert.equal(csvText([['A', 'B'], ['₹5', 'x']]), '﻿"A","B"\r\n"5","x"');
+  assert.equal(fileSlug('Purchase orders', '2026-11-04'), 'Purchase_orders_2026-11-04');
+  assert.equal(fileSlug('', '2026-11-04'), 'table_2026-11-04');
+});
+
+test('R76 printed documents stay as they are, and every staff and portal page loads the tool', () => {
+  for (const c of ['doc-items', 'doc-totals', 'bill-items', 'bill-totals', 'signoff', 'deco-spec', 'count-table', 'layer-grid doc-items']) assert.ok(plainClass(c), c);
+  for (const c of ['table', 'small', 'small standing', '']) assert.ok(!plainClass(c), c);
+  const read = f => readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
+  for (const f of ['app.js', 'portal.js']) assert.match(read(f), /import \{ initTables[^}]*\} from '\.?\/tables\.js'/, f);
+  assert.match(read('sw.js'), /'\/tables\.js'/);
+  for (const f of ['app.css', 'site.css']) assert.match(read(f), /\.tt-pop\b/, f);
+});
+
+test('R76 every table offers Print, Export PDF and Export CSV to anyone who can see it', () => {
+  const read = f => readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
+  const tool = read('tables.js');
+  for (const label of ['🖨 Print', '⬇ Export PDF', '⬇ Export CSV']) assert.ok(tool.includes(label), label);
+  assert.doesNotMatch(tool, /canExport/);
+  assert.doesNotMatch(read('app.js'), /rep\.export/);
+});
+
+test('R77 the bill sits in the centre and the products on the right', () => {
+  const read = f => readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
+  const app = read('app.js'), bill = app.indexOf('id="pos-cart"'), products = app.indexOf('class="pos-products"');
+  assert.ok(bill > 0 && products > bill, 'the bill comes before the products');
+  assert.match(read('app.css'), /\.cart-lines \{[^}]*overflow-y: scroll/);
+});

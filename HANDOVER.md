@@ -13,7 +13,7 @@ A point of sale and back office for a bakery, used for walk-in bills, custom cak
 - **Plan:** prove it at the owner's shop, Cake Guru, then sell it to other mid-size bakeries.
 - **Product name:** BakeWise. "Cake Guru" still appears in the repo name, package name and some text. "Sunrise Bakes" is the made-up demo bakery.
 - **The test for any decision:** would it work for a second bakery? Where bakeries may differ, make it a setting and don't hard-code a shop's name.
-- **There are two apps, POS and dashboard, on one codebase, one server and one database, and there will be no rewrite.** Make every change in this codebase. A separate PostgreSQL "workflow" app was built, disliked by the owner and deleted on 1 Nov 2026. Do not bring back PostgreSQL, a second server, a framework rebuild or a separate dashboard host.
+- **There are two apps, POS and dashboard, on one codebase, one server and one database, and there will be no rewrite.** Make every change in this codebase. A separate PostgreSQL "workflow" app was built, disliked by the owner and deleted on 1 Nov 2026. Do not bring back PostgreSQL, a framework rebuild or a separate dashboard host. **Approved on 4 Nov 2026, not built yet:** the same app running on a computer at each site, plus one cloud copy per bakery. Follow `docs/multi-site-sync-plan.md` and R69 to R75 for this, and add no other server.
 
 ## 2. Which document to believe
 
@@ -83,7 +83,7 @@ npm run check
 npm test
 ```
 
-Last result, 3 Nov 2026: 22 modules checked, **97 tests, 97 pass, 0 todo**. CI (`.github/workflows/verify.yml`) runs check, test and `npm audit --audit-level=high`.
+Last result, 3 Nov 2026: 22 modules checked, **105 tests, 105 pass, 0 todo**. CI (`.github/workflows/verify.yml`) runs check, test and `npm audit --audit-level=high`.
 
 **Clock-dependent failures can happen.** Some tests and flows depend on today's date and the time of day. Seeded holidays matter too: Diwali closure is 8 Nov 2026, so tests must not pick dates landing on a closure. Check whether a failure comes from the clock before changing code.
 
@@ -125,6 +125,7 @@ In PowerShell, set the variables first: `$env:DB_PATH='tmp/trial/demo-copy.sqlit
 | `server/db.js` | SQLite setup, tables, seed data, `addColumn` migrations |
 | `server/paths.js` | Picks the database from `DB_PATH`. Uploads and backups sit beside the database |
 | `server/backup.js` | Automatic and manual backups |
+| `public/tables.js` | R76: paging, filters, Print, Export PDF and Export CSV on every table, automatically. Do not build these per screen. Add `data-plain` to a table to leave it out |
 | `server/platform/context.js` | Per-request context (outlet, approver, request ID) |
 | `public/app.js` | The whole staff client, vanilla JavaScript with no build step (about 6,700 lines), used by both POS and dashboard |
 | `public/app.css` | Staff client styles |
@@ -160,7 +161,7 @@ The full table is in `docs/business-rules.md` Part 1. In short:
 | Icing team (`kitchen`) | POS | Works cakes up to Prepared, sees Kitchen reports. Never sees prices or phones |
 | Finance (`finance`) | Dashboard | Refunds, day-close approval, supplier payments, due-bill settlement, rush-hour cashiers |
 | Production manager (`production_manager`) | Dashboard | Material indents, finished goods, transfers to outlets |
-| Purchase manager (`purchase_manager`) | Dashboard | Raw materials, purchase orders, receiving |
+| Purchase manager (`purchase_manager`) | Dashboard | Raw materials, purchase orders, receiving. Does not see the bake list, finished goods, recipes or finished-goods stock reports (R68) |
 | Admin, the owner (`admin`) | Dashboard | Menu, prices, staff, reports. Views the production module without changing it, except approving purchase orders (R57). Does not bill |
 
 `manager` stays for a bakery that wants one person doing shop and back-office work, but it cannot approve purchase orders. `wholesale` and `dispatcher` also exist. One person may hold two roles (R1).
@@ -186,7 +187,9 @@ The full table is in `docs/business-rules.md` Part 1. In short:
 
 **A new column:** add an `addColumn('table', 'column', 'TYPE ...')` line in `server/db.js`. It runs at startup and skips columns that exist. Never edit or drop existing data in a migration without the owner's approval and a backup.
 
-**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v41-kitchen-wastage` now, so use `cg-v42-short-name` next.
+**The menu format:** `server/assets/menu-upload-format.xlsx` is saved by real Excel so that it keeps its drop-downs and Check column. The upload reads the first sheet by its column headings (`MENU_SHEET` in `server/index.js`). Change both together.
+
+**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v47-export-all` now, so use `cg-v48-short-name` next.
 
 ## 8. How a change gets finished
 
@@ -272,10 +275,13 @@ Do not rename these unless asked. Renaming database values would break existing 
 ## 12. Open items
 
 **Waiting on the owner**
+- The addresses of Cake Guru's outlets, production unit and central store, to know how many server computers it needs (R74).
 - How finance hands in or banks the cash it receives on due bills.
 - The CA's confirmation of the estimate-then-invoice flow for GST, before selling to other bakeries.
 - Who sells gift cards, now that they are off the cashier's screens.
 - Labels, decided per client.
+- The choices made while building stores and purchasing, listed in `docs/business-rules.md` Part 5 (3 Nov 2026), for the owner to overrule.
+- Rezol: the owner was advised to change the Rezol password and tell Rezol, because its menu links carry the sign-in in an easily decoded form. Never use those links.
 
 **Not tested**
 - A real kitchen printer (only a simulated one).
@@ -283,6 +289,8 @@ Do not rename these unless asked. Renaming database values would break existing 
 - Choosing among several chefs on screen. The demo has only one kitchen login.
 - Bake Ahoy's printed sheets were not opened, so our kitchen sheets follow its labels, not its layout.
 - The R43 question on a bundle whose parts go to the kitchen.
+- Stores upload with a file saved by Microsoft Excel itself. It was tried with a file made by another spreadsheet library and with our own download.
+- The look of a printed purchase order and count sheet on paper. The print command was checked, the paper was not.
 
 **Left out on purpose**
 - Kitchen reports have no Print At choice and no Excel download.
