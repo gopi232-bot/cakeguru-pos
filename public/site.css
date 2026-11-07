@@ -102,3 +102,5 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 @media print { .tt-bar, .tt-f, .tt-pop { display: none !important; } }
 @media print { body > *:not(#print-area) { display: none !important; } #print-area { display: block !important; } }
 #print-area { display: none; }
+
+.tt-sort{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;margin-left:3px;padding:0 3px;border:0;border-radius:5px;background:transparent;color:inherit;font:inherit;font-weight:600;cursor:pointer;opacity:.65}.tt-sort:hover,th[aria-sort=ascending]>.tt-sort,th[aria-sort=descending]>.tt-sort{opacity:1;background:rgba(100,120,100,.12)}.tt-sort:focus-visible{outline:2px solid currentColor;outline-offset:2px}@media print{.tt-sort{display:none!important}}

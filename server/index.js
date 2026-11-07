@@ -11,6 +11,8 @@ import QRCode from 'qrcode';
 import { backupFile, backupIfDue, backupNow, listBackups, status as backupStatus } from './backup.js';
 import { checkPin, createDeviceCode, db, getSettings, hashPin, normLogin, pinKey, setPassword, sha256, tx, uploadsDir } from './db.js';
 import { backupsDir } from './paths.js';
+import { registerFinanceWorkspace } from './finance-workspace.js';
+import { proxyTrust } from './platform/proxy.js';
 
 export const app = express();
 app.use(contextMiddleware);
@@ -20,7 +22,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 
 // Behind a reverse proxy or tunnel on this machine (Caddy, cloudflared), believe its X-Forwarded-* headers;
 // set TRUST_PROXY when the proxy runs elsewhere (e.g. "1" for one hop in Docker).
-app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
+app.set('trust proxy', proxyTrust(process.env.TRUST_PROXY));
 app.disable('x-powered-by');
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -58,6 +60,9 @@ function setCookie(req, res, name, value, maxAge) {
 // Photos arrive as base64 data URLs, hence the larger body limit.
 // The Razorpay webhook is verified against the exact bytes received, so keep them.
 app.use(express.json({ limit: '12mb', verify: (req, res, buf) => { if (req.originalUrl.startsWith('/razorpay/webhook')) req.rawBody = buf; } }));
+registerFinanceWorkspace(app, db);
+if (process.env.FINANCE_ROOT === '1') app.get('/', (req,res)=>res.redirect('/finance'));
+app.get('/finance', (req, res) => res.sendFile(join(root, 'public', 'finance.html')));
 app.use(express.static(join(root, 'public')));
 app.use('/uploads', express.static(uploadsDir, { maxAge: '30d', immutable: true }));
 

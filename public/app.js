@@ -540,6 +540,7 @@ const loyalty = () => ({
 // app: which app the screen belongs to ('both' = either). at: POS screens for a shop or a kitchen only.
 const NAV = [
   { view: 'home', icon: '📊', label: 'Home', perm: 'oversee', app: 'dash' },
+  { view: 'financeworkspace', icon: '₹', label: 'Finance workspace', perm: ['oversee', 'purchase'], app: 'dash', href: '/finance' },
   { view: 'today', icon: '🏠', label: 'Today', perm: 'sell', app: 'pos', at: 'shop' },
   { view: 'pos', icon: '🛒', label: 'New Sale / Order', perm: 'sell', app: 'pos', at: 'shop', billing: true },
   { view: 'cakeorder', icon: '🎂', label: 'Cake order', perm: 'sell', app: 'pos', at: 'shop', billing: true },

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PAGE_SIZE, clampPage, csvCell, csvText, csvValue, fileSlug, pageButtons, pageCount, plainClass, rangeLabel } from '../public/tables.js';
+import { PAGE_SIZE, clampPage, csvCell, csvText, csvValue, fileSlug, pageButtons, pageCount, plainClass, rangeLabel, sortTableRows } from '../public/tables.js';
 
 test('R76 a table shows ten rows to a page and says where you are', () => {
   assert.equal(PAGE_SIZE, 10);
@@ -95,4 +95,16 @@ test('R85 the bake list screen has no custom cakes, deco tickets or layers', () 
   const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   const screen = app.slice(app.indexOf('views.production = async'), app.indexOf('function layerReportHtml'));
   for (const gone of ['Custom cakes (', 'pr-deco', 'pr-layers', 'cake-ticket', '/layer-report']) assert.ok(!screen.includes(gone), gone);
+});
+
+
+test('R76 column sorting compares rupees, percentages and natural names, with blanks last',()=>{
+ const values=['₹1,20,000','₹950','₹2,000','−₹50','—',''];const table=values.map((v,id)=>({id,values:[v]}));
+ assert.deepEqual(sortTableRows(table,0,'asc').map(r=>r.id),[3,1,2,0,4,5]);assert.deepEqual(sortTableRows(table,0,'desc').map(r=>r.id),[0,2,1,3,4,5]);
+ const names=['Vendor 10','vendor 2','Alpha','Vendor 2'].map((v,id)=>({id,values:[v]}));assert.deepEqual(sortTableRows(names,0).map(r=>r.id),[2,1,3,0]);assert.deepEqual(names.map(r=>r.id),[0,1,2,3]);
+ assert.deepEqual(sortTableRows(['12.5%','2%','100%'].map(v=>({values:[v]})),0).map(r=>r.values[0]),['2%','12.5%','100%']);
+});
+test('R76 sorting covers all pages and compares displayed dates chronologically',()=>{
+ const dates=['1 Nov 2026','31 Oct 2026','2 Jan 2027','2026-10-01','Not set','05/11/2026'].map(v=>({values:[v]}));assert.deepEqual(sortTableRows(dates,0).map(r=>r.values[0]),['2026-10-01','31 Oct 2026','1 Nov 2026','05/11/2026','2 Jan 2027','Not set']);
+ const rows=Array.from({length:23},(_,id)=>({id,values:[String(23-id)]}));const sorted=sortTableRows(rows,0);assert.equal(sorted.length,23);assert.equal(sorted[0].values[0],'1');assert.equal(sorted[10].values[0],'11');assert.equal(sorted.at(-1).values[0],'23');
 });

@@ -26,6 +26,29 @@ export const csvCell = text => `"${csvValue(text).replace(/"/g, '""')}"`;
 export const csvText = lines => `﻿${lines.map(cells => cells.map(csvCell).join(',')).join('\r\n')}`;
 export const fileSlug = (title, day) => `${String(title || 'table').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'table'}_${day}`;
 
+const naturalOrder = new Intl.Collator('en', {numeric:true,sensitivity:'base'}).compare;
+function sortValue(value) {
+  const text=String(value??'').trim();
+  if(!text||/^(—|–|-|not set|not ready|not entered|n\/a|unconfirmed|pending terms)$/i.test(text))return {type:3,value:''};
+  const number=text.replace(/−/g,'-').replace(/₹|,/g,'').replace(/%$/,'').trim();
+  if(/^-?\d+(\.\d+)?$/.test(number))return {type:0,value:Number(number)};
+  let date;
+  if(/^\d{4}-\d{2}-\d{2}(?:[ T].*)?$/.test(text))date=Date.parse(text);
+  else if(/^\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}$/.test(text))date=Date.parse(text);
+  else {const m=text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);if(m)date=Date.UTC(Number(m[3]),Number(m[2])-1,Number(m[1]));}
+  if(Number.isFinite(date))return {type:1,value:date};
+  return {type:2,value:text};
+}
+// Stable sorting across all rows, before paging. Blanks stay last in either direction.
+export function sortTableRows(rows,index,direction='asc') {
+  const sign=direction==='desc'?-1:1;
+  return rows.map((row,order)=>({row,order,key:sortValue(row.values[index])})).sort((a,b)=>{
+    if(a.key.type!==b.key.type)return a.key.type-b.key.type;
+    const difference=a.key.type===2?naturalOrder(a.key.value,b.key.value):a.key.value-b.key.value;
+    return (difference||0)*sign||a.order-b.order;
+  }).map(item=>item.row);
+}
+
 // ---------- Which tables ----------
 const DOCUMENT = '#print-area, .doc, .bill, .kot';
 const DOC_CLASS = /(^|\s)(doc-items|doc-totals|bill-items|bill-totals|deco-spec|signoff|count-table|layer-grid)(\s|$)/;
@@ -123,7 +146,22 @@ export function initTables({ print, head = () => '' } = {}) {
   const filtered = e => Object.keys(e.state.filters).some(k => e.cols.some(c => c.name === k));
 
   function paint(e) {
-    const rows = passing(e), on = filtered(e);
+    e.sortedRows=null;
+    if(e.state.sort&&e.filterable){
+      const column=e.cols.find(c=>c.name===e.state.sort.column);
+      if(column){
+        const bodies=new Map(),ordered=[];
+        for(const row of e.rows){const body=row.tr.parentElement;if(!bodies.has(body))bodies.set(body,new Map());const groups=bodies.get(body);if(!groups.has(row.group))groups.set(row.group,[]);groups.get(row.group).push(row);}
+        for(const [body,groups]of bodies)for(const group of groups.values()){
+          const sorted=sortTableRows(group,column.i,e.state.sort.direction),anchor=document.createComment('table-sort');
+          body.insertBefore(anchor,group[0].tr);
+          for(const row of sorted){body.insertBefore(row.tr,anchor);for(const extra of e.extras.filter(x=>x.after===row&&!x.group))body.insertBefore(extra.tr,anchor);}
+          anchor.remove();ordered.push(...sorted);
+        }
+        e.sortedRows=ordered;
+      }
+    }else e.sortedRows=null;
+    const keep=new Set(passing(e)),rows=(e.sortedRows||e.rows).filter(r=>keep.has(r)), on = filtered(e);
     e.state.page = clampPage(e.state.page, rows.length);
     const start = (e.state.page - 1) * PAGE_SIZE, shown = new Set(rows.slice(start, start + PAGE_SIZE));
     for (const r of e.rows) r.tr.classList.toggle('tt-hide', !shown.has(r));
@@ -137,6 +175,18 @@ export function initTables({ print, head = () => '' } = {}) {
 
     if (e.head && e.filterable) for (const c of e.cols) {
       const th = e.head.cells[c.i];
+      let sort=th.querySelector(':scope > .tt-sort');
+      if(c.filter){
+        const active=e.state.sort?.column===c.name,direction=active&&e.state.sort.direction==='asc'?'desc':'asc';
+        if(!sort){sort=document.createElement('button');sort.type='button';sort.className='tt-sort';th.append(sort);}
+        sort.textContent=active?(e.state.sort.direction==='asc'?'↑':'↓'):'↕';
+        sort.title=`Sort ${c.name} ${direction==='asc'?'ascending':'descending'}`;sort.setAttribute('aria-label',sort.title);
+        th.setAttribute('aria-sort',active?(e.state.sort.direction==='asc'?'ascending':'descending'):'none');
+        const toggle=()=>{e.state.sort={column:c.name,direction};e.state.page=1;closePop();for(const table of live)if(table.state===e.state)paint(table);};
+        sort.onclick=ev=>{ev.stopPropagation();toggle();};
+        th.onclick=ev=>{if(!ev.target.closest('button,input,select,a'))toggle();};
+        th.style.cursor='pointer';
+      }else {sort?.remove();th.removeAttribute('aria-sort');th.onclick=null;th.style.cursor='';}
       let b = th.querySelector(':scope > .tt-f');
       if (!c.filter) { b?.remove(); continue; }
       if (!b) {

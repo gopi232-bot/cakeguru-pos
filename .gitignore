@@ -7,5 +7,6 @@ data/
 coverage/
 test-results/
 tmp/
+private-local/
 .claude/
 docs/sprint-0/technical-inventory.json
