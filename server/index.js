@@ -5386,15 +5386,24 @@ app.get('/api/production', h(req => {
 }));
 
 // Sponge layers to bake (flavour × size) and fillings to make, from every custom cake due on a date.
+// R86: a cake order (flavour and weight) needs one sponge of that flavour and size, eggless kept apart.
 app.get('/api/layer-report', h(req => {
   const date = isDate(req.query.date) ? req.query.date : today();
   const rows = db.prepare(`SELECT oi.qty, oi.details FROM order_items oi JOIN orders o ON o.id = oi.order_id
     WHERE oi.details IS NOT NULL AND o.pickup_date = ? AND o.status NOT IN ('cancelled','quote') AND o.outlet_id IN (${productionScope().join(',')})`).all(date);
-  const layers = new Map(), fillings = new Map(), frostings = new Map();
+  const layers = new Map(), fillings = new Map(), frostings = new Map(), sponges = new Map();
   const bump = (map, key, base, n) => { if (!map.has(key)) map.set(key, { ...base, count: 0 }); map.get(key).count += n; };
   let cakes = 0;
   for (const r of rows) {
     const d = JSON.parse(r.details);
+    if (d.kind === 'cake' && Array.isArray(d.flavours) && !Array.isArray(d.tiers)) {
+      cakes += r.qty;
+      for (const f of d.flavours) if (f?.name && f.qty > 0) {
+        const size = `${round2(f.qty)} ${f.uom || 'kg'}`;
+        bump(sponges, `${f.name}|${size}`, { flavour: f.name, size, kg: f.uom === 'kg' || !f.uom ? round2(f.qty) : 0 }, r.qty);
+      }
+      continue;
+    }
     if (d.version !== 2 || !Array.isArray(d.tiers)) continue;
     cakes += r.qty;
     for (const t of d.tiers) {
@@ -5404,7 +5413,7 @@ app.get('/api/layer-report', h(req => {
     }
   }
   const sort = (a, b) => Object.values(a)[0].localeCompare(Object.values(b)[0]) || a.size.localeCompare(b.size, undefined, { numeric: true });
-  return { date, cakes, layers: [...layers.values()].sort(sort), fillings: [...fillings.values()].sort(sort), frostings: [...frostings.values()].sort(sort) };
+  return { date, cakes, sponges: [...sponges.values()].sort(sort), layers: [...layers.values()].sort(sort), fillings: [...fillings.values()].sort(sort), frostings: [...frostings.values()].sort(sort) };
 }));
 
 // ---------- Public endpoints: rate limiting ----------

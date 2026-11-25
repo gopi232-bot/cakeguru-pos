@@ -1744,3 +1744,21 @@ test('R85 the bake list is what the shops indented, with no custom cakes', async
   assert.equal(alone.supplies_shops, false);
   db.prepare('UPDATE outlets SET supplied_by = ? WHERE id = ?').run(kitchen, home);
 });
+
+test('R86 the bake list counts the sponges for custom cakes, with no customer details', async () => {
+  const prem = await as(PREM);
+  const date = inDays(26);
+  const count = async () => (await prem.ok('GET', `/api/layer-report?date=${date}`));
+  const start = await count();
+  const placed = await book({ date });
+  db.prepare("UPDATE orders SET status = 'open' WHERE id = ? AND status = 'quote'").run(placed.id);   // as once the advance is paid
+  const after = await count();
+  const name = db.prepare('SELECT name FROM cake_flavours WHERE id = ?').get(flavour).name;
+  const row = after.sponges.find(r => r.flavour === name && r.size === '2 kg');
+  const before = start.sponges.find(r => r.flavour === name && r.size === '2 kg')?.count || 0;
+  assert.ok(row, JSON.stringify(after.sponges));
+  assert.deepEqual([row.count - before, row.kg], [1, 2]);
+  assert.equal(after.cakes, start.cakes + 1);
+  const text = JSON.stringify(after);
+  for (const secret of ['Asha', '9000000002', 'Happy Birthday']) assert.ok(!text.includes(secret), secret);
+});

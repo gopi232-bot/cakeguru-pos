@@ -2914,7 +2914,8 @@ views.orders = async main => {
 let prodDate = addDays(todayStr(), 1);
 let prodDept = 'all';   // 'all' | department id | 'none'
 views.production = async main => {
-  const d = await api(`/production?date=${prodDate}`);
+  const [d, lr] = await Promise.all([api(`/production?date=${prodDate}`), api(`/layer-report?date=${prodDate}`).catch(() => null)]);
+  const sponges = lr && (lr.sponges?.length || lr.layers.length) ? spongesHtml(lr) : '';   // R86: what production bakes for the icing team
   // R85: what the shops indented, by department. Custom cakes and decoration are the icing team's, on the Cake kitchen screen.
   const sliceFor = key => d.items.filter(i => key === 'all' || (key === 'none' ? !i.departments.length : i.departments.includes(key)));
   const allTabs = [{ key: 'all', name: 'All' }, ...d.departments.map(x => ({ key: x.id, name: x.name }))];
@@ -2935,8 +2936,9 @@ views.production = async main => {
         ${shops.map(o => `<td class="num">${i.by_shop?.[o.id] || ''}</td>`).join('')}${extras.map(([k]) => `<td class="num">${i[k] || ''}</td>`).join('')}<td class="num"><strong>${i.total}</strong></td>
         ${printable ? '<td><span class="box"></span></td>' : ''}</tr>`).join('')).join('')}</tbody></table>`;
   };
-  const sheet = (title, list) => `<div class="doc page"><div class="doc-head"><div class="doc-title">${esc(title)}</div><div class="doc-meta"><strong>${esc(fmtDate(prodDate))}</strong></div></div>
-    ${itemsTable(list, true)}</div>`;
+  const sheet = (title, list, extra = '') => `<div class="doc page"><div class="doc-head"><div class="doc-title">${esc(title)}</div><div class="doc-meta"><strong>${esc(fmtDate(prodDate))}</strong></div></div>
+    ${list.length ? itemsTable(list, true) : ''}${extra}</div>`;
+  const spongeSheet = sponges ? `<div class="doc-title" style="margin-top:16px;font-size:15px">SPONGES FOR THE ICING TEAM (${lr.cakes} cake${lr.cakes === 1 ? '' : 's'})</div>${sponges}` : '';
 
   main.innerHTML = `
     <div class="toolbar"><h1>Production · ${esc(fmtDate(prodDate))}</h1>
@@ -2950,7 +2952,9 @@ views.production = async main => {
     <div class="spacer"></div>
     ${d.no_indent?.length ? `<div class="card notice">🚛 No indent yet from ${esc(d.no_indent.join(', '))} for this day.</div><div class="spacer"></div>` : ''}
     <div class="card"><h2>What to bake</h2>${items.length ? itemsTable(items) : `<div class="empty">${d.supplies_shops ? 'Nothing indented for this list yet.' : 'Nothing pre-ordered for this list.'}</div>`}
-      ${extras.length ? '<p class="small muted">Bundles are counted as the items inside them.</p>' : ''}</div>`;
+      ${extras.length ? '<p class="small muted">Bundles are counted as the items inside them.</p>' : ''}</div>
+    ${sponges ? `<div class="spacer"></div><div class="card"><h2>Sponges for the icing team · ${lr.cakes} cake${lr.cakes === 1 ? '' : 's'}</h2>${sponges}
+      <p class="small muted">From the custom cake orders due this day. The icing team decorates them.</p></div>` : ''}`;
 
   const go = () => views.production(main);
   main.onclick = async e => {
@@ -2965,17 +2969,30 @@ views.production = async main => {
   });
   $('#pr-print').onclick = () => {
     const name = tabs.find(x => x.key === prodDept)?.name;
-    if (!items.length) return toast('Nothing to bake on this list', true);
-    printHtml(sheet(prodDept === 'all' ? 'BAKE LIST' : name.toUpperCase(), items));
+    const extra = prodDept === 'all' ? spongeSheet : '';
+    if (!items.length && !extra) return toast('Nothing to bake on this list', true);
+    printHtml(sheet(prodDept === 'all' ? 'BAKE LIST' : name.toUpperCase(), items, extra));
   };
   // One page per department that has work today.
   $('#pr-bake')?.addEventListener('click', () => bakeDialog(() => views.production(main)));
   $('#pr-bydept').onclick = () => {
     const pages = tabs.filter(x => x.key !== 'all').map(x => sheet(x.name.toUpperCase(), sliceFor(x.key)));
+    if (spongeSheet) pages.push(sheet('SPONGES', [], spongeSheet));
     if (!pages.length) return toast('Nothing to make on this day', true);
     printHtml(pages.join(''));
   };
 };
+
+// R86: sponges by flavour and size, with the weight to bake. Layered cakes add their sponge layers. No customer details.
+function spongesHtml(lr) {
+  const sizes = [...new Set((lr.sponges || []).map(r => r.size))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const names = [...new Set((lr.sponges || []).map(r => r.flavour))];
+  const rows = n => lr.sponges.filter(r => r.flavour === n);
+  const table = names.length ? `<table class="layer-grid doc-items"><thead><tr><th>Sponge</th>${sizes.map(sz => `<th class="num">${esc(sz)}</th>`).join('')}<th class="num">Sponges</th><th class="num">Total kg</th></tr></thead><tbody>
+    ${names.map(n => `<tr><td><strong>${esc(n)}</strong></td>${sizes.map(sz => `<td class="num">${rows(n).find(r => r.size === sz)?.count || ''}</td>`).join('')}
+      <td class="num"><strong>${rows(n).reduce((s, r) => s + r.count, 0)}</strong></td><td class="num">${+rows(n).reduce((s, r) => s + r.kg * r.count, 0).toFixed(2) || ''}</td></tr>`).join('')}</tbody></table>` : '';
+  return table + (lr.layers.length ? `<h3 style="margin-top:14px">Layered cakes: sponge layers</h3>${layerReportHtml({ ...lr, fillings: [], frostings: [] })}` : '');
+}
 
 // Flavour × size grid of sponge layers, then fillings and frostings by size.
 function layerReportHtml(lr) {

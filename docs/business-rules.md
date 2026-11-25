@@ -132,6 +132,9 @@ These apply as `docs/multi-site-sync-plan.md` is built. Until then the app works
 - R73 **(you approved, 4 Nov 2026)** Cancelling a cake that production is already working on needs the internet, so production sees it and R43 is answered correctly.
 - R74 **(you approved, 4 Nov 2026)** Every outlet and production unit has its own server computer. A central store in the same building shares that server. A separate central store may use the cloud copy directly.
 - R75 **(you approved, 4 Nov 2026)** The menu and prices change at head office only. A site server refuses these changes and points to the dashboard.
+- R112 **(you chose, 24 Nov 2026)** The BakeWise cloud, which holds every bakery's data for head office, owners' phones, backups and the sync, uses a hosted PostgreSQL database (for example Supabase or Neon). The provider is picked after a small trial when the cloud side is built. Not built yet.
+  - The shop counters stay on SQLite and keep billing without internet. The counter app is not rebuilt for this.
+  - PostgreSQL is for the cloud side only. Nothing at a site uses it.
 
 ### Tables on every screen
 - R76 **(you said, 4 Nov 2026)** Every table shows at most ten rows, then pages inside the table, with "Showing 11–20 of 50" and page numbers 1 2 3 4 5 beside it. Above each table are Print, Export PDF and Export CSV, which take every row the filters allow, not only the page on screen. Each column heading has a filter. This is automatic, so new tables get it too.
@@ -176,10 +179,14 @@ These apply as `docs/multi-site-sync-plan.md` is built. Until then the app works
   - Complimentary and cancelled bills do not count. A return comes off the biller of the original bill, in the month of the return.
   - The Staff sales report still includes complimentary bills and puts a return against the person who handled it, so the two can differ.
   - No incentive is worked out by the app.
-- R85 **(you said, 5 Nov 2026)** The bake list shows what the shops' supervisors have indented for the day, and production bakes to that. Custom cakes and decoration are the icing team's, so they are not on the bake list: no custom cakes, deco tickets or cake layers there. The icing team works them on the Cake kitchen screen (R25).
+- R85 **(you said, 5 Nov 2026)** The bake list shows what the shops' supervisors have indented for the day, and production bakes to that. Custom cakes and decoration are the icing team's, so they are not on the bake list: no custom cakes, customer details or deco tickets there. The icing team works them on the Cake kitchen screen (R25). The sponges are the exception (R86).
   - Each shop that sent an indent has its own column, then the total to bake. A draft indent does not count until it is sent. The screen names any shop that has not sent one for the day.
   - A shop's pre-orders are not added on top, because the supervisor includes them in the indent.
   - Wholesale and standing orders stay on the list, because no supervisor indents for them. A bakery with no central kitchen has no indents, so its own pre-orders stay on its list.
+- R86 **(you said, 7 Nov 2026)** The production kitchen bakes the sponges for the custom cakes, so the bake list shows how many sponges to bake, by flavour and size, with the total weight. It shows no customer names, messages or decoration. It prints with the bake list.
+  - Each cake order needs one sponge of its flavour and weight, e.g. Blueberry Cheesecake 1 kg. Eggless is counted apart. A cake order counts once its advance is paid.
+  - The app does not know which sponge a flavour uses (for example, whether a cheesecake flavour has a vanilla base); it lists the flavour as ordered.
+  - Fillings and frostings stay with the icing team.
 
 ---
 
@@ -296,6 +303,7 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
 
 ## Part 5 — Decisions log
 
+- 24 Nov 2026: owner set the goal of selling BakeWise to bakeries across India (`docs/national-plan.md`, a draft) and chose hosted PostgreSQL for the cloud side only (R112). This lifts the earlier "no PostgreSQL" rule for the cloud; the counters stay on SQLite.
 - 1 Nov 2026: one billing app (workflow app, with the till's look). All "(to confirm)" rules confirmed as drafted, except R8, rewritten to pre-created discount codes applied only by a manager. Features kept: wholesale, online shop, customer records and dues, loyalty / gift cards / wallet, expenses and paid in/out. Dropped: dine-in tables, bundles, time clock.
 - 1 Nov 2026: step 1 built. The workflow biller's New Sale has the till's item grid, categories, code search, cart with −/+ and kg weights, Hold / Held bills (n) and "Send to cashier". No payment fields on the biller's screen. The "Outlet stock" list under billing was removed; each tile shows its stock.
 - 1 Nov 2026: step 2 built. The cashier sees pending bills and advances as cards; the pay panel shows the bill's items (read-only), Cash / UPI / Card / Bank, cash given and change to give, split payments, and prints the receipt. **Gap found and fixed (R13, R15):** the workflow app sent a cake to the kitchen once 25 % was paid, even when the biller had asked for more. It now waits for the whole advance asked for (never less than 25 %). A test checks it.
@@ -425,6 +433,7 @@ Gaps, in order of work. Each one: build, then test against the rule, then you tr
 - 4 Nov 2026: owner approved `docs/multi-site-sync-plan.md` and its six decisions (R70–R75), with the words in R69. Each site runs on its own computer, as seen on Petpooja at Cake Guru's two branches, with one cloud copy per bakery. This replaces the earlier "one server" rule for hosting. Still one codebase, one product, and no PostgreSQL. Nothing is built yet.
 - 4 Nov 2026: owner asked for paging at ten rows, Print / PDF, CSV and column filters on every table (R76). Built once in `public/tables.js`, not screen by screen.
 - 4 Nov 2026: owner overruled the "download reports" right: everyone who can see a table can export it as PDF or CSV (R76). The right is removed from the staff screen. This also ends the earlier choice that the cashier's reports were view only: a cashier, the cake kitchen and every other role can now export what they can see.
+- 7 Nov 2026: owner said the production kitchen bakes the sponges for the icing team, and the count goes on the bake list (R86). Choices made while building: by flavour and size as ordered, eggless apart, total kg, no fillings or frostings.
 - 5 Nov 2026: owner said production does not deal with custom cakes or decoration, and bakes what the shops indent (R85). Choices made while building: one column per shop, wholesale and standing stay, pre-orders stay for a bakery with no central kitchen, cake layers came off with the rest.
 - 5 Nov 2026: fixed a blank screen after sign-in on the POS whenever the time clock is off (R81). It showed on the demo and the live till from the night of 4 Nov.
 - 5 Nov 2026: owner asked for each biller's own business, today and this month, in one home screen tile (R84). Choices made while building: the bill total including GST, no complimentary bills, returns off the original biller.

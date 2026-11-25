@@ -13,7 +13,7 @@ A point of sale and back office for a bakery, used for walk-in bills, custom cak
 - **Plan:** prove it at the owner's shop, Cake Guru, then sell it to other mid-size bakeries.
 - **Product name:** BakeWise. "Cake Guru" still appears in the repo name, package name and some text. "Sunrise Bakes" is the made-up demo bakery.
 - **The test for any decision:** would it work for a second bakery? Where bakeries may differ, make it a setting and don't hard-code a shop's name.
-- **There are two apps, POS and dashboard, on one codebase, one server and one database, and there will be no rewrite.** Make every change in this codebase. A separate PostgreSQL "workflow" app was built, disliked by the owner and deleted on 1 Nov 2026. Do not bring back PostgreSQL, a framework rebuild or a separate dashboard host. **Approved on 4 Nov 2026, not built yet:** the same app running on a computer at each site, plus one cloud copy per bakery. Follow `docs/multi-site-sync-plan.md` and R69 to R75 for this, and add no other server.
+- **There are two apps, POS and dashboard, on one codebase, one server and one database, and there will be no rewrite.** Make every change in this codebase. A separate PostgreSQL "workflow" app was built, disliked by the owner and deleted on 1 Nov 2026. Do not bring PostgreSQL into the counter app, and no framework rebuild or separate dashboard host. **Approved on 4 Nov 2026, not built yet:** the same app running on a computer at each site, plus one cloud copy per bakery. Follow `docs/multi-site-sync-plan.md` and R69 to R75 for this, and add no other server. **Chosen on 24 Nov 2026 (R112):** that cloud side uses hosted PostgreSQL; the sites stay on SQLite. The wider goal is in `docs/national-plan.md`.
 
 ## 2. Which document to believe
 
@@ -137,6 +137,7 @@ In PowerShell, set the variables first: `$env:DB_PATH='tmp/trial/demo-copy.sqlit
 | `scripts/demo-build.mjs`, `scripts/demo-start.mjs` | Build and run the demo |
 | `scripts/check-source.mjs` | `npm run check`, a syntax check of every JavaScript file |
 | `docs/business-rules.md` | The rules |
+| `docs/national-plan.md` | The owner's goal: sell to bakeries across India. A draft, not approved; changes no rule |
 | `data/` | Live and demo databases, uploads, backups, sign-in files. Not in git |
 
 ### Two apps, one codebase, one server, one database
@@ -190,7 +191,7 @@ The full table is in `docs/business-rules.md` Part 1. In short:
 
 **The menu format:** `server/assets/menu-upload-format.xlsx` is saved by real Excel so that it keeps its drop-downs and Check column. The upload reads the first sheet by its column headings (`MENU_SHEET` in `server/index.js`). Change both together.
 
-**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v53-bake-from-indents` now, so use `cg-v54-short-name` next.
+**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v103-compact-collection-details` now, so use `cg-v104-short-name` next.
 
 ## 8. How a change gets finished
 
