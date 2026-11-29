@@ -252,7 +252,7 @@ def parse(md):
 class Doc(BaseDocTemplate):
     def __init__(self, path, fm):
         super().__init__(str(path), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=22 * mm, bottomMargin=20 * mm,
-                         title=fm['title'], author='Cake Guru', subject=fm.get('subtitle', ''), creator='Cake Guru docs build')
+                         title=fm['title'], author='BakeWise', subject=fm.get('subtitle', ''), creator='BakeWise docs build')
         self.fm = fm
         frame = Frame(self.leftMargin, self.bottomMargin, self.width, self.height, id='f')
         pages = [PageTemplate('cover', [frame], onPage=self.cover), PageTemplate('body', [frame], onPage=self.chrome)]
@@ -264,7 +264,7 @@ class Doc(BaseDocTemplate):
         c.saveState()
         c.setFillColor(BRAND); c.rect(0, h - 95 * mm, w, 95 * mm, stroke=0, fill=1)
         c.setFillColor(colors.white)
-        c.setFont('UI-Semi', 12); c.drawString(18 * mm, h - 28 * mm, 'CAKE GURU POS')
+        c.setFont('UI-Semi', 12); c.drawString(18 * mm, h - 28 * mm, 'BAKEWISE POS')
         c.setFont('UI-Bold', 30); c.drawString(18 * mm, h - 55 * mm, self.fm['title'])
         c.setFont('UI', 13); c.drawString(18 * mm, h - 66 * mm, self.fm.get('subtitle', ''))
         c.setFillColor(MUTED); c.setFont('UI', 8.5)
@@ -277,7 +277,7 @@ class Doc(BaseDocTemplate):
         c.setStrokeColor(LINE); c.setLineWidth(0.6)
         c.line(18 * mm, h - 14 * mm, w - 18 * mm, h - 14 * mm)
         c.setFont('UI', 8); c.setFillColor(MUTED)
-        c.drawString(18 * mm, h - 11.5 * mm, f"Cake Guru POS · {self.fm['title']}")
+        c.drawString(18 * mm, h - 11.5 * mm, f"BakeWise POS · {self.fm['title']}")
         c.drawRightString(w - 18 * mm, h - 11.5 * mm, f"{self.fm.get('doc_id', '')} · v{VERSION}")
         c.line(18 * mm, 13 * mm, w - 18 * mm, 13 * mm)
         c.drawString(18 * mm, 9 * mm, TODAY)
@@ -309,7 +309,7 @@ def build(src):
     toc = TableOfContents(levelStyles=[st['toc1'], st['toc2']], dotsMinLevel=0)
     story = [Spacer(1, 92 * mm), Paragraph('Document control', st['h2']), control, Spacer(1, 10),
              Paragraph('Revision history', st['h2']),
-             table([['Version', 'Date', 'Change', 'By'], ['1.0', TODAY, 'First issue', 'Cake Guru']], [22 * mm, 34 * mm, 88 * mm, 30 * mm]),
+             table([['Version', 'Date', 'Change', 'By'], ['1.0', '28 October 2026', 'First issue', 'Cake Guru'], ['2.0', TODAY, 'Renamed BakeWise POS; updated for the new roles, the biller-to-cashier bill flow, cake advances and settlement, the live kitchen, the production module, stores and purchasing, variations and the finance workspace', 'BakeWise']], [22 * mm, 34 * mm, 88 * mm, 30 * mm]),
              NextPageTemplate('body'), PageBreak(), Paragraph('Contents', st['h1']), toc, PageBreak()] + body
     doc.multiBuild(story)
     return out

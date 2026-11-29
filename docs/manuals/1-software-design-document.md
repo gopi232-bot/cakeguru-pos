@@ -8,13 +8,21 @@ audience: Technical staff, IT partners, auditors
 
 ## 1.1 Purpose
 
-This document describes how Cake Guru POS is built: its architecture, the main modules, the data it stores, the interfaces it exposes, and how it is secured, backed up and deployed. It is the technical reference for anyone who installs, hosts, maintains or audits the system.
+This document describes how BakeWise POS is built: its architecture, the main modules, the data it stores, the interfaces it exposes, and how it is secured, backed up and deployed. It is the technical reference for anyone who installs, hosts, maintains or audits the system.
 
 ## 1.2 Scope
 
-Cake Guru POS is point-of-sale and order-management software for bakeries. One installation serves one bakery business: one shop, or several shops and a central kitchen on the same server. It covers:
+BakeWise POS is point-of-sale and order-management software made only for bakeries. One installation serves one bakery business: one shop, or several shops and a central kitchen on the same server. The business rules it follows are numbered R1, R2… in `docs/business-rules.md`, which is the source of truth; this document refers to those numbers. It covers:
 
-- walk-in sales at the counter, with split payments and change calculation
+- walk-in bills made by a biller as a numbered **estimate** and collected by a separate cashier, who makes the tax invoice (R2, R3, R35, R36)
+- split payments and change calculation; held bills (R4–R6)
+- cake orders with a 25 % advance collected at the cashier before the kitchen sees them, settlement by final weight, and an icing-team board with a compulsory finished photo (R10–R27, R80)
+- a live-kitchen role that accepts and finishes KOTs (R79)
+- a production module in the dashboard: bake list from shop indents with a sponges table, finished goods and dispatch (R50–R58, R85, R86)
+- stores and purchasing: raw materials, approved suppliers, purchase orders with an owner approval limit, urgent no-PO receipts, Excel upload and a month-end audit (R61–R68)
+- items with variations and add-ons, food type, and a menu upload from Excel (R78)
+- features switched on or off per bakery (R60, R81), and paging, filters, sorting and exports on every table (R76)
+- a finance workspace with department PINs for supplier bills, salaries, expenses, budgets and outlet collections (R87–R113)
 - future orders, quotes, deposits and UPI payment links
 - custom cakes built from templates, sizes, tiers, per-layer flavours and photos
 - bundles (packs, trays, hampers) and production by department
@@ -49,6 +57,12 @@ Cake Guru POS is point-of-sale and order-management software for bakeries. One i
 | Par stock | The quantity an outlet wants on the shelf at the start of a day |
 | Indent | A shop's request to its kitchen for stock for a date and dispatch slot |
 | Batch | Stock of one product with one expiry date |
+| Estimate | A walk-in bill sent by a biller to the cashier: numbered per outlet and business day, frozen price, stock reserved, *not a tax invoice* |
+| Settlement | The biller entering a prepared cake's final weight and add-ons to make its final bill |
+| Advance receipt | The print after an advance is paid: not a tax invoice, no bill number |
+| Bake list | What production bakes for a date: the shops' sent indents, wholesale orders and the cake sponges |
+| Material indent | The production manager's request to stores for raw materials |
+| Approval limit | The value per supplier per day above which a purchase order needs the owner (₹500 to start) |
 
 # 2. System overview
 
@@ -56,10 +70,18 @@ Cake Guru POS is point-of-sale and order-management software for bakeries. One i
 
 | Actor | Uses | Through |
 |---|---|---|
-| Counter staff (biller) | Till, orders, customers, hand-over, drawer, stock, Start / End of Day | POS (`/`) on the outlet's PC or tablet |
+| Biller | Estimates, cake orders, holds, tables, cake settlement | POS (`/`) on the outlet's PC or tablet |
+| Cashier | Collecting and accepting estimates, advances, refunds of excess advance, drawer, Start of Day, cashier reports | POS |
+| Supervisor | PIN approvals (discount codes, cancels, cake without advance), indents and receiving, waste, day-end count, Kitchen reports | POS |
+| Icing team | Cake kitchen board, finished photo, Kitchen reports | POS |
+| Live kitchen | KOTs screen (accept, finish), KOT reports | POS |
+| Dispatcher | Prepared deliveries, balance on delivery | POS |
 | Wholesale order taker | Wholesale orders, standing orders | Dashboard (`/dashboard`) |
-| Manager | Overrides and End of Day approval at the outlet; products, reports, money, timesheets | POS and dashboard |
-| Admin (owner) | Everything, including settings, staff, devices and backups | Dashboard (and POS) |
+| Finance manager | Due bills, refunds, rush-hour cashiers, day-close approval, reports | Dashboard; finance workspace (`/finance`) |
+| Production manager | Bake list, finished goods, dispatch, material indents | Dashboard |
+| Purchase manager | Raw materials, purchase orders and bills, suppliers, sending materials, month-end audit | Dashboard |
+| Manager | All of the above for a small bakery, except approving purchase orders | POS and dashboard |
+| Admin (owner) | Menu, prices, codes, staff, outlets, devices, settings, approvals, all reports; records no sales or data (R82) | Dashboard |
 | Retail customer | Browse, design a cake, order, pay, track the order | Online shop `/shop`, payment page `/pay/…` |
 | Wholesale customer | Order from their menu, invoices, statements, payment | Portal `/portal` |
 | UPI apps | The customer pays the bakery's UPI ID directly | `upi://` links and QR codes |
@@ -90,9 +112,10 @@ Cake Guru POS is point-of-sale and order-management software for bakeries. One i
 | Wholesale portal | `public/portal.html`, `portal.js` | Ordering and invoices for wholesale customers |
 | Payment page | Server-rendered HTML at `/pay/:token` | Amount, order summary, Razorpay button (if set up), UPI button and QR code |
 | Installable apps | `manifest-*.webmanifest`, `sw.js`, `pwa.js`, `offline.html` | Home-screen install, app icons, offline page |
+| Finance workspace | `public/finance.html` and the `public/finance-…` scripts; `server/finance-workspace.js` and the other `server/finance-…` files | Department-PIN workspace for supplier bills, payroll, expenses, budgets and outlet collections, on the same database (section 4.30) |
 | Backup module | `server/backup.js` | Snapshots, pruning, extra copy, restore |
-| Command-line tools | `scripts/` | Backup, restore, device setup codes |
-| Libraries | `qrcode` (UPI QR codes), `nodemailer` (report email) | |
+| Command-line tools | `scripts/` | Backup, restore, device setup codes, source check, demo build |
+| Libraries | `qrcode` (UPI QR codes), `nodemailer` (report email), `xlsx` (reading uploaded Excel files) | |
 
 ## 3.2 Source layout
 
@@ -102,16 +125,18 @@ Cake Guru POS is point-of-sale and order-management software for bakeries. One i
 | `server/db.js` | Schema, migrations, demo seed, settings, transactions, PIN hashing, device codes |
 | `server/paths.js` | Locations of the database, uploads and backups |
 | `server/backup.js` | Backup, prune, extra copy and restore |
-| `public/` | Staff app, shop, portal, styles |
-| `scripts/` | `backup.js`, `restore.js`, `device-code.js` |
+| `server/finance-…` files | Finance workspace API, uploads and one-time importers |
+| `public/` | Staff app, shop, portal, finance workspace, styles, `tables.js` (paging, filters, sorting and exports on every table) |
+| `scripts/` | `backup.js`, `restore.js`, `device-code.js`, `set-login.js`, `check-source.mjs`, demo scripts |
+| `tests/` | Node test runner suites, including `rules.test.js` with one test per business rule |
 | `deploy/` | Docker Compose, Caddy, systemd, Cloudflare and Windows start-up files |
-| `docs/` | Deployment guide and these manuals |
+| `docs/` | `business-rules.md`, deployment guide, multi-site and national plans, and these manuals |
 
 ## 3.3 Request flow
 
 1. The browser calls `/api/...` with JSON. Cookies carry the staff, portal or device identity.
 2. Security middleware adds headers (CSP, HSTS over HTTPS, no framing).
-3. For staff routes, the `/api` middleware checks the device is trusted, finds the session, and decides the permission the route needs (`any`, `sell`, `wholesale`, `manage`, `admin`). A manager PIN in the `x-manager-pin` header can approve a single request the user's role does not allow.
+3. For staff routes, the `/api` middleware checks the device is trusted, finds the session, and decides the permission the route needs (for example `any`, `sell`, `approve`, `kot`, `kitchen`, `finance`, `production`, `purchase`, `manage`, `admin`). An approver's PIN in the `x-manager-pin` header can approve a single request the user's role does not allow.
 4. The route validates input, recalculates prices and rules, and writes inside a transaction.
 5. Errors return `{ "error": "message", "code": "..." }` with a matching HTTP status.
 
@@ -163,7 +188,7 @@ Environment variables: `PORT`, `HOST`, `DB_PATH`, `TRUST_PROXY`, `TRUST_LOCAL_NE
 
 ## 4.4 Order rules
 
-`orderRules` checks closed weekdays, closed dates, notice per product and per cake template, the cut-off time for tomorrow, seasons, and minimum deposits. `enforceRules` returns HTTP 409 with `code: "RULES"` and the list of problems, unless a manager's PIN approves the override. The approval, the reason and the manager's name are stored on the order.
+`orderRules` checks closed weekdays, closed dates, notice per product and per cake template, the cut-off time for tomorrow, seasons, and minimum deposits. `enforceRules` returns HTTP 409 with `code: "RULES"` and the list of problems, unless a supervisor's or manager's PIN approves the override. The approval, the reason and the approver's name are stored on the order.
 
 ## 4.5 Wholesale
 
@@ -175,22 +200,30 @@ Environment variables: `PORT`, `HOST`, `DB_PATH`, `TRUST_PROXY`, `TRUST_LOCAL_NE
 
 ## 4.6 Staff, roles and time clock
 
-| Role | Permissions |
-|---|---|
-| Admin | admin, manage, wholesale, sell, kitchen, dispatch (no billing rights) |
-| Manager | manage, wholesale, sell, kitchen, dispatch |
-| Biller (stored `biller`; old `cashier` is read as Biller) | sell |
-| Wholesale | wholesale |
-| No role | Time clock only |
+| Role | App | Permissions (`ROLE_PERMS`) |
+|---|---|---|
+| Admin | Dashboard | admin, manage, wholesale, sell, kitchen, dispatch, approve, oversee, back_view, po_approve (no billing rights) |
+| Manager | Both | manage, wholesale, sell, kitchen, kot, dispatch, approve, oversee, back_view, finance, purchase, production, materials |
+| Supervisor | POS | sell, approve |
+| Biller | POS | sell |
+| Cashier | POS | sell |
+| Kitchen (shown as Icing team) | POS | kitchen |
+| Live kitchen | POS | kot |
+| Dispatcher | POS | dispatch |
+| Wholesale | Dashboard | wholesale |
+| Finance | Dashboard | oversee, back_view, finance |
+| Production manager | Dashboard | back_view, production, materials |
+| Purchase manager | Dashboard | back_view, purchase, materials |
+| No role | POS | Time clock only |
 
-**Rights.** On top of the route permission, `requiredRights(req)` names the fine-grained rights a request needs (`RIGHT_GROUPS`: billing `bill.sale`…, discounts `disc.code`…, cash `drawer.use`…, `day.start`, one `rep.` right per report group, `prod.edit`). `rightsOf(user)` = the roles' defaults (`ROLE_RIGHTS`: admin all but Billing, manager all, biller Billing + Discounts + Cash & day) plus per-user overrides stored as differences in `users.rights` (JSON `{right: true|false}`). A missing right returns 403 `FORBIDDEN`; the `x-manager-pin` header approves it only for a user with `manage` who is not the requester. `billingBarred()` (admin without biller) returns 403 `NO_BILLING` for any billing right, with no override, and billing rights can't be ticked for such a user. Every role or rights change writes `staff_audit` (`user_id`, `at`, `by`, `what`), read by `GET /api/staff/:id/history`; `GET /api/rights` returns the catalogue and role defaults. A one-time migration (setting `roles_v2`) renamed cashier to biller and removed biller from admins. Without `drawer.expected` the drawer's expected cash is returned as `null` (blind count).
+**Rights.** On top of the route permission, `requiredRights(req)` names the fine-grained rights a request needs (`RIGHT_GROUPS`: Billing, Bill control, Discounts, Cash & day, Reports with one `rep.` right per report group, Products, Inventory). `rightsOf(user)` = the roles' defaults (`ROLE_RIGHTS`) plus per-user overrides stored as differences in `users.rights` (JSON `{right: true|false}`). Defaults: the biller has the billing rights without collecting money or discount codes; the cashier has collecting, wallet, reprint, return or void an estimate, change of payment mode, cashier reports and Cash & day; the supervisor has discount codes, cancels (bill, KOT, table), returning or voiding an estimate, reprint and kitchen reports; finance has every report, returns, waive-off and purchase payments; admin has everything except Billing; manager everything except approving purchase orders. A missing right returns 403 `FORBIDDEN`; a different person's PIN in the `x-manager-pin` header approves that one request when the person is a manager, or a supervisor (`approve`) who holds every missing right; the approver is recorded. `billingBarred()` (admin without biller) returns 403 `NO_BILLING` for any billing right, with no override, and billing rights can't be ticked for such a user. Every role or rights change writes `staff_audit` (`user_id`, `at`, `by`, `what`), read by `GET /api/staff/:id/history`; `GET /api/rights` returns the catalogue and role defaults. A one-time migration (setting `roles_v2`) renamed the old all-in-one cashier role to biller and removed biller from admins; Cashier was later added back as the separate collecting role (R2). Bills and payments record the role used (R1). Without `drawer.expected` the drawer's expected cash is returned as `null` (blind count).
 
 Roles stack. Each user signs in with a personal 4–8 digit PIN. Sessions last 12 hours, and the till locks after a set number of idle minutes. The time clock records clock-in, breaks and clock-out; managers can correct entries with a required reason.
 
 ## 4.7 Reports and cash drawer
 
 - One report engine produces a model (summary cards, chart, tables) that is shown on screen, printed, exported to CSV and emailed.
-- Every report can use *ordered*, *handed over* or *paid* dates, and (with several outlets) all outlets or any set of them. 38 reports in seven groups (Sales, Items, Tax, Customers & dues, Control, Staff & kitchen, Stock), matching Petpooja's report set for the data Cake Guru records (see `petpooja-reports-gap.md`).
+- Every report can use *ordered*, *handed over* or *paid* dates, and (with several outlets) all outlets or any set of them. Reports are in eleven groups (`REPORT_GROUPS`: sales, items, tax, customers, control, staff, stock, inventory, online, cash, kitchen), each behind its own `rep.` right. Control includes *Estimates not billed* and *Settlement*; staff includes *KOT process time*; cash holds the cashier's own-shop reports (due bills, payments, day collection, drawer history, R39); kitchen holds the four Kitchen reports (R26) and shows no prices or phone numbers.
 - **Engine.** Each builder returns `{kpis, chart?, tables[{title, columns, rows, totals, kv?}], notes}`. Shared helpers: `orderScope()` (basis, `status` = success | due | comp | cancelled | all, type, staff) calls `commonFilters()` for `outlet` (comma list), `otype` (dine_in, takeaway, pickup, delivery), `pay` (method, part, due, notpaid) and `time_from`/`time_to`; `orderRows()` and `saleLines()` give bills and lines with discount share, taxable value, tax and order type; `addTax()` / `taxColumns()` build one CGST/SGST (or IGST) column per rate; `period` = day | month | year groups the day-wise reports.
 - **Finishing.** `buildReport()` passes every model through `finishTables()`: `sub` = `{"table title": "column"}` adds sub-total rows (`_sub`), `stats=1` adds `stats.min/max/avg`, `hide` = `{"table title": [columns]}` removes columns (`all_columns` keeps the full list for the picker). Key-value tables (`kv`) carry a per-row format in `_fmt`.
 - **Export.** `GET /api/report.xlsx` (same parameters) and `GET /api/report-runs/:id/xlsx` return an Excel workbook built in `reportXlsx()` without a library: inline strings, six cell styles, frozen header rows, zipped with `deflateRawSync` and `crc32`. Scheduled emails attach the workbook and a CSV.
@@ -227,7 +260,7 @@ Roles stack. Each user signs in with a personal 4–8 digit PIN. Sessions last 1
 
 - A **business day** (`business_days`) is opened by Start of Day and moves through `open` → `closing` (prepared by the maker) → `closed` (approved by the checker). Every order, payment, drawer session and stock movement is stamped with the latest business day by database triggers. Anything stamped while that day is `closing` or `closed` is flagged **late**.
 - `period()` decides the trading state: `open`; `late` (closed or awaiting approval, before the roll-over time); `start` (no day, or the last day closed and the roll-over time passed); `unclosed` (an older day still open or awaiting approval after roll-over). A middleware returns HTTP 409 `code: "DAY"` for sales, payments, refunds and stock changes in `start` or `unclosed`, and for drawer actions outside `open`.
-- **End of Day** blocks the close until all due orders are handed over, moved or marked no-show, and the drawer is counted. It records UPI and card totals against the till (a difference needs a note) and a leftover count per stock-tracked product with waste, reason and staff use. Approval needs a manager's PIN (and, with maker-checker on, a different person from the preparer). It then applies the stock deltas to the closed day, clocks everyone out, snapshots the day's summary, records an event, and takes a backup.
+- **End of Day** blocks the close until no estimate or held bill is waiting, all due orders are handed over, moved or marked no-show, the drawer is counted and the supervisor has counted every stock-tracked item (R40). It records UPI and card totals against the till (a difference needs a note) and a leftover count per stock-tracked product with waste, reason and staff use. Approval needs the PIN of the finance manager or the owner (`oversee`) (and, with maker-checker on, a different person from the preparer). It then applies the stock deltas to the closed day, clocks everyone out, snapshots the day's summary, records an event, and takes a backup.
 - **Send back** and **reopen** return the day to `open` and clear the late flag on that day's records. All steps are kept in `day_events`.
 - **Stock movements** (`stock_movements`) record every change to finished-goods stock: baked, received, sale, refund, waste, staff use, count correction, adjustment. They feed the Wastage and Stock movements reports and the per-product history.
 
@@ -236,7 +269,7 @@ Roles stack. Each user signs in with a personal 4–8 digit PIN. Sessions last 1
 - `outlets` are shops or central kitchens; a shop may be `supplied_by` a kitchen. Each request runs in an **outlet context** taken from the staff session (set at sign-in from the device's outlet, the person's home outlet, or outlet 1; managers can switch).
 - Per outlet: `business_days` (unique per outlet and date), `drawer_sessions`, `orders.outlet_id`, `time_entries.outlet_id`, `outlet_stock` (with `products.stock` kept as the total), `stock_batches.outlet_id` and `stock_movements.outlet_id`. The business-day triggers stamp each record with its own outlet's day; payments follow their order's outlet and drawer.
 - `outlet_products` holds an outlet's menu exceptions: not sold, an outlet price, and par stock. The till and the online shop list products with the outlet's price; copy-menu and bulk price changes write these rows.
-- `dispatch_slots` (kitchen, dispatch time, cut-off time and days before) and `indents` / `indent_items` (requested, dispatched, received quantities; draft → submitted → dispatched → received). Submitting after the cut-off needs a manager's PIN (`late_ok_by`). Dispatch moves stock out of the kitchen (`transfer_out`); receipt moves it into the shop (`transfer_in`).
+- `dispatch_slots` (kitchen, dispatch time, cut-off time and days before) and `indents` / `indent_items` (requested, dispatched, received quantities; draft → submitted → dispatched → received). Submitting after the cut-off needs an approval PIN (`late_ok_by`). Dispatch moves stock out of the kitchen (`transfer_out`); receipt moves it into the shop (`transfer_in`).
 - Production at an outlet covers its own orders and those of the outlets it supplies, plus indents due from it; the layer report uses the same scope.
 
 ## 4.14 GST and GSTR-1
@@ -274,7 +307,7 @@ Roles stack. Each user signs in with a personal 4–8 digit PIN. Sessions last 1
 
 - The same screens serve two apps. A table in `app.js` (`NAV`) marks each screen as POS, dashboard or both, with a permission, and whether a POS screen is for shops or kitchens. Each app shows only its own screens; any other address falls back to its first screen. The POS at a kitchen outlet opens on Production.
 - Every API call carries `x-cg-app: pos` or `dash`. The API reads the matching cookie: `cg_session` (POS, 12 hours idle) or `cg_dash` (dashboard, 7 days idle). Sessions are rows in `sessions` with `app = 'pos' | 'dash'`, so a POS session never opens the dashboard and the reverse.
-- **POS:** PIN sign-in, only on trusted devices (section 4.10). **Dashboard:** `users.login` (email or 10-digit mobile, unique) and `users.password_hash` (salted scrypt); no trusted-device check. Only users with the *wholesale* permission (admins, managers, wholesale staff) can sign in; the check repeats on every request, so removing a role ends access.
+- **POS:** PIN sign-in, only on trusted devices (section 4.10). **Dashboard:** `users.login` (email or 10-digit mobile, unique) and `users.password_hash` (salted scrypt); no trusted-device check. Only users with the *wholesale* or *back_view* permission (`canDash()`: admin, manager, wholesale, finance, production and purchase managers) can sign in; shop-floor roles use the POS only. The check repeats on every request, so removing a role ends access.
 - **One-time codes:** TOTP (RFC 6238, SHA-1, 6 digits, 30 s, ±1 step). The secret is in `users.totp_secret`; `totp_last` stores the last step used so a code can't be replayed. Set-up returns an `otpauth://` URI and a QR code; codes are switched on only after a correct code.
 - **Lock-out:** five wrong passwords or codes for one sign-in name pause it for 15 minutes; a per-IP limit applies too. A new password, a changed sign-in or an admin reset ends that person's other dashboard sessions.
 - **Home** (`GET /api/dashboard`, managers): per active outlet, the business-day state, today's counter sales, orders taken, payments by method, pickups due and ready, low stock, items at best-before, open indents and whether a drawer is open; plus quotes awaiting a deposit, overdue wholesale invoices and seven days of sales.
@@ -282,28 +315,30 @@ Roles stack. Each user signs in with a personal 4–8 digit PIN. Sessions last 1
 
 ## 4.20 Discount codes, due bills and complimentary bills
 
-- **Discount codes:** table `discount_codes` (`code` unique, `name`, `kind` = `pct` | `flat`, `pct`, `amount`, `needs_mobile`, `active`). Only admins create or change them (`/api/discount-codes`); the till reads the active ones. `createOrder()` refuses a typed-in `discount` and works the discount out from the code: `subtotal × pct / 100`, or the flat `amount` capped at the subtotal (stored in `orders.discount_flat`), plus any loyalty reward. A code with `needs_mobile` requires a 10-digit mobile, stored in `orders.discount_ref` (and `discount_ref_name` when it matches a staff sign-in). The order also keeps `discount_code` and `discount_pct`. A STAFF 10 % code is created once on first start.
-- **Due bills:** walk-in sales with `orders.bill_kind = 'due'`. They need `bill_name` and `bill_phone`; the customer is found by mobile or created. They may be part-paid (never fully paid). They are fulfilled at once (stock goes out) and the balance is collected with the normal payments endpoint. `GET /api/orders?due=1` lists those still owed.
-- **Complimentary bills:** `bill_kind = 'comp'`. They need a reason (`comp_reason`) and a manager's PIN (`override_by`). `discount = subtotal`, so the total, tax and taxable value are 0. Stock leaves as kind `complimentary`. The setting `comp_daily_limit` caps their value per outlet per day; over it only an admin's PIN approves (`409 COMP_LIMIT`).
+- **Discount codes:** table `discount_codes` (`code` unique, `name`, `kind` = `pct` | `flat`, `pct`, `amount`, `needs_mobile`, `active`). Only admins create or change them (`/api/discount-codes`); the till reads the active ones. Applying one needs the `disc.code` right, which by default only supervisors hold (R8): a biller's bill with a code carries a supervisor's PIN, checked when the estimate is made. `createOrder()` refuses a typed-in `discount` and works the discount out from the code: `subtotal × pct / 100`, or the flat `amount` capped at the subtotal (stored in `orders.discount_flat`), plus any loyalty reward. A code with `needs_mobile` requires a 10-digit mobile, stored in `orders.discount_ref` (and `discount_ref_name` when it matches a staff sign-in). The order also keeps `discount_code` and `discount_pct`. A STAFF 10 % code is created once on first start.
+- **Due bills:** walk-in sales with `orders.bill_kind = 'due'`. They need `bill_name` and `bill_phone`; the customer is found by mobile or created. A biller's due bill goes to the cashier as an estimate of kind `due`; the cashier accepts it (`orders.accepted_by`) and takes no money on it. The balance is settled only by finance: `GET /api/due-bills` (search by day, customer, mobile or bill number) and `POST /api/due-bills/:id/settle` for a full or part payment, on the dashboard only. Those payments stay out of the cashier's drawer and the shop's day figures (R39).
+- **Complimentary bills:** `bill_kind = 'comp'`. They need a reason (`comp_reason`) and a supervisor's PIN (`override_by`), and the cashier accepts them (R3). `discount = subtotal`, so the total, tax and taxable value are 0. Stock leaves as kind `complimentary`. The setting `comp_daily_limit` caps their value per outlet per day; over it only an admin's PIN approves (`409 COMP_LIMIT`).
 - **Reporting:** the sales summary shows discounts without complimentary value, and complimentary value separately. Items sold count complimentary items with no revenue. The End of Day report adds due bills still owed and complimentary value. The *Discounts, dues & complimentary* report (`concessions`) lists each discounted bill with the staff mobile, each complimentary bill with value at price and cost, and each due bill with what is still owed.
 
 ## 4.21 Cake order form, kitchen and dispatch
 
-- **Lists:** `cake_flavours` (name, price per unit), `cake_addons` (name, `charge` fixed | per_unit | dynamic, price, unit, `gst_rate`) and `cake_album` (photo, category, name). Managers edit them through `/api/cake-flavours`, `/api/cake-addons` and `/api/cake-album`; `GET /api/cake-menu` returns them with the units, cake types and the staff who can take orders.
-- **Taking an order:** `POST /api/cake-orders` (till staff) builds the lines on the server: one cake line (`details.kind = 'cake'`, `version: 3`, flavour rows with quantity and unit, cake type, message, photos, album picks, guest and chef notes, voice notes) priced as the sum of quantity × flavour price, and one line per add-on (`kind = 'cake_addon'`, taxed at its own GST rate; per-unit add-ons default to the total cake quantity). It then calls `createOrder()` with the `cake` option, which also charges delivery & packing on take-away. `createOrder()` refuses version-3 cake or add-on lines from anywhere else. Guest by mobile is found or created; the advance is a payment; the deposit rule and order rules apply as for other orders.
-- **Order fields:** `orders.stage` (`punched` → `inprocess`), `kitchen_by` (deadline, defaults to the delivery time), `order_taken_by`, `recipient_name`, `recipient_phone`, `delivery_note`; the delivery time is kept in `pickup_window` as `HH:MM`.
+- **Lists:** `cake_flavours` (name, price per kg, `eggless_price` per kg or empty when not made eggless, R17a), `cake_addons` (name, `charge` fixed | per_unit | dynamic, price, unit, `gst_rate`) and `cake_album` (photo, category, name). Managers edit them through `/api/cake-flavours`, `/api/cake-addons` and `/api/cake-album`; `GET /api/cake-menu` returns them with the units, cake types and the staff who can take orders.
+- **Taking an order:** `POST /api/cake-orders` (till staff) builds the lines on the server: one cake line (`details.kind = 'cake'`, `version: 3`, flavour rows with quantity, unit and Egg / Eggless, cake type, message, photos, album picks, guest and chef notes, voice notes) priced as the sum of quantity × that row's rate, and one line per add-on (`kind = 'cake_addon'`, taxed at its own GST rate; per-unit add-ons default to the total cake quantity). It then calls `createOrder()` with the `cake` option, which also charges delivery & packing on take-away. `createOrder()` refuses version-3 cake or add-on lines from anywhere else. A real guest name and a 10-digit mobile are required (R10). The biller records no money: the order is saved as a `quote` that waits on the cashier's screen, and an **advance payment slip** prints (R12). The cashier collects the advance; at 25 % of the estimate or more (rounded up to the rupee) the order becomes `open` and only then reaches the kitchen (R13–R15). A supervisor's PIN can confirm it without the advance, recorded on the order (R16). Once an advance is paid, prints are an **advance receipt** (R80).
+- **Order fields:** `orders.stage` (`punched` → `inprocess`), `kitchen_by` (always delivery time − 1 hour, worked out on the server and never typed, R18), `order_taken_by`, `recipient_name`, `recipient_phone`, `delivery_note`; the delivery time is kept in `pickup_window` as `HH:MM`.
 - **Modify:** `PUT /api/cake-orders/:id` (managers) replaces the lines and totals while the order is a quote or open, keeps payments, re-applies the discount code's percentage and refuses a total below what was paid.
-- **Straight to the kitchen:** a confirmed (open) cake order is on the kitchen board at once with stage `punched` (shown as *Waiting*). A chef takes it with `POST /api/cake-kitchen/:id/pick`, or a manager gives it to a kitchen-role user with `POST /api/cake-kitchen/:id/assign` (`GET /api/cake-kitchen/chefs` lists them); either sets stage `inprocess` and `orders.chef_id`, `chef`, `chef_at`. A cake picked by one chef can't be picked by another.
-- **Kitchen:** `GET /api/cake-kitchen` (permission `kitchen`) returns waiting and in-progress cake orders (and today's prepared ones) with the chef, without prices, phone numbers, address or the guest note; `POST /api/cake-kitchen/:id/prepared` sets the order ready (and records the chef if nobody picked it).
+- **Kitchen board:** `GET /api/cake-kitchen/board` (permission `kitchen`) returns open, paid cake orders as *Today's order*, *Future order* and *Delayed* (past `kitchen_by`), with Pending / In process / Prepared counts, filters by delivery date, time and outlet, and no prices, phone numbers, address or guest note (R14, R19, R25). Anyone in the kitchen chooses the chef and starts the cake with `POST /api/cake-kitchen/:id/assign`, which sets stage `inprocess` and `orders.chef_id`, `chef`, `chef_at`; the same call moves it to another chef.
+- **Prepared:** `POST /api/cake-kitchen/:id/prepared` refuses a cake that wasn't started or has no photo; the photo (uploaded through `/api/cake-kitchen/photo`) is stored in `orders.prepared_photo`, and may also be added to `cake_album` with a category and minimum order. The order becomes `ready`.
+- **Settlement:** `POST /api/cake-orders/:id/settle` (biller) takes the final weight and add-ons used and nothing else; the booked rate per kg is kept, new add-ons use today's price and per-kg add-ons follow the final weight (R20–R22). It sets `cake_settled_at`. A balance goes to the cashier, who collects it and the tax invoice is made; an advance that covers the bill finishes the order; an excess shows on the cashier's *Money to give back* list (R23, R24, R27).
 - **Dispatch:** `GET /api/dispatch` (permission `dispatch`) lists ready delivery orders with address, recipient and balance; `POST /api/dispatch/:id/delivered` takes the balance and fulfils the order (shared `fulfilOrder()`).
-- **Roles:** new roles `kitchen` (permission `kitchen`) and `dispatcher` (permission `dispatch`); admins and managers also hold both. A user without `sell` or `wholesale` is refused every general read (orders, customers, products…) except sign-in, settings, outlets and the business day.
+- **Roles:** `kitchen` (the icing team, permission `kitchen`) and `dispatcher` (permission `dispatch`); admins and managers also hold both. A user without `sell` or `wholesale` is refused every general read (orders, customers, products…) except sign-in, settings, outlets and the business day.
 
 ## 4.22 Invoice numbers, KOTs and dine-in tables
 
 - **Invoice numbers:** `issueInvoice(id)` runs when an order becomes `fulfilled` (in `createOrder()` for walk-in sales and in `fulfilOrder()`). It sets `orders.invoice_no` = `FY/CODE/MM/NNNN` (FY from April, CODE = the outlet's `code` in capitals, else `O<id>`), with `invoice_month` (`YYYY-MM`) and `invoice_seq`; a unique index on `(outlet_id, invoice_month, invoice_seq)` keeps the series gap-free per outlet and month. Older bills keep no number and show their order id. Order search also matches the end of the bill number.
 - **Counters:** `kitchen_counters` (name, `categories` JSON list, active, sort). `/api/kitchen-counters`: GET for till staff, writes for managers; a category may belong to one active counter.
-- **KOTs:** `makeKots()` groups lines by their product's category into counters and writes one `kots` row per counter: `kot_no` from `MAX + 1` for the outlet's current business date (so it restarts every business day), `kind` new | cancel, `items` JSON (name, qty, note, details; no prices), and the order or table it came from. Walk-in sales make them inside `createOrder()`; `loadOrder()` returns `o.kots`. `order_items.note` holds a kitchen note per line.
-- **Tables:** `tabs` (outlet, label, status open | billed | void) and `tab_items` (the lines, `round`, `void`). `POST /api/tabs` opens one (one open table per label per outlet); `POST /api/tabs/:id/items` adds a round and returns its KOTs; `.../items/:item/void` and `/api/tabs/:id/void` need a manager's PIN once items are on the table and return CANCEL KOTs; `POST /api/tabs/:id/bill` calls `createOrder()` with the `tab` option (no new KOTs), stores `orders.tab_id` and `table_label`, links the table's KOTs to the order and closes the table. Opening, adding and billing need an open business day.
+- **KOTs:** `makeKots()` groups lines by their product's category into counters and writes one `kots` row per counter: `kot_no` from `MAX + 1` for the outlet's current business date (so it restarts every business day), `kind` new | cancel, `items` JSON (name, qty, note, details; no prices), and the order or table it came from. They are made only when the cashier converts the estimate (inside `createOrder()`), never for an estimate; `loadOrder()` returns `o.kots`. `order_items.note` holds a kitchen note per line. A section may have its own network printer; a failed print is kept in `kots.print_error`.
+- **Live kitchen (R79):** `GET /api/kots` lists the outlet's KOTs; `POST /api/kots/:id/accept` (permission `kot`) moves New → Accepted, and `POST /api/kots/:id/done` moves Accepted → Finished, or marks a cancel KOT seen. A KOT must be accepted before it is finished, and there is no undo. Other till staff see the screen without buttons.
+- **Tables:** `tabs` (outlet, label, status open | billed | void) and `tab_items` (the lines, `round`, `void`). `POST /api/tabs` opens one (one open table per label per outlet); `POST /api/tabs/:id/items` adds a round and returns its KOTs; `.../items/:item/void` and `/api/tabs/:id/void` need a supervisor's PIN once items are on the table and return CANCEL KOTs; `POST /api/tabs/:id/bill` calls `createOrder()` with the `tab` option (no new KOTs), stores `orders.tab_id` and `table_label`, links the table's KOTs to the order and closes the table. Opening, adding and billing need an open business day.
 - **Printing:** the till prints the bill and the KOTs in one print job, each on its own page (`.page`), when `kot_auto_print` is on.
 - **Bill layout:** the thermal bill shows `legal_name`, `fssai` and GSTIN in the header; bill number, date-time, source, pay mode, take-away or table; item rows; CGST/SGST per rate; round-off; amount due; KOT numbers. Bills made with prices that include GST print pre-tax prices and add GST back. `POST /api/orders/:id/printed` counts prints (`orders.bill_prints`); later prints say *Duplicate Copy*.
 - **Short codes:** `products.code` (unique). On start-up, products without one get the next number from 100 in category and name order; new products get MAX+1 unless a code is typed. The till's search matches codes when the text is all digits, and Enter on an exact code adds the item.
@@ -314,13 +349,60 @@ Roles stack. Each user signs in with a personal 4–8 digit PIN. Sessions last 1
 
 Orders carry `pax`, `served_by`, `counter`, `tip`, `tip_method`, `waived`, `platform`, `platform_order_no` and `platform_commission`; lines carry `nc` and `nc_reason` and `returned_qty`. A **sales return** is a separate order with status `return` pointing at the original, numbered as a credit note. `order_audit` logs reprints, cancels, payment changes, payments after print, items off after KOT, table cancels, waive-offs and returns. Products gain `item_group`, `brand`, `tags`, `commission_pct` and `commission_amt`; customers gain `locality` and `wallet_balance`. New tables: expenses, feedback, gift cards and their transactions, wallet transactions, KOT done times.
 
-## 4.24 Inventory
+## 4.24 Stores and purchasing (inventory)
 
-`materials` (raw / semi-finished, unit, category, reorder level, average cost), `material_stock` per outlet, `material_moves` (every movement with type and value), `recipes` / `recipe_items` (for an item or a semi-finished material), `suppliers`, `supplier_payments`, purchase bills and returns, purchase orders with `po_items` (maker-checker approval), and `material_transfers` / `transfer_items` between outlets. A sale deducts its recipes; average cost updates on each purchase.
+- **Tables:** `materials` (brand and item name, category, stock unit, purchase unit and conversion, approved supplier 1 and 2, minimum and danger levels, average cost), `material_stock` per outlet, `material_moves` (every movement with type and value), `recipes` / `recipe_items`, `suppliers` (owner-confirmed, daily supplier flag), `purchases` / `purchase_items`, `supplier_payments`, `purchase_orders` / `po_items`, `material_indents` / `material_indent_items`, `material_transfers` / `transfer_items`, and `stock_audits` / `stock_audit_items`. A sale deducts its recipes; average cost updates on each purchase and is never typed (R61).
+- **Approval (R51, R62, R63):** the setting `po_approval_limit` (₹500 to start, owner only) is checked against the supplier's total for the day including GST and cartage. Up to it a PO approves itself; above it, or for a new or unapproved supplier, only the owner (`po_approve`) approves or rejects. `po_required` makes a PO compulsory for approved suppliers.
+- **Receiving (R64):** goods are never refused. An approved supplier's goods without a PO are saved as *Urgent, no PO* with a reason and name, and can't be paid until the owner reviews the bill (`POST /api/inv/purchases/:id/review`); other exceptions go on the review list without holding payment.
+- **Excel (R65):** `/api/inv/materials/template.xlsx`, `/export.xlsx`, and `import/preview` then `import/confirm`; nothing saves until the file has no errors, and existing stock and average price never change.
+- **Month-end audit (R66):** blind counts per location, locked on submit, reasons above `audit_reason_above`, owner approval that corrects stock and locks the month against backdated bills.
+- **Separation (R68):** the purchase manager doesn't receive the bake list, finished goods or recipe costing; the owner views but changes only the purchasing decisions (R57).
 
 ## 4.25 Online platforms, wallet, gift cards, offers, e-invoice
 
-Platforms and commission % are settings; platform orders are entered by staff and paid with method `online`. Wallet and gift-card payments are checked against the balance in the same transaction as the sale. Offers can be automatic and buy-get; the server works out the best offer for the cart (`/offers/check`) and again at checkout. E-invoice builds NIC schema 1.1 JSON; the IRN, acknowledgement and signed QR are stored by hand, and the receipt draws the QR as SVG.
+Platforms and commission % are settings; platform orders are entered by staff and paid with method `online`. Wallet and gift-card payments are checked against the balance in the same transaction as the sale. Offers can be automatic and buy-get; the server works out the best offer for the cart (`/offers/check`) and again at checkout. E-invoice builds NIC schema 1.1 JSON; the IRN, acknowledgement and signed QR are stored by hand, and the receipt draws the QR as SVG. Pax, waiter, tip and platform details are recorded only when the `feature_bill_extras` setting is on (off by default, R81).
+
+## 4.26 Estimates, held bills and the cashier
+
+- **Estimate (R3):** `POST /api/orders` from a user without `bill.collect` doesn't create an order. It runs `createOrder()` inside a transaction that is rolled back, to price the bill exactly as the invoice will read, and stores the result in `estimates` (`estimate_no` from 1 per outlet and business day, `kind` normal | due | comp, frozen `body` and `preview`, reserved `stock`, `taken_by`, `approved_by`). Status moves `open` → `converted` | `returned` | `voided`.
+- **Cashier (R35, R36):** `POST /api/estimates/:id/convert` runs `createOrder()` for real with the payments (or the acceptance for due and complimentary bills), issues the invoice number, makes the KOTs and moves stock, and sets `orders.estimate_id` and `accepted_by`. `.../return` (with a reason) puts it back in `held_carts` under the same number (`from_estimate_id`); `.../void` (with a reason) releases the stock. Neither needs a PIN. A changed menu price sends an estimate back to the biller.
+- **Held bills (R4–R6):** `held_carts` per outlet (`/api/held-carts`, resume, delete with a reason). Holding gives no number, takes no money and doesn't touch stock.
+- **Day close:** `POST /api/day/eod/prepare` refuses while held bills, open estimates or unsettled cashier balances exist (R6, R35). `POST /api/day/eod/approve` needs the PIN of someone with `oversee` (finance or the owner), and with maker-checker a different person from the preparer.
+- **Rush-hour cashiers (R38):** `GET /api/rush-cashiers` and `POST /api/rush-cashiers/:id` (permission `finance`) add or remove the cashier role on a biller, each change written to `staff_audit`.
+- **My business (R84):** the biller's home tile counts bills and orders they took, at the total including GST and delivery, today and this month: estimates once converted, cake orders once the advance is paid and at their final value after settlement, without complimentary and cancelled bills, and returns against the original biller.
+
+## 4.27 Production module
+
+- **Bake list (R85):** `GET /api/production` for a date returns one column per shop with a sent indent (drafts don't count), wholesale and standing orders, and the total; it names shops that haven't indented. Shops' pre-orders aren't added on top. A bakery with no central kitchen keeps its own pre-orders on the list. Custom cakes, customer details and deco tickets are left out.
+- **Sponges (R86):** each paid cake order adds one sponge per flavour row and weight, eggless apart, with total kg; no names or messages. It prints with the bake list.
+- **Finished goods (R55, R58):** baked stock into the kitchen, shop indents by dispatch slot, dispatch of the real quantities (`transfer_out`), stock sent unasked, and receipt and count by the shop's supervisor (`transfer_in`), with differences kept.
+- **Material indents (R53, R54):** `material_indents` / `material_indent_items` from the production manager, filled by the purchase manager as transfers.
+- **Owner view (R57):** `back_view` lets the owner and finance read every production screen; writes need `production`, `purchase` or `materials`.
+
+## 4.28 Variations, add-ons and the menu upload
+
+- `product_variations` and `product_addons` (name, price, sort; up to 4 and 5 per item). An item with variations has no base price, isn't stock-tracked or sold by weight, and can't be in a bundle. `products.food_type` is Veg, Non-veg or Eggless (R78).
+- The server prices each line from the menu, never from the browser: the variation's full price plus add-ons, GST following the item. Lines read *Item (Variation)* with *+ Add-on* below. A table keeps the price the kitchen was sent.
+- Variations are on the till only for now (T21): not in the online shop, wholesale, bundles or indents.
+- **Upload:** `POST /api/products/upload/preview` then `/confirm`. One row per item keyed by the serial number (the short code); one bad row stops the file; nothing is deleted and stock never changes. The format and current menu download as Excel.
+
+## 4.29 Features per bakery and tables on every screen
+
+- **Features (R60, R81):** settings `feature_tables`, `feature_bundles`, `feature_timeclock` (on unless set to 0) and `feature_bill_extras` (off unless set to 1). The first three hide their screens and the API refuses their routes (`FEATURE_ROUTES`); with bill extras off, pax, waiter, tip and platform are not recorded on a sale.
+- **Tables (R76):** `public/tables.js` enhances every data table automatically: ten rows per page with *Showing 11–20 of 50* and page numbers, a filter per column heading, sorting by heading (numbers, dates and names each sorted correctly, blanks last), and **Print**, **Export PDF** (the browser's print window) and **Export CSV** taking every row the filters allow. Totals rows stay and hide while filtering; *Select all* ticks only rows the filters allow. Printed documents and entry tables opt out.
+
+## 4.30 Finance workspace
+
+- `/finance` (`public/finance.html`, `server/finance-workspace.js`) runs on the same Express server and SQLite database, with its own tables (`finance_departments`, `finance_sessions`, `finance_attempts`, `finance_audit` and the registers) created by its own module, so they are not in Appendix A.
+- **Sign-in (R87):** department PINs (Owner, Finance, Purchase, one per outlet cashier), hashed, server-managed sessions per department in HttpOnly cookies, throttled attempts, same-origin checks on writes. Each browser tab keeps its own department.
+- **Registers:** vendor masters, purchase bills (maturity = bill date + credit days), supplier payments (oldest maturity first, excess as an advance, R106), employees, salary dues and running employee balances (R110), expenses with subcategories (R91), other receipts, cash and bank balances, budgets with owner approval (R90–R95), month openings (R103, R108), and cashier daily collections and petty cash that wait for finance to accept (R104, R111).
+- **Free cash (R87):** actual cash and bank less, per supplier, the greater of matured unpaid bills and the amount above the acceptable credit limit. It is not a P&L.
+- **Uploads (R113):** Excel/CSV bulk upload of purchase bills, supplier payments, salary payments and expense bills: up to 500 rows / 2 MB, preview with Ready / Blocked / Review, then an atomic import of Ready rows after a backup.
+- **Owner only (R107):** activity trail, history & archive, month-end snapshot and department access.
+
+## 4.31 Several sites (planned, R69–R75, R112)
+
+Approved but not built (`docs/multi-site-sync-plan.md`). Each outlet and production unit will run this same app on its own computer with SQLite and keep billing without internet, sending its work to one cloud copy per bakery. The cloud side may use hosted PostgreSQL; nothing at a site will. Wallet, gift card, credit and loyalty will need the internet, and menu and price changes will be made at head office only.
 
 # 5. Data design
 
@@ -352,7 +434,7 @@ Schema changes are applied automatically at start: new tables use `CREATE TABLE 
 | 400 | | Invalid input |
 | 401 | `AUTH` | Not signed in or session expired |
 | 401 / 403 | `DEVICE` | This device is not trusted for staff sign-in |
-| 403 | `FORBIDDEN` | The role or right does not allow this; another person's manager PIN can approve once |
+| 403 | `FORBIDDEN` | The role or right does not allow this; another person's supervisor or manager PIN can approve once |
 | 403 | `NO_BILLING` | An admin without the Biller role tried to bill; no override |
 | 403 | `CLOCK_ONLY` | User has no roles and can only use the time clock |
 | 409 | `RULES` | Order rules broken; details listed; manager override possible |
@@ -393,7 +475,7 @@ The full list of endpoints, read from the code, is in Appendix B.
 | Data loss | Transactions, WAL, nightly verified backups, an offsite copy and a tested restore |
 | Forged payment confirmations | Razorpay redirects and webhooks are accepted only with a valid signature; the amount comes from the server's own request |
 | Secrets | The SMTP password, Razorpay secrets and WhatsApp token are never sent back to the browser; device and setup codes are stored only as hashes |
-| Unchecked closing of the day | End of Day approval needs a manager's PIN and, with maker-checker on, a different person; every step is in `day_events` |
+| Unchecked closing of the day | End of Day approval needs the finance manager's or owner's PIN and, with maker-checker on, a different person; every step is in `day_events` |
 
 Personal data held: customer names, phone numbers, email addresses, delivery addresses, birthdays, GSTINs, WhatsApp consent and order history; staff names and working hours. Card data is never stored: online payments are taken on Razorpay's pages, and UPI payments go directly from the customer's app to the bakery. Phone numbers are shared with Meta only for customers who opted in to WhatsApp messages.
 
@@ -409,7 +491,9 @@ Personal data held: customer names, phone numbers, email addresses, delivery add
 
 # 9. Constraints and known limitations
 
-- **One server per bakery business.** SQLite supports one running instance. Several outlets share that server, so outlets away from it need the internet to reach it (normally a cloud server).
+- **One server per bakery business, for now.** SQLite supports one running instance. Several outlets share that server, so outlets away from it need the internet to reach it. Site servers with a cloud copy are planned (section 4.31) but not built.
+- **Variations are till-only** (T21): not yet in the online shop, wholesale, bundles or indents, and recipes don't differ by variation.
+- **Labels** are not built; decided per client (R56).
 - **Payments to the bakery's own UPI ID** are confirmed by staff with *Mark paid*; only Razorpay payments are confirmed automatically.
 - **Integrations need the client's accounts.** Razorpay, WhatsApp (Meta Business, approved templates) and the Play Store listing are set up with the client's own accounts and tested live at go-live.
 - **Browser printing.** No direct printer, cash-drawer or barcode-scanner drivers; receipts use the browser's print dialog.
