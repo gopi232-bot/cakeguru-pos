@@ -9,6 +9,7 @@ const folder = mkdtempSync(join(tmpdir(), 'cg-till-'));
 process.env.DB_PATH = join(folder, 'till.sqlite');
 const { app } = await import('../server/index.js');
 const { db } = await import('../server/db.js');
+(await import('../scripts/sample-bakery.mjs')).loadSampleBakery();
 const round = v => Math.round(v * 100) / 100;
 
 test('Z report shows advances apart from sales and still counts their cash in the drawer', { timeout: 30000 }, async () => {

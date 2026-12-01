@@ -376,6 +376,22 @@ The owner can look at the production side but can't change it, apart from owner 
 
 Finance also has a separate **finance workspace** (`/finance`) for supplier bills and payments, salaries, expenses, budgets and the outlets' daily collections. It is described in the Administrator Guide.
 
+## 10.1 Head office on the BakeWise cloud
+
+When the bakery's outlets are linked to the BakeWise cloud, the owner and head office can see every outlet from a phone or any computer, at the address BakeWise gives you followed by `/cloud`. You see your own bakery only.
+
+**First time, or after a new code:**
+
+1. Open `/cloud` and press **First time or new code**.
+2. Enter your email or mobile number, the **setup code** you were given, and a new password of 8 or more characters (twice).
+3. Press **Set password & continue**. Next time, just sign in with your email or mobile and password.
+
+**Figures** shows, for the day you pick: sales, money taken, bills and refunds for the whole bakery, then the same by outlet. **Sites** shows when each outlet last reported and how many entries it still has waiting. Figures are only as new as each outlet's last report: an outlet without internet keeps billing and catches up later. A ⚠️ means an outlet has not reported for more than 15 minutes. The page refreshes itself every minute.
+
+**My password** changes your password. **Sign out** is at the top right. The owner also has **Logins**, to add head-office staff and give new codes (see the Administrator Guide), and **Invoices**, which lists BakeWise's invoices to your bakery with their amount, due date and whether they are paid; **Print** opens one to print or save as PDF.
+
+Forgot your password? Ask your bakery's owner (or BakeWise, for the owner) for a new setup code. Never share a code or password, and never send a code by message or photo.
+
 # 11. Reports (dashboard)
 
 Open **Reports**. The list is grouped (Sales, Items, Tax, Customers & dues, Control, Staff & kitchen, Stock, Inventory, Online, Cash, Kitchen) and the **Find a report** box filters it. Choose a report and a period, and whether dates mean when the order was **placed**, **handed over** or **paid**.
@@ -389,6 +405,7 @@ Open **Reports**. The list is grouped (Sales, Items, Tax, Customers & dues, Cont
 | Control | Cancelled bills, Items cancelled after KOT, Reprinted bills, Estimates not billed, Settlement, NC items, Cash drawer |
 | Staff & kitchen | Staff sales, Cake kitchen times, KOT process time, Delivery sheet |
 | Stock, Inventory | Wastage, Stock movements, Expiry, and the raw-material reports |
+| Online & wallet | Online orders, Platform summary, Customer wallet, Gift cards, **WhatsApp messages** (sent per outlet each month, against the 1,000 a month included in the plan) |
 
 Most sales reports filter by bill status, order type, payment, a time window and one or more outlets. Each table has **Columns**, **Sub-totals by** and **Show minimum, maximum and average**. Every report can be printed, saved as PDF, or downloaded as **Excel** or **CSV**, and saved with a schedule to arrive in the **Report inbox** (and by email, if set up).
 

@@ -1,11 +1,13 @@
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { PEOPLE, OUTLETS, addRecord, reviewRecord } from '../public/finance-prototype-model.js';
-import { applyMaster, emptyWorkspace, configureWorkspace } from '../public/finance-workspace-model.js';
+import { applyMaster, emptyWorkspace, configureWorkspace, setStartMonth } from '../public/finance-workspace-model.js';
 import { previewSalaryUpload, commitSalaryUpload, salaryTemplate } from './finance-salary-upload.js';
 import { initializeMonthly, monthlyRecord, ownerSnapshot } from '../public/finance-monthly-model.js';
 import { monthOpeningPreview, applyMonthOpening } from './finance-month-opening.js';
 import { assertOpenTransactionDate } from '../public/finance-balance-adjustments.js';
+import { COLLECTION_MODES } from '../public/finance-collection-format.js';
 import { backupNow } from './backup.js';
+import {previewBulkUpload,commitBulkUpload} from './finance-bulk-upload.js';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const cookieName = 'bw_finance_session';
@@ -20,15 +22,28 @@ export function initializeWorkspace(db, initial = emptyWorkspace()) {
     CREATE TABLE IF NOT EXISTS finance_attempts (identity TEXT PRIMARY KEY, failures INTEGER NOT NULL, blocked_until INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS finance_audit (id INTEGER PRIMARY KEY, at TEXT NOT NULL, department TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);`);
   db.prepare('INSERT OR IGNORE INTO finance_workspace VALUES(1,0,?)').run(JSON.stringify(initializeMonthly(configureWorkspace(initial))));
-  const old=db.prepare('SELECT body FROM finance_workspace WHERE id=1').get().body;
-  const configured=JSON.stringify(initializeMonthly(configureWorkspace(JSON.parse(old))));
-  if (old!==configured) db.prepare('UPDATE finance_workspace SET revision=revision+1,body=? WHERE id=1').run(configured);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const old=db.prepare('SELECT body FROM finance_workspace WHERE id=1').get().body;
+    const state=initializeMonthly(configureWorkspace(JSON.parse(old)));
+    const configured=JSON.stringify(state);
+    if (old!==configured) db.prepare('UPDATE finance_workspace SET revision=revision+1,body=? WHERE id=1').run(configured);
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
 }
 export function workspaceFor(state, person) {
   const result = structuredClone(state);
+  result.bulkUploads=(result.bulkUploads||[]).filter(batch=>person.role==='owner'||batch.department===person.id);
+  result.cashierSubmissions = (result.cashierSubmissions || []).filter(row =>
+    ['owner','finance'].includes(person.role) || person.role === 'cashier' && row.department === person.id)
+    .map(({input, ...entry}) => entry);
   if (person.role !== 'owner') {
     result.monthOpenings = (result.monthOpenings || []).filter(row => row.active !== false).map(opening => ({
       id:opening.id, month:opening.month, date:opening.date, active:true,
+      sections:opening.sections && Object.fromEntries(Object.keys(opening.sections).map(section=>[section,true])),
       rows:opening.rows.filter(row => person.role === 'finance' || person.role === 'purchase' && row.kind === 'vendor')
         .map(({ kind, key, delta, dueDate, outlet }) => ({ kind, key, delta, dueDate, outlet })),
     }));
@@ -37,7 +52,7 @@ export function workspaceFor(state, person) {
     delete result.dayBooks;
     delete result.salesReconciliations;
   }
-  if(!['owner','finance'].includes(person.role))result.monthReports=[];
+  if(person.role!=='owner')result.monthReports=[];
   if(!['owner','finance'].includes(person.role)){result.commitmentPlans=[];result.commitmentRetirements=[];result.budgetMaintenance=[];}
   if(person.role==='purchase') {
     result.expenseSubcategories=[];
@@ -59,8 +74,56 @@ export function workspaceFor(state, person) {
     result.expenses = result.expenses.filter(r => r.outlet === person.outlet && r.mode === 'Cash');
     result.budgets = {};
   }
-  if (!['owner', 'finance'].includes(person.role)) result.activity = result.activity.filter(r => r.by === person.name);
+  if (person.role !== 'owner') result.activity = [];
   return result;
+}
+
+function postCashierEntry(state, cashier, kind, input) {
+  if (kind === 'sale') return addRecord(state, cashier, kind, input);
+  const bill = kind === 'expense' ? {...input, paidNow:input.amount, dueDate:input.date, mode:'Cash'} : input;
+  monthlyRecord(state, cashier, 'expenseBill', bill);
+  return state.expenses.at(-1);
+}
+
+function submitCashierEntry(state, cashier, kind, input) {
+  const submissions = state.cashierSubmissions ||= [];
+  if (kind === 'sale' && submissions.some(row => row.kind === 'sale' && row.status === 'Pending' && row.outlet === cashier.outlet && row.date === input.date)) {
+    throw error(409, 'A collection is already awaiting Finance review for this outlet and date.');
+  }
+  const trial = structuredClone(state);
+  const record = postCashierEntry(trial, cashier, kind, input);
+  const entry = {id:record.id, kind, date:record.date, outlet:record.outlet, department:cashier.id,
+    input, record, status:'Pending', submittedAt:new Date().toISOString()};
+  submissions.push(entry);
+  state.activity.unshift({date:entry.date, by:cashier.name, action:'Submitted for Finance review', detail:entry.outlet});
+  return entry.id;
+}
+
+function decideCashierEntry(state, finance, input) {
+  const entries = state.cashierSubmissions || [];
+  const entry = entries.find(row => row.id === input.id);
+  if (!entry || entry.status !== 'Pending') throw error(409, 'This submission is no longer awaiting review.');
+  if (!['Accepted','Rejected'].includes(input.decision)) throw error(400, 'Choose Accept or Reject.');
+  const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+  if (input.decision === 'Rejected' && (!reason || reason.length > 300)) throw error(400, 'Enter a rejection reason of up to 300 characters.');
+  if (input.decision === 'Accepted') {
+    assertOpenTransactionDate(state, entry.date);
+    if (entry.kind === 'sale' && entries.some(row => row.kind !== 'sale' && row.status === 'Pending' && row.outlet === entry.outlet && row.date === entry.date)) {
+      throw error(400, 'Review the petty cash submissions for this outlet and date first.');
+    }
+    const record = postCashierEntry(state, {...PEOPLE[entry.department], id:entry.department}, entry.kind, entry.input);
+    if (entry.kind === 'sale') record.status = 'Reviewed';
+    entry.recordId = record.id;
+  }
+  Object.assign(entry, {status:input.decision, reason:input.decision === 'Rejected' ? reason : '',
+    decidedBy:finance.name, decidedAt:new Date().toISOString()});
+  state.activity.unshift({date:entry.date, by:finance.name, action:`${entry.status} cashier submission`,
+    detail:[entry.outlet, entry.kind === 'sale' ? 'Daily collection' : 'Petty cash', entry.reason].filter(Boolean).join(' · ')});
+}
+// R125: finance screens carry the bakery's own name from Settings. A finance-only trial database may have none.
+function bakeryName(db) {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").get()) return '';
+  return String(db.prepare("SELECT value FROM settings WHERE key='bakery_name'").get()?.value || '').trim();
 }
 export function registerFinanceWorkspace(app, db) {
   const base = '/api/finance-workspace';
@@ -103,12 +166,18 @@ export function registerFinanceWorkspace(app, db) {
       } catch (e) { res.status(e.status || 400).json({ error: e.status === 500 ? 'Unable to save the record.' : e.message }); }
     });
   }
-  route('get', '/info', (req, res) => res.json({ setupRequired: !db.prepare("SELECT 1 FROM finance_departments WHERE id='owner'").get(), departments: Object.entries(PEOPLE).map(([id, p]) => ({ id, label: p.label, enabled: !!db.prepare('SELECT 1 FROM finance_departments WHERE id=?').get(id) })) }), true);
+  route('get', '/info', (req, res) => res.json({ setupRequired: !db.prepare("SELECT 1 FROM finance_departments WHERE id='owner'").get(), startMonth: JSON.parse(stateRow().body).startDate.slice(0,7), bakeryName: bakeryName(db), departments: Object.entries(PEOPLE).map(([id, p]) => ({ id, label: p.label, enabled: !!db.prepare('SELECT 1 FROM finance_departments WHERE id=?').get(id) })) }), true);
   route('post', '/setup', (req, res) => {
     const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['x-forwarded-for'] && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.get('host') || '');
     if (!local) throw error(403, 'The first owner PIN must be set on the server computer using localhost.');
     if (db.prepare("SELECT 1 FROM finance_departments WHERE id='owner'").get()) throw error(409, 'Owner sign-in has already been set up.');
     if (!validPin(req.body.pin)) throw error(400, 'Choose a PIN of 6 to 12 digits.');
+    // R123: the owner chooses the month the records start. It can only move while there are no records.
+    if (req.body.startMonth !== undefined) {
+      const state = JSON.parse(stateRow().body), before = state.startDate;
+      setStartMonth(state, req.body.startMonth);
+      if (state.startDate !== before) db.prepare('UPDATE finance_workspace SET revision=revision+1,body=? WHERE id=1').run(JSON.stringify(state));
+    }
     const salt = randomBytes(16).toString('hex');
     db.prepare('INSERT INTO finance_departments VALUES(?,?,?)').run('owner', salt, pinHash(req.body.pin, salt));
     audit('owner', 'Owner sign-in configured'); res.json({ ok: true });
@@ -134,7 +203,7 @@ export function registerFinanceWorkspace(app, db) {
   }, true);
   route('get', '/state', (req, res, person) => reply(res, person));
   route('get','/month-report',(req,res,person)=>{
-    if(!['owner','finance'].includes(person.role))throw error(403,'Owner and finance only.');
+    if(person.role!=='owner')throw error(403,'Only the Owner can view month-end snapshots.');
     const state=JSON.parse(stateRow().body);
     if(req.query.id){const saved=(state.monthReports||[]).find(r=>r.id===req.query.id);if(!saved)throw error(404,'Snapshot not found.');return res.json(saved);}
     res.json({month:req.query.month,report:ownerSnapshot(state,String(req.query.month||''))});
@@ -179,7 +248,7 @@ export function registerFinanceWorkspace(app, db) {
       const state = JSON.parse(saved.body);
       const opening = applyMonthOpening(state,person,req.body);
       db.prepare('UPDATE finance_workspace SET revision=revision+1,body=? WHERE id=1').run(JSON.stringify(state));
-      audit(person.id,'Confirmed month opening balances',JSON.stringify({id:opening.id,month:opening.month,reason:opening.reason}));
+      audit(person.id,'Confirmed month opening balances',JSON.stringify({id:opening.id,month:opening.month,section:req.body.section || 'all',reason:opening.reason}));
       db.exec('COMMIT');
     } catch(e) { db.exec('ROLLBACK'); throw e; }
     reply(res,person);
@@ -192,7 +261,7 @@ export function registerFinanceWorkspace(app, db) {
   });
   route('post','/salary-upload',(req,res,person)=>{
     if (person.role!=='finance') throw error(403,'Only finance can upload salary dues.');
-    assertOpenTransactionDate(JSON.parse(stateRow().body),`${req.body.month}-01`);
+    assertOpenTransactionDate(JSON.parse(stateRow().body),`${req.body.month}-01`,'salary');
     if (!req.body.confirm) {
       const saved=stateRow(), preview=previewSalaryUpload(JSON.parse(saved.body),person,req.body);
       return res.json({...preview,revision:saved.revision});
@@ -208,32 +277,61 @@ export function registerFinanceWorkspace(app, db) {
     } catch (e) { db.exec('ROLLBACK');throw e; }
     reply(res,person);
   });
+  route('post','/bulk-upload',(req,res,person)=>{
+    if(!['finance','purchase'].includes(person.role))throw error(403,'Finance and Purchase only.');
+    const saved=stateRow();
+    const preview=previewBulkUpload(JSON.parse(saved.body),person,req.body);
+    if(!req.body.confirm)return res.json({...preview,rows:preview.rows.map(({input,...row})=>row),revision:saved.revision});
+    if(req.body.revision!==saved.revision||req.body.previewHash!==preview.hash)throw error(409,'Records or file changed. Preview again before importing.');
+    if(!preview.rows.some(r=>r.status==='Ready'))throw error(400,'No ready rows to import.');
+    if(db.prepare('PRAGMA database_list').all().some(row=>row.name==='main'&&row.file))backupNow(db,{backup_keep:30},'manual');
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const current=stateRow();
+      if(current.revision!==saved.revision)throw error(409,'Records changed. Preview again.');
+      const state=JSON.parse(current.body),receipt=commitBulkUpload(state,person,req.body);
+      db.prepare('UPDATE finance_workspace SET revision=revision+1,body=? WHERE id=1').run(JSON.stringify(state));
+      audit(person.id,'Bulk upload',JSON.stringify({id:receipt.id,filename:receipt.filename,hash:receipt.hash,added:receipt.rows.length,skipped:receipt.skipped.length}));
+      db.exec('COMMIT');
+      const row=stateRow();res.json({person,revision:row.revision,state:workspaceFor(JSON.parse(row.body),person),receipt});
+    }catch(e){db.exec('ROLLBACK');throw e;}
+  });
   route('post', '/records', (req, res, person) => {
     const { kind, input, revision } = req.body;
-    const rights = { budgetRemoveRequest:['finance','purchase'], confirmCreditTerms:['purchase'], vendor:['purchase'], employee:['finance'], cashBalance:['finance'], receipt:['finance'], confirmOpenings:['finance'], reviewPurchase:['owner'], reviewSale:['owner'], sale:['cashier'], purchase:['purchase'], payment:['finance','purchase'], expense:['finance','cashier'], salary:['finance'], salaryPayment:['finance'], budgetRequest:['finance','purchase'],budgetDecision:['owner'],expenseBill:['finance','cashier'],expensePayment:['finance'],finalReport:['owner'],expenseSubcategory:['finance'] };
+    const rights = { cashierDecision:['finance'], budgetRemoveRequest:['finance','purchase'], confirmCreditTerms:['purchase'], vendor:['purchase'], employee:['finance'], cashBalance:['finance'], receipt:['finance'], confirmOpenings:['finance'], reviewPurchase:['owner'], reviewSale:['owner'], sale:['cashier'], purchase:['purchase'], payment:['finance','purchase'], expense:['finance','cashier'], salary:['finance'], salaryPayment:['finance'], budgetRequest:['finance','purchase'],budgetDecision:['owner'],expenseBill:['finance','cashier'],expensePayment:['finance'],finalReport:['owner'],expenseSubcategory:['finance'],salaryBudgetLine:['finance'] };
     if (!rights[kind]?.includes(person.role)) throw error(403, 'This task belongs to another department.');
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw error(400, 'Record fields are required.');
     if (JSON.stringify(input).length > 12000) throw error(400, 'Record is too large.');
     db.exec('BEGIN IMMEDIATE');
     try {
       const saved = stateRow();
-      if (revision !== saved.revision) throw error(409, 'Another team member saved a change. Refresh and submit again.');
+      // A collection only creates a new outlet/day entry. Check that key against
+      // current data under the write lock, regardless of unrelated workspace saves.
+      if (kind !== 'sale' && revision !== saved.revision) throw error(409, 'Another team member saved a change. Refresh and submit again.');
       const state = JSON.parse(saved.body);
       if (['sale','purchase','payment','expense','salary','salaryPayment','expenseBill','expensePayment','receipt','cashBalance'].includes(kind)) {
-        assertOpenTransactionDate(state, input.date || `${input.month}-01`);
+        const section = ['purchase','payment'].includes(kind) ? 'vendor' : ['salary','salaryPayment'].includes(kind) ? 'salary' : undefined;
+        assertOpenTransactionDate(state, input.date || `${input.month}-01`, section);
       }
       // Accept only expected scalar fields. Neither roles, authors nor review state come from the client.
-      const allowed = ['date','outlet','sales','cash','upi','card','platforms','due','complimentary','advance','refund','opening','banked','counted','vendor','invoice','category','description','amount','dueDate','mode','reference','name','department','employee','employeeId','designation','code','basic','gross','net','budget','creditLimit','creditDays','openingDate','openingDueDate','openingConfirmed','id','month','openingCash','openingBank','actualCash','actualBank','asOf','reserve','contact','phone','scope','key','decision','paidNow','parent','subcategory','budgetLine','reason'];
+      const allowed = ['date','outlet','sales','cash','upi','card','platforms','due','complimentary','advance','refund','opening','banked','counted','vendor','invoice','category','description','amount','dueDate','mode','reference','name','department','employee','employeeId','designation','code','basic','gross','net','budget','creditLimit','creditDays','openingDate','openingDueDate','openingConfirmed','id','month','openingCash','openingBank','actualCash','actualBank','asOf','reserve','contact','phone','scope','key','decision','paidNow','parent','subcategory','budgetLine','reason','payOnPurchase'];
       const clean = Object.fromEntries(Object.entries(input).filter(([k,v]) => allowed.includes(k) && ['string','number','boolean'].includes(typeof v)));
-      if(kind==='expense')monthlyRecord(state,person,'expenseBill',{...clean,paidNow:clean.amount,dueDate:clean.date,mode:person.role==='cashier'?'Cash':clean.mode});
-      else if(['budgetRemoveRequest','budgetRequest','budgetDecision','expenseBill','expensePayment','finalReport','expenseSubcategory'].includes(kind))monthlyRecord(state,person,kind,clean);
+      if(kind==='sale')for(const key of ['collectionFormat',...COLLECTION_MODES.flatMap(([key])=>['pos'+key,'actual'+key])])if(['string','number'].includes(typeof input[key]))clean[key]=input[key];
+      let auditDetail = clean.id || clean.invoice || clean.reference || clean.name || clean.month || '';
+      if (kind === 'cashierDecision') {
+        decideCashierEntry(state, person, clean);
+        auditDetail = clean.id + ' · ' + clean.decision;
+      } else if (person.role === 'cashier' && ['sale','expenseBill','expense'].includes(kind)) {
+        auditDetail = submitCashierEntry(state, person, kind, clean);
+      } else if(kind==='expense')monthlyRecord(state,person,'expenseBill',{...clean,paidNow:clean.amount,dueDate:clean.date,mode:person.role==='cashier'?'Cash':clean.mode});
+      else if(['budgetRemoveRequest','budgetRequest','budgetDecision','expenseBill','expensePayment','finalReport','expenseSubcategory','salaryBudgetLine'].includes(kind))monthlyRecord(state,person,kind,clean);
       else if (kind === 'reviewPurchase' || kind === 'reviewSale') reviewRecord(state, person, kind === 'reviewPurchase' ? 'purchase' : 'sale', clean.id);
       else if(kind==='vendor') {clean.budget=state.vendors.find(v=>v.id===clean.id)?.budget||0;applyMaster(state,person,kind,clean);}
       else if (['vendor', 'employee', 'cashBalance', 'receipt', 'confirmOpenings', 'confirmCreditTerms'].includes(kind)) applyMaster(state, person, kind, clean);
       else if (['sale','purchase','payment','expense','salary','salaryPayment','budget'].includes(kind)) addRecord(state, person, kind, clean);
       else throw error(400, 'Unknown record type.');
       db.prepare('UPDATE finance_workspace SET revision=revision+1,body=? WHERE id=1').run(JSON.stringify(state));
-      audit(person.id, kind, String(clean.id || clean.invoice || clean.reference || clean.name || clean.month || '').slice(0,200));
+      audit(person.id, kind, String(auditDetail).slice(0,200));
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
     reply(res, person);

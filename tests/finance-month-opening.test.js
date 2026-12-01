@@ -8,7 +8,7 @@ import { monthOpeningPreview, applyMonthOpening } from '../server/finance-month-
 
 const today = '2026-11-07';
 function fixture() {
-  const state = initializeMonthly(emptyWorkspace());
+  const state = initializeMonthly(emptyWorkspace('2026-10-01'));
   state.vendors = [{ id:'v',name:'Vendor',opening:0,openingDate:'2026-10-01',openingConfirmed:true,
     outlet:'Central kitchen',creditDays:15,creditLimit:1000 }];
   state.purchases = [{ id:'bill',vendor:'v',date:'2026-10-01',dueDate:'2026-10-16',amount:1000,reviewed:true,outlet:'Central kitchen' }];
@@ -28,11 +28,10 @@ function input(state) {
 
 test('R103 opens November with dated corrections, preserves October and uses adjusted balances for payments',()=>{
   const state = fixture(), before = structuredClone(state), draft = input(state);
-  assert.deepEqual(draft.rows.map(row=>row.existing),[800,400,0,200]);
+  assert.deepEqual(draft.rows.map(row=>row.existing),[800,400,0]);
   draft.rows.find(row=>row.kind==='vendor').amount=500;
   draft.rows.find(row=>row.key==='s').amount=0;
   draft.rows.find(row=>row.employeeId==='new').amount=50;
-  draft.rows.find(row=>row.kind==='expense').amount=50;
   applyMonthOpening(state,PEOPLE.owner,draft,today);
   assert.equal(supplierBalance(state,state.vendors[0],'2026-10-31'),800);
   assert.equal(supplierBalance(state,state.vendors[0],'2026-11-01'),500);
@@ -40,7 +39,7 @@ test('R103 opens November with dated corrections, preserves October and uses adj
   assert.equal(salaryRemaining(state,state.payroll[0],'2026-10-31'),400);
   assert.equal(salaryRemaining(state,state.payroll[0],'2026-11-01'),0);
   assert.equal(ownerSnapshot(state,'2026-11',today).salaryOutstanding,50);
-  assert.equal(expenseOutstanding(state,'2026-11-01')[0].remaining,50);
+  assert.equal(expenseOutstanding(state,'2026-11-01')[0].remaining,200);
   assert.deepEqual(monthlyActual(state,'2026-10'),monthlyActual(before,'2026-10'));
   assert.equal(monthlyActual(state,'2026-11').Salaries,0);
   assert.equal(freeCash(state,'2026-11').outflow,0);
@@ -49,7 +48,7 @@ test('R103 opens November with dated corrections, preserves October and uses adj
   assert.throws(()=>applyMaster(state,PEOPLE.finance,'cashBalance',{month:'2026-11',asOf:'2026-11-07',
     openingCash:999,openingBank:200,actualCash:10,actualBank:20}),/Owner has confirmed/);
   assert.equal(state.payments.length,before.payments.length);
-  assert.throws(()=>addRecord(state,PEOPLE.finance,'salaryPayment',{date:'2026-11-02',employee:'s',amount:1,mode:'Cash'}),/remaining salary/);
+  assert.doesNotThrow(()=>addRecord(state,PEOPLE.finance,'salaryPayment',{date:'2026-11-02',employee:'s',amount:1,mode:'Cash'}));
   assert.throws(()=>assertOpenTransactionDate(state,'2026-10-31'),/closed/);
   assert.doesNotThrow(()=>assertOpenTransactionDate(state,'2026-11-01'));
 });
@@ -94,6 +93,52 @@ test('R103 refuses unauthorized, incomplete, stale shape and already paid reduct
   assert.deepEqual(state,original);
   state.salaryPayments.push({employee:'s',date:'2026-11-02',amount:200});
   draft.rows.find(row=>row.key==='s').amount=100;
-  assert.throws(()=>applyMonthOpening(state,PEOPLE.owner,draft,today),/below payments/);
-  assert.equal(state.monthOpenings,undefined);
+  assert.doesNotThrow(()=>applyMonthOpening(state,PEOPLE.owner,draft,today));
+  assert.equal(state.monthOpenings.length,1);
+});
+
+test('R103 removing expense opening fields preserves previously confirmed expense corrections on revision',()=>{
+  const state=fixture();
+  state.monthOpenings=[{id:'previous',month:'2026-11',date:'2026-11-01',active:true,openingCash:100,openingBank:200,
+    rows:[{kind:'expense',key:'rent',amount:50,delta:-150}],reason:'Earlier confirmed correction'}];
+  const draft=input(state);
+  assert.ok(draft.rows.every(row=>row.kind!=='expense'));
+  applyMonthOpening(state,PEOPLE.owner,draft,today);
+  assert.equal(state.monthOpenings[0].active,false);
+  assert.equal(expenseOutstanding(state,'2026-11-01')[0].remaining,50);
+  assert.equal(expenseOutstanding(state,'2026-10-31')[0].remaining,200);
+});
+
+test('R108 opening sections can be saved without the others and close the prior period only when complete',()=>{
+  const state=fixture();
+  state.cashBalances=[];
+  const draft=input(state);
+  const vendorRows=draft.rows.filter(row=>row.kind==='vendor');
+  vendorRows[0].amount=600;
+  const save=(section,rows=[],cash={})=>applyMonthOpening(state,PEOPLE.owner,{month:'2026-11',section,rows,reason:'Verified',confirm:true,...cash},today);
+  const vendor=save('vendor',vendorRows);
+  assert.deepEqual(Object.keys(vendor.sections),['vendor']);
+  assert.equal(monthOpeningPreview(state,'2026-11',today).confirmed,false);
+  assert.equal(supplierBalance(state,state.vendors[0],'2026-11-01'),600);
+  assert.equal(salaryRemaining(state,state.payroll[0],'2026-11-01'),400);
+  assert.deepEqual(state.cashBalances,[]);
+  assert.throws(()=>assertOpenTransactionDate(state,'2026-10-31','vendor'),/closed/);
+  assert.doesNotThrow(()=>assertOpenTransactionDate(state,'2026-10-31','salary'));
+  assert.doesNotThrow(()=>assertOpenTransactionDate(state,'2026-10-31'));
+  state.salaryPayments.push({employee:'s',date:'2026-10-30',amount:100});
+  const salaryRows=input(state).rows.filter(row=>row.kind==='salary');
+  assert.equal(salaryRows[0].existing,300);
+  salaryRows[0].amount=250;
+  save('salary',salaryRows);
+  assert.equal(salaryRemaining(state,state.payroll[0],'2026-11-01'),250);
+  assert.throws(()=>assertOpenTransactionDate(state,'2026-10-31','salary'),/closed/);
+  assert.doesNotThrow(()=>assertOpenTransactionDate(state,'2026-10-31'));
+  assert.equal(supplierBalance(state,state.vendors[0],'2026-11-01'),600);
+  assert.throws(()=>save('cash',[],{openingCash:'',openingBank:50}),/valid opening/);
+  save('cash',[],{openingCash:40,openingBank:50});
+  assert.equal(monthOpeningPreview(state,'2026-11',today).confirmed,true);
+  assert.equal(state.cashBalances[0].openingBank,50);
+  assert.throws(()=>assertOpenTransactionDate(state,'2026-10-31'),/closed/);
+  assert.equal(state.monthOpenings.filter(row=>row.active).length,1);
+  assert.equal(state.monthOpenings.length,3);
 });

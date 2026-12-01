@@ -6,7 +6,7 @@ import { PEOPLE, addRecord } from '../public/finance-prototype-model.js';
 import { previewSalaryUpload, commitSalaryUpload, salaryTemplate } from '../server/finance-salary-upload.js';
 
 function state() {
-  const s=emptyWorkspace();s.employees=[{id:'e1',code:'1001',name:'Test Employee',department:'Production',designation:'Assistant',outlet:'Central kitchen',basic:10000,gross:10000,net:10000}];return s;
+  const s=emptyWorkspace('2026-10-01');s.employees=[{id:'e1',code:'1001',name:'Test Employee',department:'Production',designation:'Assistant',outlet:'Central kitchen',basic:10000,gross:10000,net:10000}];return s;
 }
 function file(rows,format='xlsx') {
   const b=XLSX.utils.book_new();XLSX.utils.book_append_sheet(b,XLSX.utils.aoa_to_sheet(rows),'Salary');
@@ -40,8 +40,9 @@ test('R89 update calculated salary after part payment without changing payment o
   s.payroll.push({id:'later',employeeId:'e1',date:'2026-11-01',due:20000});
   commitSalaryUpload(s,PEOPLE.finance,file([header,[1001,'Test Employee',11000]]));
   assert.equal(s.payroll[0].id,id);assert.equal(s.payroll[0].due,11000);assert.equal(s.payroll[1].due,20000);assert.equal(s.salaryPayments[0].amount,5000);
-  assert.throws(()=>commitSalaryUpload(s,PEOPLE.finance,file([header,[1001,'Test Employee',4999]])),/Fix all/);
-  assert.equal(s.payroll[0].due,11000);
+  commitSalaryUpload(s,PEOPLE.finance,file([header,[1001,'Test Employee',4999]]));
+  assert.equal(s.payroll[0].due,4999);
+  assert.equal(s.salaryPayments[0].amount,5000);
 });
 test('R89 rejects invalid or duplicate rows atomically, wrong months and non-finance access',()=>{
   const s=state(),input=file([header,[1001,'Test Employee',10000],[1001,'Test Employee',9000],[9999,'Unknown',1000]]);

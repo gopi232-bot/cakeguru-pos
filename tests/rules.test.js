@@ -12,6 +12,7 @@ const folder = mkdtempSync(join(tmpdir(), 'cg-rules-'));
 process.env.DB_PATH = join(folder, 'rules.sqlite');
 const { app } = await import('../server/index.js');
 const { db } = await import('../server/db.js');
+(await import('../scripts/sample-bakery.mjs')).loadSampleBakery();
 
 const OWNER = '1234', MEERA = '2222', RAVI = '1111', KAVYA = '5555', NISHA = '6666', SUNIL = '8101', FARAH = '8102', PREM = '8103', PARVATI = '8104', MANI = '8105', BINA = '8106';
 const round = v => Math.round(v * 100) / 100;

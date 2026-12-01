@@ -17,7 +17,7 @@ function parseAmount(value) {
 export function previewSalaryUpload(state, person, input) {
   if (person.role!=='finance') fail('Only finance can upload salary dues.');
   const { month, filename, file }=input;
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month||'') || (state.startDate && `${month}-01`<state.startDate)) fail('Choose a salary month on or after October 2026.');
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month||'') || (state.startDate && `${month}-01`<state.startDate)) fail(`Choose a salary month on or after ${(state.startDate||'').slice(0,7)}.`);
   if (typeof filename!=='string' || filename.length>180 || !/\.(xlsx|xls|csv)$/i.test(filename)) fail('Choose an Excel .xlsx, .xls or CSV file.');
   if (typeof file!=='string' || file.length>5600000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(file)) fail('Upload a file no larger than 4 MB.');
   const filenameMonth=filename.match(/(?:salary|register|payroll).*?(20\d{2})[-_](0[1-9]|1[0-2])/i);
@@ -52,7 +52,6 @@ export function previewSalaryUpload(state, person, input) {
     if (columns.name>=0 && employee && normal(row[columns.name]) && normal(row[columns.name])!==normal(employee.name)) errors.push('Employee name does not match this code');
     if (columns.month>=0 && row[columns.month]!=='' && String(row[columns.month]).trim()!==month) errors.push('Salary month does not match selected month (use YYYY-MM)');
     const existing=employee&&state.payroll.find(p=>p.employeeId===employee.id&&p.date===`${month}-01`), paid=existing?totalPaid(state,existing.id):0;
-    if (due!==null && due<paid) errors.push(`Salary due cannot be below the amount already paid (${paid})`);
     result.push({row:i+1,code,name:employee?.name||String(row[columns.name]||''),employeeId:employee?.id||'',due,paid,previous:existing?.due??null,action:existing?(existing.due===due?'Unchanged':'Update'):'Add',errors});
   }
   if (!result.length) fail('No employee salary rows were found.');

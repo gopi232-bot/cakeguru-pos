@@ -1,6 +1,6 @@
 # Plan: running a bakery across many sites
 
-**Status: approved by the owner on 4 Nov 2026, with all six recommendations in Part 5. Nothing here is built.** The decisions are rules R69 to R75 in `docs/business-rules.md`, which win if this plan and the rules ever differ.
+**Status: approved by the owner on 4 Nov 2026, with all six recommendations in Part 5. Stage 1 ("Sales up") and the Stage 0 items it needs were built on 30 Nov 2026 and pass their test on temporary databases (see "Built so far" at the end). Nothing is in use at a shop yet, and no cloud account exists.** The decisions are rules R69 to R75 in `docs/business-rules.md`, which win if this plan and the rules ever differ.
 
 Parts 1 to 6 are for the owner. Part 7 is for the developer.
 
@@ -70,7 +70,7 @@ The dashboard shows when each site last reported, for example "Outlet B: last up
 
 | # | Decision | Approved answer |
 |---|---|---|
-| 1 | Approve one small cloud server per bakery | **Yes.** The whole design needs it. Our deployment guide estimates about ₹400–800 a month, which needs checking when we choose a provider. |
+| 1 | Approve one small cloud server per bakery (since 30 Nov 2026: one shared BakeWise cloud for all bakeries, R116) | **Yes.** The whole design needs it. Our deployment guide estimates about ₹400–800 a month, which needs checking when we choose a provider. |
 | 2 | Wallet, gift card, credit and loyalty without internet | **Refuse them.** Otherwise the same ₹500 could be spent at two outlets. Cash, card and UPI recorded by hand still work. |
 | 3 | Goods arrive but the transfer has not reached the app | **Receive it when the line returns**, using the printed slip until then. It keeps stock figures honest. |
 | 4 | Cancelling a cake production is already working on | **Needs internet**, so production sees it and the existing "did the kitchen make it" question (R43) is answered correctly. |
@@ -99,7 +99,7 @@ Each stage has to pass before the next begins. Sizes are relative and are not pr
 
 ## Part 7: For the developer
 
-**This stays one codebase.** The same app runs in two modes, set by configuration: `site` (a site server) and `hub` (the cloud copy). No new database engine, framework or dependency is needed. One hub and one SQLite file per bakery; never share them between bakeries.
+**This stays one codebase.** The same app runs in two modes, set by configuration: `site` (a site server) and `hub` (the cloud copy). Since 30 Nov 2026 (R116) there is one hub for all bakeries, the BakeWise cloud, holding every bakery in one shared database and keeping them apart by bakery number, a per-bakery site key and, on PostgreSQL (R112), row-level security. Sites stay on SQLite.
 
 ### What the current code gives us
 
@@ -171,3 +171,28 @@ A request from a site that is not the owner is refused with a message naming the
 ### Going live
 
 Back up first, and rehearse on a copy of the data. The live database in `data/` is never used for trials, and the demo is not reset.
+
+## Built so far (30 Nov 2026)
+
+**Stage 1, sales up (R115).** Passes its test, `tests/multi-site-sync.test.js`: a day of test sales, part payments, cancellations, refunds, baking, an expense and End of Day, with the line to the cloud copy cut again and again in four ways (no connection, batch lost on the way, answer lost on the way back, line down during End of Day). Afterwards every record of every synced table, every rupee, bill number and stock figure matches between site and cloud copy. A new sale reaches the cloud copy in about 5 seconds when the line is up.
+
+- `server/sync-site.js`: the outbox. Triggers on the synced tables write each change to `sync_log` in the same transaction as the change (decimals keep all 17 digits). They exist only after the owner links the till as a site. The background job sends batches every 5 seconds, waits up to 30 seconds between tries while the line is down, and deletes entries only once the hub confirms them.
+- `server/sync-hub.js`: the cloud copy's receiver (`/sync/v1/hello`, `/sync/v1/push`, site key as a bearer token, only its hash stored). Each record is stored once per site + table + record key; a resend stores nothing, and a batch that skips ahead is refused. The store sits behind a small interface; today it is SQLite. `server/sync-hub-postgres.sql` describes the PostgreSQL store for R112.
+- Run a cloud copy: the same app with `SYNC_ROLE=hub` set. Dashboard screen **Sites & cloud copy**: on the cloud copy, the owner adds sites (the key is shown once) and sees each site's last update, what is still waiting there, clock difference and the day's bills, sales, money taken, refunds and last bill number per outlet; on a site, the owner links the till and sees what is waiting to send.
+- Synced tables: `orders`, `order_items`, `payments`, `estimates`, `kots`, `tabs`, `tab_items`, `order_audit`, `business_days`, `day_events`, `drawer_sessions`, `drawer_movements`, `expenses`, `stock_movements`, `stock_batches`, `outlet_stock`, `material_stock`, `material_moves`, `stock_audits`, `stock_audit_items`, `purchases`, `purchase_items`, plus `outlets` and `products` as reference copies until Stage 2. `orders.public_token` stays at the site.
+
+**Stage 0 items done:** site identity (site number and key, `sync_site` table), record numbers per site (from enrolment, site *n* starts at (*n* − 1) × 10,000,000,000; site 1 keeps its numbers), and repeated money actions saved once (R114: request keys and the "already paid" check on part payments).
+
+**Still to do in Stage 0:** finish the stores trial; central store as a site type; several production units and stores, with each cake sent to the right production unit; your words on screens; make uploaded files private; short display numbers for orders at site 2 onwards; repeated-action protection for actions other than money (for example stock and indents).
+
+**Still to do for Stage 1 before a pilot:** the PostgreSQL store on a hosted provider (needs the owner's approval of an account and its cost); serving the cloud copy over HTTPS; a protocol-version test with an older site; a 5-day offline test with a large outbox; reconciliation alarms per bill and per day; photos and voice notes (after Stage 0 makes them private); `time_entries`, `staff_audit`, `feedback` and `cake_album` are not synced yet.
+
+**30 Nov 2026, one cloud for all bakeries (R116).** The receiver now holds every bakery in one database. `hub_bakeries` lists the bakeries; each site belongs to one bakery and its key only ever writes into that bakery (the bakery comes from the key, never from what the site sends). `hub_records` is keyed by bakery, site, table and record, with a foreign key that refuses a record whose site is not in its bakery. Every read goes through `forBakery(id)`, so there is no unscoped read. `server/sync-hub-postgres.sql` adds row-level security for PostgreSQL. Still to do: splitting into a few databases when needed (the export and restore tool below is how a bakery moves).
+
+**30 Nov 2026, head-office sign-in per bakery (R117).** On the cloud only, `/cloud` (`public/cloud.html`, `public/cloud.js`) lets a bakery's owner and head office sign in and see their own bakery's figures by outlet, with each site's last report time. Logins, setup codes and sessions are in `server/hub-accounts.js` (`hub_users`, `hub_sessions`; only hashes are kept). The `/api/cloud/*` routes always read `forBakery(the signed-in login's bakery)`. The operator adds a bakery's first owner login, or a new code, on the Sites screen. On PostgreSQL the request's bakery for `set_config('app.bakery_id')` comes from the same session. Tested in `tests/multi-site-hub.test.js`.
+
+**30 Nov 2026, one-bakery export and restore (R118).** `server/hub-export.js`: `exportBakery` writes one bakery (bakery, sites with their key hashes, head-office logins, records) as gzipped JSON with a checksum; `readExport` checks a file without changing anything; `restoreBakery` replaces or adds that one bakery in one transaction. Restored sites get `hub_sites.resend = 1`; the next push from such a site is answered 409 GAP with `resend: true`, and the site (`resendAll` in `server/sync-site.js`) clears its outbox and queues everything it holds again, numbered after the cloud's last entry. A GAP without `resend` still stops the site, as before. Operator routes: `GET /api/hub/bakeries/:id/export`, `POST /api/hub/restore/check` and `POST /api/hub/restore` (raw file body, the bakery name in `x-confirm-bakery`; the state before is saved to the backups folder as `...-before-restore.json.gz`). Known limit: a record deleted at a site after the export is not deleted again in the cloud. Large bakeries: the file is built in memory (upload limit 512 MB compressed); a streaming version can come when a bakery gets that big.
+
+**30 Nov 2026, WhatsApp count and bakery invoicing (R119, R120).** `whatsapp_messages` syncs without its private columns, and `forBakery(id).whatsapp(month)` gives each outlet's count. `server/hub-billing.js` keeps BakeWise's billing settings (`hub_billing_settings`), each bakery's billing details (`hub_bakery_billing`) and invoices (`hub_invoices`, one series per financial year, UNIQUE(fy, seq), issued in `BEGIN IMMEDIATE`). `draft` builds the lines from the price list, the bakery's synced outlets and the WhatsApp count, and refuses anything already billed; `invoiceHtml` makes the printable page. Operator routes under `/api/hub/billing/settings`, `/api/hub/bakeries/:id/billing`, `/api/hub/bakeries/:id/invoices` and `/api/hub/invoices/:id`; owners read theirs at `/api/cloud/invoices`. Not built: credit notes, e-invoicing, sending invoices by email, online payment.
+
+**1 Dec 2026, the cloud on PostgreSQL (R112, R121).** `server/hub-db.js` gives the cloud's modules one async interface (`all`, `get`, `run`, `tx`, `asBakery`, and JSON helpers) over SQLite or PostgreSQL. With `HUB_DATABASE_URL` set, the cloud server applies `server/sync-hub-postgres.sql` at start (safe to repeat) in schema `bakewise` (`HUB_DATABASE_SCHEMA`), then works for one bakery inside `asBakery`: `SET LOCAL ROLE bakewise_app` and `app.bakery_id`, so row-level security refuses other bakeries' rows; the operator's work (bakery list, sites, export, restore, invoices) uses the owner connection. Column types match SQLite (local-time text, 0/1 flags, `data` as JSONB), so exports move between the two. A site's batch and a restore are written in multi-row statements. Supabase project `bakewise-cloud` (Mumbai, free plan) exists, empty; the app uses its session pooler address. `npm run test:cloud` runs `tests/multi-site-hub.test.js` on PostgreSQL in a throwaway schema. Still to do: the CA certificate for a checked TLS connection (`HUB_DATABASE_CA`), a paid plan with backups before real data, and the cloud server itself. The operator's own dashboard logins and settings stay in the cloud server's SQLite file.

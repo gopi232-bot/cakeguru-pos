@@ -1,9 +1,16 @@
 import { OUTLETS, supplierBalance } from './finance-prototype-model.js';
-import { balanceAdjustments, vendorOpeningConfirmed, assertOpenTransactionDate } from './finance-balance-adjustments.js';
+import { balanceAdjustments, vendorOpeningConfirmed, assertOpenTransactionDate, openingSectionSaved } from './finance-balance-adjustments.js';
 const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const sum = (rows, key) => round(rows.reduce((n, r) => n + Number(r[key] || 0), 0));
 const fail = text => { throw new Error(text); };
-export const WORKSPACE_START = '2026-10-01';
+// R123: each bakery chooses the month its finance records start, at first set-up. Until then it is the current month.
+export const thisMonthStart = () => `${new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()).slice(0,7)}-01`;
+const RECORD_LISTS = ['sales','vendors','purchases','payments','expenses','expenseDues','payroll','salaryPayments','employees','cashBalances','receipts'];
+export function setStartMonth(state, month, today = thisMonthStart()) {
+  if (!/^(19|20)\d\d-(0[1-9]|1[0-2])$/.test(month || '') || `${month}-01` > today) fail('Choose the month your finance records start: this month or an earlier one.');
+  if (`${month}-01` !== state.startDate && RECORD_LISTS.some(key => state[key]?.length)) fail(`Records already start on ${state.startDate} and cannot be moved.`);
+  state.startDate = `${month}-01`;
+}
 // Stable location key preserves all existing finance records; the display name is owner-configured.
 const locationNames = new Map([['Central kitchen', 'Central stores'], ['Thendral Nagar', 'Vengikkal']]);
 export const locationLabel = value => locationNames.get(value) ?? value;
@@ -26,8 +33,9 @@ export function missingOutletSalesDays(state, month, through, outlets = OUTLETS.
   }
   return missing;
 }
-// Monthly plan supplied in the owner's cashbook. Vendor plans are kept separately.
-export const SHOP_BUDGETS = { Electricity:230000, Rent:420000, Salaries:1200000, Purchases:2100000, 'Loan principal':445000, Interest:187500, 'Other expenses':100000 };
+// The main budget headings. Every amount starts at zero (R123): Finance proposes and the Owner approves each one.
+// Vendor plans are kept separately.
+export const SHOP_BUDGETS = { Electricity:0, Rent:0, Salaries:0, Purchases:0, 'Loan principal':0, Interest:0, 'Other expenses':0 };
 export const validDate = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(`${d}T12:00:00Z`).toISOString().slice(0,10) === d;
 export function monthEnd(month) { return new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5,7)), 0)).toISOString().slice(0,10); }
 export function defaultWorkingDate(state, month, today) {
@@ -41,6 +49,7 @@ export function defaultWorkingDate(state, month, today) {
   for (const key of ['sales', 'purchases', 'payments', 'expenses', 'expenseDues', 'payroll', 'salaryPayments', 'receipts']) {
     for (const row of state[key] || []) consider(row.date);
   }
+  for (const row of state.cashierSubmissions || []) if (row.status === 'Pending') consider(row.date);
   for (const balance of state.cashBalances || []) {
     if (balance.month === month && balance.actualCash != null && balance.actualBank != null) consider(balance.asOf);
   }
@@ -54,15 +63,11 @@ export function defaultWorkingDate(state, month, today) {
   return latest;
 }
 export function activeFrom(day) { return new Date(Date.UTC(Number(day.slice(0,4)),Number(day.slice(5,7))-6,1)).toISOString().slice(0,10); }
-export function emptyWorkspace() {
-  return { version: 2, live: true, startDate: WORKSPACE_START, sales: [], vendors: [], purchases: [], payments: [], expenses: [], payroll: [], salaryPayments: [], employees: [], cashBalances: [], receipts: [], budgets:{...SHOP_BUDGETS}, shopBudgetSource:'Owner cashbook monthly plan', activity: [], sources: [] };
+export function emptyWorkspace(startDate = thisMonthStart()) {
+  return { version: 2, live: true, startDate, sales: [], vendors: [], purchases: [], payments: [], expenses: [], payroll: [], salaryPayments: [], employees: [], cashBalances: [], receipts: [], budgets:{...SHOP_BUDGETS}, activity: [], sources: [] };
 }
 export function configureWorkspace(state) {
-  state.startDate ||= WORKSPACE_START;
-  if (!state.shopBudgetSource) {
-    for (const [name,value] of Object.entries(SHOP_BUDGETS)) if(!state.budgets[name])state.budgets[name]=value;
-    state.shopBudgetSource='Owner cashbook monthly plan';
-  }
+  state.startDate ||= thisMonthStart();
   for (const v of state.vendors) {
     v.budget ??= 0; v.creditLimit ??= 0; v.creditDays ??= 0;
     if (!v.openingDate && !state.purchases.some(p=>p.vendor===v.id) && !state.payments.some(p=>p.vendor===v.id)) {
@@ -94,6 +99,8 @@ export function applyMaster(state, person, kind, input) {
     row.name=vendor.name;
   } else if (kind === 'vendor') {
     row.name = text(row.name, 'supplier name', 120);
+    // R123: a supplier can be marked as paid at once. Left out, an existing supplier keeps its setting.
+    if (row.payOnPurchase !== undefined) row.payOnPurchase = row.payOnPurchase === true || row.payOnPurchase === 'yes';
     if (state.vendors.some(v => v.id !== row.id && v.name.toLowerCase().trim() === row.name.toLowerCase())) fail('A supplier with this name already exists.');
     row.budget = number(row.budget, 'monthly supplier budget'); row.creditLimit = number(row.creditLimit, 'acceptable credit limit'); row.creditDays = number(row.creditDays, 'credit period');
     if (!Number.isInteger(row.creditDays) || row.creditDays > 365) fail('Credit period must be a whole number from 0 to 365 days.');
@@ -106,7 +113,9 @@ export function applyMaster(state, person, kind, input) {
       (row.opening !== old.opening || row.openingDate !== old.openingDate || row.openingDueDate !== old.openingDueDate || row.outlet !== old.outlet)) {
       fail('The Owner has confirmed a month opening for this supplier. Ask the Owner to revise that opening balance.');
     }
-    if (!old && row.opening !== 0) assertOpenTransactionDate(state,row.openingDate);
+    if (row.opening !== 0 && (!old || old.opening !== row.opening || old.openingDate !== row.openingDate)) {
+      assertOpenTransactionDate(state,row.openingDate,'vendor');
+    }
     if (old?.openingConfirmed && (row.opening !== old.opening || row.openingDate !== old.openingDate || row.openingDueDate !== old.openingDueDate || row.outlet !== old.outlet) && (state.purchases.some(p => p.vendor === old.id) || state.payments.some(p => p.vendor === old.id))) fail('Opening balance and location lock after transactions are recorded.');
     row.id = old?.id || `vendor-${globalThis.crypto.randomUUID()}`; row.openingConfirmed = true;
     if (old) Object.assign(old, row, {importNameReview:false}); else state.vendors.push(row);
@@ -128,7 +137,7 @@ export function applyMaster(state, person, kind, input) {
     const today = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
     if (row.actualCash !== null && row.asOf > today) fail('Actual closing balances cannot be entered for a future date.');
     const old = state.cashBalances.find(c => c.month === row.month);
-    if ((state.monthOpenings || []).some(opening => opening.active !== false && opening.month === row.month)
+    if ((state.monthOpenings || []).some(opening => opening.active !== false && opening.month === row.month && openingSectionSaved(opening,'cash'))
       && old && (row.openingCash !== old.openingCash || row.openingBank !== old.openingBank)) {
       fail('The Owner has confirmed this month opening. Ask the Owner to revise its opening cash and bank.');
     }

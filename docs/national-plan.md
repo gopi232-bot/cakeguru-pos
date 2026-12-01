@@ -83,7 +83,20 @@ Confirmed by the owner on 24 Nov 2026, as in R74: an outlet with several billing
 | Growing | 2 to 5 outlets, may have a kitchen | Adds indents, bake list, branches joined in the cloud |
 | Chain | Many outlets, kitchens, central store | Adds stores and purchasing, recipes, finance, head office |
 
-Prices are for the owner to set after talking to bakeries in step 4. A free trial and a set-up fee for hardware help are common in India.
+**Price list (decided by the owner, 30 Nov 2026):**
+
+| Item | Price | Notes |
+|---|---|---|
+| Subscription | **₹10,000 + GST (₹11,800) per outlet per year**, paid yearly in advance | No monthly option |
+| What counts as an outlet | Each sales outlet, and the central kitchen (one outlet) | Head office and its `/cloud` logins are free |
+| One-time set-up | **₹30,000 + GST per bakery** | Menu, staff, linking computers, training. Free for the first 10 bakeries |
+| WhatsApp order updates | **Included: up to 1,000 messages per outlet a month** | Order updates only, from the bakery's own WhatsApp number, through Meta's WhatsApp Cloud API directly (no provider markup). Above 1,000, the bakery pays what Meta charges. Promotional messages are not included |
+| Online payment fees (Razorpay) | Extra, paid by the bakery to Razorpay | About 2% per payment |
+| Hardware (computers, printers, cash drawers) | Paid by the bakery | |
+
+The same yearly price as Petpooja, so bakeries switch for what BakeWise does better (Part 2), not for price. Rough yearly picture at 500 bakeries with about 3 outlets each (1,500 outlets): about ₹1.5 crore in subscriptions, about ₹12–16 lakh for the cloud, and about ₹25–35 lakh for support staff. Estimates only.
+
+**WhatsApp cost.** The app already uses Meta's WhatsApp Cloud API directly, which has no provider markup, so it is the cheapest route; message platforms such as Gupshup, Interakt or AiSensy add their own fees. Its five order messages are *utility* messages. Meta's rate for India is reported by third-party sites at about ₹0.115 per message plus GST (about ₹0.14), charged for every utility message since 1 Oct 2026. This needs checking on Meta's own rate card, and Meta can change it each quarter. At 1,000 messages per outlet a month that is about ₹1,600 a year, 16% of the subscription; promotional (*marketing*) messages cost several times more. Decided by the owner, 30 Nov 2026: 1,000 order-update messages per outlet a month are included, extra messages are charged at Meta's cost, promotional messages are not included (a paid extra later), and messages go from each bakery's own WhatsApp number so customers see the bakery's name. Built 30 Nov 2026 (R119): the monthly count per outlet, in the WhatsApp messages report at each bakery and on the BakeWise cloud's Sites screen. To build before selling: putting the extra on the bakery's invoice.
 
 ## Part 5: The order of work
 
@@ -108,15 +121,27 @@ Each step ends with the owner deciding whether to go on to the next.
 | **Data protection** | Meet India's Digital Personal Data Protection Act: consent, deleting a customer's data on request, a privacy policy, security of stored data | Partly. Needs a review before selling |
 | **Reliability** | Backups that are tested, cloud backup of every outlet server, a standby when a server breaks, updates that reach every shop safely, a way to roll back a bad update. A set-up checklist with UPS, a dedicated server PC and a wired or good network (Part 3) | Local backups exist. No cloud backup, standby or update system for many shops |
 | **Support** | A phone and WhatsApp line in shop hours, help pages in local languages, remote help | None yet |
-| **Business** | A company to sell under, terms of service, a price list, an invoice for each bakery | Not started |
+| **Business** | A company to sell under, terms of service, a price list, an invoice for each bakery | Price list decided 30 Nov 2026 (Part 4). Invoicing built 30 Nov 2026 on the BakeWise cloud (R120); it needs the company's real name, address and GSTIN. Selling company decided 30 Nov 2026: Green Infra Enterprises LLP (Part 7). Terms of service not started |
 
 ## Part 7: The owner's decisions
 
 1. **The cloud database. Decided 24 Nov 2026 (R112):** hosted PostgreSQL (such as Supabase or Neon) for the cloud side only, the provider chosen after a trial in step 3. The counters stay on SQLite and the counter app is not rebuilt.
-2. **"One bakery's own cloud copy" (R70).** For thousands of bakeries, a single cloud service holding every bakery apart is simpler to run than a separate copy for each. The bakery sees no difference. Recommendation: allow either, decided in step 3.
+2. **"One bakery's own cloud copy" (R70).** For thousands of bakeries, a single cloud service holding every bakery apart is simpler to run than a separate copy for each. The bakery sees no difference. Recommendation: allow either, decided in step 3. **Decided 30 Nov 2026 (R116): one shared cloud database for all bakeries, kept apart by the database itself.**
 3. **A technical partner.** A product sold across India needs at least one experienced developer who owns the servers, security, updates and fixes at night. Claude can build a great deal, but cannot be on call or answer for the servers. Recommendation: find a technical partner or hire before step 4.
 4. **Which cities first,** and which languages that means.
-5. **Prices,** after step 4.
+5. **Prices. Decided 30 Nov 2026:** ₹10,000 + GST per outlet per year (central kitchen counts as one outlet, head office free), ₹30,000 + GST set-up per bakery (free for the first 10), WhatsApp order updates included up to 1,000 a month per outlet from the bakery's own number (extra at cost, promotional messages not included), Razorpay fees and hardware paid by the bakery. See Part 4.
+
+6. **The company that sells BakeWise. Decided 30 Nov 2026:** Green Infra Enterprises LLP. Its name, address, GSTIN, PAN and bank or UPI details go into the cloud's **BakeWise billing details and prices** (R120); its GSTIN's state decides whether a bakery is charged CGST + SGST or IGST.
+
+7. **Running BakeWise. Decided 30 Nov 2026:**
+   - **Cloud database:** Supabase (R112). On 30 Nov 2026, with the owner's yes, a free-plan project `bakewise-cloud` was created in Mumbai (ap-south-1, ₹0 a month), empty, for building and testing the PostgreSQL store. On 1 Dec 2026 the cloud's code was made to run on it (R121): set `HUB_DATABASE_URL` on the cloud server. The free plan pauses after a week without use and has no automatic backups, so no real sales data goes there; move to the Pro plan (about $25 a month) before Cake Guru's outlets go live on it. The old paused project `cake-guru` (Seoul) is not used. Supabase holds the database only: the BakeWise cloud program also needs a small server, still to choose and cost. The PostgreSQL store was built on 1 Dec 2026 (R121; `server/hub-db.js`, `server/sync-hub-postgres.sql`).
+   - **First on the cloud:** Cake Guru's own outlets, before any other bakery.
+   - **Operators:** the owner and one staff member, each with their own login, never shared.
+   - **Support:** the owner's staff answer bakeries' calls.
+   - **Payment from bakeries:** UPI or bank transfer against the invoice, marked paid by hand (R120).
+   - **Invoices:** the CA confirmed SAC 997331, and the yearly subscription billed upfront on one invoice.
+   - **A bakery that stops paying:** a reminder, then 15 days after the due date its head-office view at /cloud is paused. Its tills never stop billing. Not built yet.
+   - **Customer data and the law (DPDP Act):** not answered yet. Terms of service and a privacy policy are needed before any outside bakery joins.
 
 ## Part 8: For the developer
 

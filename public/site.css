@@ -1,7 +1,7 @@
 /* Shared styles for the customer-facing pages: /shop and /portal */
 :root {
   color-scheme: light dark;
-  /* Cake Guru brand: teal #005954 and gold #d6b469, from the logo */
+  /* Default colours of the customer pages: teal #005954 and gold #d6b469 */
   --bg: #f6f3ea; --panel: #fff; --ink: #1d2b29; --muted: #66766f; --line: #e3ded0;
   --brand: #005954; --brand-ink: #fff; --brand-soft: #e1eeeb; --accent: #8a6d2c; --gold: #d6b469; --ok: #2e7d32; --warn: #d35400; --bad: #c62828;
   --radius: 14px; --shadow: 0 1px 3px rgba(0,45,40,.08), 0 6px 18px rgba(0,45,40,.06);

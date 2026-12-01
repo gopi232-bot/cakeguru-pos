@@ -15,7 +15,7 @@ Customers can only use the online shop (`/shop`), the wholesale portal (`/portal
 
 Before going live:
 
-1. Change every demo PIN, especially the Owner's **1234** (Staff page, or 🔑).
+1. Set up the first owner with their own PIN and password (on the server computer at `http://localhost`, or `npm run first-owner` on a server with no screen). An older installation that still has an easy PIN such as the old default must change it (Staff page, or 🔑).
 2. In **Settings → Security & backups**, keep **Staff sign-in only on trusted devices** ticked.
 3. Under **Staff → Devices**, set up the phones and laptops that staff use away from the shop.
 4. In **Settings → Payments & links**, set **Public web address** to your new `https://…` address. Payment links and QR codes use it.
@@ -73,15 +73,16 @@ The app keeps running on the shop PC, and tablets in the shop still use `http://
    docker compose -f deploy/docker-compose.yml up -d --build
    ```
    Caddy obtains the HTTPS certificate automatically. Only ports 80 and 443 are public.
-4. **The first staff device:** nothing is "local" on a cloud server, so create a setup code on the server:
+4. **The first owner and staff device:** a new server has no staff. Create the owner:
+   ```bash
+   docker compose -f deploy/docker-compose.yml exec app npm run first-owner -- "<name>" owner@yourbakery.in <password>
+   ```
+   Nothing is "local" on a cloud server, so also create a setup code:
    ```bash
    docker compose -f deploy/docker-compose.yml exec app npm run device-code
    ```
    Open the site on your laptop, enter the code, sign in, then add other devices from **Staff → Devices**.
-   For the owner's dashboard sign-in (works from anywhere, no device code):
-   ```bash
-   docker compose -f deploy/docker-compose.yml exec app npm run set-login -- "Owner" owner@yourbakery.in <password>
-   ```
+   The owner signs in to the dashboard from anywhere with that password, chooses a new one, and sets a PIN under Staff.
 5. **Firewall:** allow only 22 (SSH), 80 and 443, for example `ufw allow OpenSSH; ufw allow 80,443/tcp; ufw enable`. Use SSH keys, not passwords.
 6. **Backups:** turn on the provider's automatic snapshots. Also mount a storage box or second disk and set `BACKUP_DIR` (see the comments in `docker-compose.yml`). Download a backup to the shop PC now and then.
 

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { PAGE_SIZE, clampPage, csvCell, csvText, csvValue, fileSlug, pageButtons, pageCount, plainClass, rangeLabel, sortTableRows } from '../public/tables.js';
+import { PAGE_SIZE, clampPage, csvCell, csvText, csvValue, fileSlug, pageButtons, pageCount, plainClass, rangeLabel, sortTableRows, sortEntryTableRows, pageEntryTableRows } from '../public/tables.js';
 
 test('R76 a table shows ten rows to a page and says where you are', () => {
   assert.equal(PAGE_SIZE, 10);
@@ -107,4 +107,43 @@ test('R76 column sorting compares rupees, percentages and natural names, with bl
 test('R76 sorting covers all pages and compares displayed dates chronologically',()=>{
  const dates=['1 Nov 2026','31 Oct 2026','2 Jan 2027','2026-10-01','Not set','05/11/2026'].map(v=>({values:[v]}));assert.deepEqual(sortTableRows(dates,0).map(r=>r.values[0]),['2026-10-01','31 Oct 2026','1 Nov 2026','05/11/2026','2 Jan 2027','Not set']);
  const rows=Array.from({length:23},(_,id)=>({id,values:[String(23-id)]}));const sorted=sortTableRows(rows,0);assert.equal(sorted.length,23);assert.equal(sorted[0].values[0],'1');assert.equal(sorted[10].values[0],'11');assert.equal(sorted.at(-1).values[0],'23');
+});
+
+test('R103 opening-balance sorting reads current edits and moves controls with their original account rows',()=>{
+  const cell=(text,control=null,main=null)=>({colSpan:1,textContent:text,querySelector:selector=>
+    selector==='input, select, textarea'?control:selector==='strong'&&main?{textContent:main}:null});
+  const control=(name,value)=>({name,value});
+  const row=(id,name,amount,date)=>({id,cells:[cell(name+' detail',null,name),cell('',control('balance-'+id,amount)),cell('',control('maturity-'+id,date))]});
+  const first=row('1','Vendor 10','500','2026-11-10'),second=row('2','Vendor 2','-10','2026-11-01'),third=row('3','Alpha','0','');
+  const body={rows:[first,second,third],appendChild(item){this.rows=this.rows.filter(row=>row!==item);this.rows.push(item);}};
+  const table={tHead:{rows:[{cells:[{},{},{}]}]},tBodies:[body]};
+  sortEntryTableRows(table,0,'asc');assert.deepEqual(body.rows.map(row=>row.id),['3','2','1']);
+  sortEntryTableRows(table,1,'asc');assert.deepEqual(body.rows.map(row=>row.id),['2','3','1']);
+  second.cells[1].querySelector('input, select, textarea').value='900';
+  sortEntryTableRows(table,1,'desc');assert.deepEqual(body.rows.map(row=>row.id),['2','1','3']);
+  assert.equal(body.rows[0],second);assert.equal(second.cells[1].querySelector('input, select, textarea').name,'balance-2');
+  sortEntryTableRows(table,2,'desc');assert.deepEqual(body.rows.map(row=>row.id),['1','2','3']);
+  assert.equal(second.cells[1].querySelector('input, select, textarea').value,'900');
+});
+
+test('R103 vendor opening pages show ten rows and retain edits when paging and sorting across all rows',()=>{
+  const rows=Array.from({length:23},(_,id)=>{
+    const input={name:'balance-'+id,value:String(id)};
+    return{id,input,cells:[{colSpan:1,querySelector:()=>input}],classList:{toggle(name,hidden){this.hidden=hidden;}}};
+  });
+  const body={rows:[...rows],appendChild(row){this.rows=this.rows.filter(item=>item!==row);this.rows.push(row);}};
+  const table={tHead:{rows:[{cells:[{}]}]},tBodies:[body]};
+  const visible=()=>body.rows.filter(row=>!row.classList.hidden).map(row=>row.id);
+  assert.deepEqual(pageEntryTableRows(table,1),{page:1,total:23});
+  assert.deepEqual(visible(),[0,1,2,3,4,5,6,7,8,9]);
+  pageEntryTableRows(table,2);assert.deepEqual(visible(),[10,11,12,13,14,15,16,17,18,19]);
+  rows[17].input.value='999';
+  pageEntryTableRows(table,1);pageEntryTableRows(table,2);
+  assert.equal(rows[17].input.value,'999');
+  sortEntryTableRows(table,0,'desc');pageEntryTableRows(table,1);
+  assert.deepEqual(visible(),[17,22,21,20,19,18,16,15,14,13]);
+  assert.equal(body.rows.length,23);
+  assert.equal(body.rows[0].input.name,'balance-17');
+  assert.deepEqual(pageEntryTableRows(table,9),{page:3,total:23});
+  assert.equal(visible().length,3);
 });

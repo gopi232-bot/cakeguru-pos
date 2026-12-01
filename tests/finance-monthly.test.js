@@ -9,11 +9,12 @@ import { initializeMonthly,budgetPlan,monthlyRecord,monthlyActual,expenseOutstan
 import { snapshotHtml } from '../public/finance-monthly-report.js';
 import { PEOPLE,OUTLETS } from '../public/finance-prototype-model.js';
 import { initializeWorkspace,registerFinanceWorkspace,workspaceFor } from '../server/finance-workspace.js';
+const planned=()=>{const s=emptyWorkspace('2026-10-01');s.budgets.Rent=420000;return s;};   // a made-up bakery's rent budget
 const today='2026-11-05';
 const vendor={id:'v',name:'Test supplier',opening:0,openingConfirmed:true,openingDate:'2026-10-01',openingDueDate:'2026-10-01',outlet:'Central kitchen',budget:1000,creditDays:15,creditLimit:1000};
 const record=(s,p,k,r)=>monthlyRecord(s,PEOPLE[p],k,r,today);
 test('R102 dashboard separates October bills and dues from October payments',()=>{
-  const state=emptyWorkspace();
+  const state=planned();
   const october='2026-10-01', november='2026-11-01';
   state.sales=[{date:october,sales:900},{date:november,sales:800}];
   state.purchases=[{date:october,amount:400}];
@@ -31,7 +32,7 @@ test('R102 dashboard separates October bills and dues from October payments',()=
   assert.equal(dashboardActivity(state,'2026-11').paidOut,150);
 });
 test('R90 budget changes require owner approval and carry forward only from effective month',()=>{
-  const s=emptyWorkspace();s.vendors=[{...vendor}];initializeMonthly(s);
+  const s=planned();s.vendors=[{...vendor}];initializeMonthly(s);
   record(s,'finance','budgetRequest',{scope:'shop',key:'Rent',month:'2026-11',amount:450000});
   assert.equal(budgetPlan(s,'2026-11').shop.Rent,420000);
   assert.throws(()=>record(s,'finance','budgetDecision',{id:s.budgetRequests[0].id,decision:'Approved'}),/Only the owner/);
@@ -43,7 +44,7 @@ test('R90 budget changes require owner approval and carry forward only from effe
   assert.throws(()=>record(s,'purchase','budgetRequest',{scope:'shop',key:'Rent',month:'2026-11',amount:1}),/responsible department/);
 });
 test('R90 new-month costs start zero; unpaid expenses carry; November payment never becomes November rent',()=>{
-  const s=emptyWorkspace();initializeMonthly(s);
+  const s=planned();initializeMonthly(s);
   record(s,'finance','expenseBill',{date:'2026-10-31',dueDate:'2026-11-01',category:'Rent',description:'October rent',outlet:'Vengikkal',amount:420000,paidNow:100000,mode:'Bank'});
   assert.equal(monthlyActual(s,'2026-10').Rent,420000);assert.equal(monthlyActual(s,'2026-11').Rent,0);
   assert.equal(expenseOutstanding(s,'2026-10-31')[0].remaining,320000);
@@ -55,13 +56,13 @@ test('R90 new-month costs start zero; unpaid expenses carry; November payment ne
   assert.equal(budgetPlan(s,'2026-11').shop.Rent,420000);
 });
 test('R90 existing paid expenses remain costs once; cashier cannot add unpaid bills or pay old expenses',()=>{
-  const s=emptyWorkspace();s.expenses.push({date:'2026-10-02',category:'Rent',amount:500});
+  const s=planned();s.expenses.push({date:'2026-10-02',category:'Rent',amount:500});
   assert.equal(monthlyActual(s,'2026-10').Rent,500);
   assert.throws(()=>record(s,'vengikkal','expenseBill',{date:'2026-10-02',dueDate:'2026-10-02',category:'Other expenses',description:'Petty cash',amount:100,paidNow:0,mode:'Cash'}),/paid cash petty/);
   assert.throws(()=>record(s,'vengikkal','expensePayment',{id:'any',date:'2026-10-02',amount:1,mode:'Cash'}),/Only finance/);
 });
 function completeMonth(){
-  const s=emptyWorkspace();initializeMonthly(s);
+  const s=planned();initializeMonthly(s);
   for(let day=1;day<=31;day++)for(const outlet of OUTLETS.slice(0,2))s.sales.push({id:outlet+day,date:`2026-10-${String(day).padStart(2,'0')}`,outlet,sales:0,cash:0,upi:0,card:0,advance:0,refund:0,opening:0,banked:0,counted:0,status:'Reviewed'});
   s.cashBalances.push({month:'2026-10',asOf:'2026-10-31',openingCash:0,openingBank:0,actualCash:0,actualBank:0});return s;
 }
@@ -74,11 +75,13 @@ test('R90 final snapshot needs completed prior month; saved versions retain orig
   assert.equal(s.monthReports[0].report.shop.find(r=>r.key==='Rent').budget,420000);assert.equal(s.monthReports[1].report.shop.find(r=>r.key==='Rent').budget,100);
   const incomplete=completeMonth();incomplete.sales.pop();assert.throws(()=>record(incomplete,'owner','finalReport',{month:'2026-10'}),/not entered/);
   assert.throws(()=>record(s,'owner','finalReport',{month:'2026-11'}),/after the last day/);
+  assert.match(snapshotHtml(saved,'Hill <Road>'),/HILL &lt;ROAD&gt; · OWNER MONTH SNAPSHOT/);   // R125
+  assert.match(snapshotHtml(saved),/<span>OWNER MONTH SNAPSHOT/);
   const html=snapshotHtml(saved);assert.equal((html.match(/class="report-sheet"/g)||[]).length,2);assert.ok(html.includes('Final snapshot'));assert.ok(html.includes('not a P&amp;L'));
   assert.deepEqual(workspaceFor(s,PEOPLE.purchase).monthReports,[]);assert.deepEqual(workspaceFor(s,PEOPLE.vengikkal).monthReports,[]);
 });
 test('R90 API refuses budget bypass, protects report and keeps vendor master updates from changing approved plan',async t=>{
-  process.env.FINANCE_WORKSPACE_ENABLED='1';const s=emptyWorkspace();s.vendors=[{...vendor}];const db=new DatabaseSync(':memory:');initializeWorkspace(db,s);
+  process.env.FINANCE_WORKSPACE_ENABLED='1';const s=planned();s.vendors=[{...vendor}];const db=new DatabaseSync(':memory:');initializeWorkspace(db,s);
   const app=express();app.use(express.json());registerFinanceWorkspace(app,db);const listener=app.listen(0,'127.0.0.1');await once(listener,'listening');t.after(()=>{listener.close();db.close();});
   const base=`http://127.0.0.1:${listener.address().port}/api/finance-workspace`,pin=()=>String(randomInt(100000000,999999999));
   async function req(path,body,cookie=''){const res=await fetch(base+path,{method:body===undefined?'GET':'POST',headers:{'content-type':'application/json',cookie},body:body===undefined?undefined:JSON.stringify(body)});return {status:res.status,data:await res.json(),cookie:res.headers.get('set-cookie')?.split(';')[0]};}
@@ -93,7 +96,7 @@ test('R90 API refuses budget bypass, protects report and keeps vendor master upd
 
 
 test('R92 Owner and Purchase see the same vendor budgets, including pending values and their effective months',()=>{
- const s=initializeMonthly(emptyWorkspace());s.vendors.push({...vendor},{...vendor,id:'zero',name:'New zero-budget supplier',budget:0});s.budgetBaseline.vendors={v:1000,zero:0};
+ const s=initializeMonthly(planned());s.vendors.push({...vendor},{...vendor,id:'zero',name:'New zero-budget supplier',budget:0});s.budgetBaseline.vendors={v:1000,zero:0};
  s.purchases.push({id:'bill',vendor:'v',date:'2026-10-05',amount:400,outlet:'Central kitchen'});
  record(s,'purchase','budgetRequest',{scope:'vendors',key:'v',month:'2026-10',amount:1500});
  record(s,'purchase','budgetRequest',{scope:'vendors',key:'zero',month:'2026-11',amount:2000});

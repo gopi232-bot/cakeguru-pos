@@ -309,7 +309,7 @@ def build(src):
     toc = TableOfContents(levelStyles=[st['toc1'], st['toc2']], dotsMinLevel=0)
     story = [Spacer(1, 92 * mm), Paragraph('Document control', st['h2']), control, Spacer(1, 10),
              Paragraph('Revision history', st['h2']),
-             table([['Version', 'Date', 'Change', 'By'], ['1.0', '28 October 2026', 'First issue', 'Cake Guru'], ['2.0', TODAY, 'Renamed BakeWise POS; updated for the new roles, the biller-to-cashier bill flow, cake advances and settlement, the live kitchen, the production module, stores and purchasing, variations and the finance workspace', 'BakeWise']], [22 * mm, 34 * mm, 88 * mm, 30 * mm]),
+             table([['Version', 'Date', 'Change', 'By'], ['1.0', '28 October 2026', 'First issue', 'Cake Guru'], ['2.0', '29 November 2026', 'Renamed BakeWise POS; updated for the new roles, the biller-to-cashier bill flow, cake advances and settlement, the live kitchen, the production module, stores and purchasing, variations and the finance workspace', 'BakeWise'], ['2.1', TODAY, 'Several sites and the BakeWise cloud: linking a site, head-office sign-in per bakery, one-bakery export and restore; WhatsApp messages counted per outlet; BakeWise invoices to bakeries; the cloud on Supabase', 'BakeWise']], [22 * mm, 34 * mm, 88 * mm, 30 * mm]),
              NextPageTemplate('body'), PageBreak(), Paragraph('Contents', st['h1']), toc, PageBreak()] + body
     doc.multiBuild(story)
     return out

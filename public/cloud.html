@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BakeWise head office</title>
+  <meta name="theme-color" content="#2f5048">
+  <link rel="stylesheet" href="/site.css">
+  <style>
+    .auth { max-width: 420px; margin: 40px auto; }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tabs a { text-decoration: none; color: inherit; border: 1px solid var(--line); background: var(--panel); padding: 7px 14px; border-radius: 99px; }
+    .tabs a.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+    .kpi .v { font-size: 1.5rem; font-weight: 800; } .kpi .l { color: var(--muted); font-size: .85rem; }
+    .code { font-family: ui-monospace, monospace; font-size: 1.4rem; letter-spacing: .08em; user-select: all; }
+  </style>
+</head>
+<body>
+  <header class="topbar"><div class="wrap">
+    <span class="brand" id="cl-brand">BakeWise head office</span><span class="grow"></span><span id="cl-user" class="small muted"></span>
+  </div></header>
+  <main class="wrap" id="app"><div class="empty">Loading…</div></main>
+  <div id="sheet-root"></div>
+  <div class="toast" id="toast"></div>
+  <script type="module" src="/cloud.js"></script>
+</body>
+</html>

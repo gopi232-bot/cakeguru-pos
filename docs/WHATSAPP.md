@@ -59,6 +59,10 @@ Samples: Priya · #128 · Pickup on Sat, 26 Oct, 10:00-11:00
 
 The tracking link needs **Public web address** in Settings → Payments & links; without it the message shows "-" in its place.
 
+## How many messages were sent
+
+**Reports → Online & wallet → WhatsApp messages** counts the messages WhatsApp accepted, per outlet and calendar month, by kind. The BakeWise plan includes 1,000 per outlet a month (R119); the report shows what is still included and anything above it. Failed messages are not charged and are shown apart.
+
 ## Good practice
 
 - Only tick the consent box for customers who said yes, and remove it if they ask to stop.

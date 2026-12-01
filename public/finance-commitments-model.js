@@ -30,12 +30,16 @@ export function commitmentLine(state,month,id) {return activeCommitmentPlan(stat
 export function commitmentActuals(state,month) {
   const plan=activeCommitmentPlan(state,month);if(!plan)return null;
   const lines=plan.lines.map(l=>({...l,actual:0}));
+  // R123: salary dues count against the line Finance chose. With no choice, the only salary line takes them.
+  const salaryLines=lines.filter(l=>l.costCategory==='Salaries');
+  const salaryLine=state.salaryBudgetLine?salaryLines.find(l=>l.id===state.salaryBudgetLine):salaryLines.length===1?salaryLines[0]:null;
   const groups=[...new Set(lines.map(l=>l.main))].map(key=>({key,budget:sum(lines.filter(l=>l.main===key),'amount'),actual:0}));
   const unallocatedItems = new Map();
   let unassigned=0;
   const costs=[...state.purchases.map(r=>({...r,costCategory:'Purchases',costAmount:r.amount})),...state.payroll.filter(r=>!r.openingBalance).map(r=>({...r,costCategory:'Salaries',costAmount:r.due})),...state.expenses.filter(r=>!r.expenseDueId).map(r=>({...r,costCategory:r.category,costAmount:r.amount})),...(state.expenseDues||[]).map(r=>({...r,costCategory:r.category,costAmount:r.amount}))].filter(r=>r.date.startsWith(month));
   for(const row of costs){
-    const line=row.budgetLine&&lines.find(l=>l.id===row.budgetLine&&l.costCategory===row.costCategory);
+    const line=row.budgetLine?lines.find(l=>l.id===row.budgetLine&&l.costCategory===row.costCategory)
+      :row.costCategory==='Salaries'?salaryLine:null;
     if(line){line.actual+=row.costAmount;groups.find(g=>g.key===line.main).actual+=row.costAmount;}
     else {
       const matchingLines = lines.filter(l => l.costCategory === row.costCategory);

@@ -1,8 +1,9 @@
 // Isolated, fictional prototype records. No connection to the bakery database or authentication.
-import { balanceAdjustments, salaryRemaining, vendorOpeningConfirmed } from './finance-balance-adjustments.js';
+import { balanceAdjustments, salaryRemaining, salaryAccounts, vendorOpeningConfirmed } from './finance-balance-adjustments.js';
+import { normalizeCollection } from './finance-collection-format.js';
 export const OUTLETS = ['Vengikkal', 'Gandhi Nagar', 'Central kitchen'];
 export const PEOPLE = {
-  owner: { name: 'Owner', role: 'owner', label: 'Owner', initials: 'CG', description: 'The complete picture, across every outlet.' },
+  owner: { name: 'Owner', role: 'owner', label: 'Owner', initials: 'OW', description: 'The complete picture, across every outlet.' },
   finance: { name: 'Finance team', role: 'finance', label: 'Finance', initials: 'FN', description: 'Expenses, supplier payments and payroll.' },
   purchase: { name: 'Purchase team', role: 'purchase', label: 'Purchase', initials: 'PR', description: 'Record supplier bills and supplier payments.' },
   vengikkal: { name: 'Vengikkal cashier', role: 'cashier', outlet: 'Vengikkal', label: 'Cashier · Vengikkal', initials: 'VK', description: 'Daily sales, collections and cash reconciliation.' },
@@ -43,7 +44,7 @@ export function filtered(rows, filters = {}) {
 export function cashPosition(state, row) {
   const petty = sum(state.expenses.filter(e => e.date === row.date && e.outlet === row.outlet && e.mode === 'Cash' && !e.drawerUnassigned), 'amount');
   const expected = round(row.opening + row.cash + row.advance - row.refund - row.banked - petty);
-  return { petty, expected, difference: round(row.counted - expected) };
+  return { petty, expected, difference: row.collectionFormat==='simple-v1' && !row.drawerCounted ? null : round(row.counted - expected) };
 }
 export function supplierBalance(state, vendor, cutoff = '9999', outlet = 'all') {
   const matches = r => r.vendor === vendor.id && r.date <= cutoff && (outlet === 'all' || r.outlet === outlet);
@@ -54,14 +55,14 @@ export function supplierBalance(state, vendor, cutoff = '9999', outlet = 'all') 
 export function summary(state, filters) {
   const sales = filtered(state.sales, filters), purchases = filtered(state.purchases, filters), expenses = filtered(state.expenses, filters);
   const payroll = filtered(state.payroll, filters), employeeIds = new Set(state.payroll.filter(p => filters.outlet === 'all' || p.outlet === filters.outlet).map(p => p.id));
-  const salaries = state.salaryPayments.filter(p => employeeIds.has(p.employee) && (!filters.from || p.date >= filters.from) && (!filters.to || p.date <= filters.to));
+  const salaries = state.salaryPayments.filter(p => (state.live || employeeIds.has(p.employee)) && (!filters.from || p.date >= filters.from) && (!filters.to || p.date <= filters.to));
   const categories = Object.fromEntries(Object.keys(state.budgets).map(c => [c, 0]));
   for (const p of purchases) categories[p.category] = (categories[p.category] || 0) + p.amount;
   for (const e of expenses) if (e.category !== 'Loan principal') categories[e.category] = (categories[e.category] || 0) + e.amount;
   categories.Salaries = sum(payroll, 'due');
   const spend = Object.values(categories).reduce((a, b) => a + b, 0);
   const outstanding = state.vendors.reduce((n, v) => n + supplierBalance(state, v, filters.to, filters.outlet), 0);
-  const salaryOutstanding = state.payroll.filter(p => p.date <= filters.to && employeeIds.has(p.id)).reduce((n, p) => n + salaryRemaining(state,p,filters.to), 0);
+  const salaryOutstanding = state.live ? sum(salaryAccounts(state,filters.to),'pending') : state.payroll.filter(p => p.date <= filters.to && employeeIds.has(p.id)).reduce((n, p) => n + salaryRemaining(state,p,filters.to), 0);
   return { sales: sum(sales, 'sales'), spend, purchases: sum(purchases, 'amount'), cash: sum(sales, 'cash'), digital: sum(sales, 'upi') + sum(sales, 'card'), platforms: sum(sales, 'platforms'), advances: sum(sales, 'advance'), outstanding: round(outstanding), salaryOutstanding: round(salaryOutstanding), salaryPaid: sum(salaries, 'amount'), outflow: sum(filtered(state.payments, filters), 'amount') + sum(expenses, 'amount') + sum(salaries, 'amount'), categories };
 }
 function fail(message) { throw new Error(message); }
@@ -84,19 +85,33 @@ export function addRecord(state, person, kind, input) {
   if (person.role === 'cashier') row.outlet = person.outlet;
   if (['payment', 'expense', 'salaryPayment'].includes(kind) && !(kind === 'expense' && person.role === 'cashier') && !['Bank', 'UPI', 'Cash'].includes(row.mode)) fail('Choose a payment mode.');
   if ((['sale', 'purchase', 'payment', 'expense'].includes(kind) || kind === 'salary' && !state.live) && !OUTLETS.includes(row.outlet)) fail('Choose an outlet.');
+  const vendor = ['purchase','payment'].includes(kind) ? state.vendors.find(v => v.id === row.vendor) : null;
+  const paidOnPurchase = state.live && kind === 'purchase' && vendor?.payOnPurchase === true;
   if (state.live && ['purchase','payment'].includes(kind)) {
-    const vendor = state.vendors.find(v => v.id === row.vendor);
     if (!vendor || !vendorOpeningConfirmed(state, vendor, row.date)) fail('Confirm the supplier opening balance in the supplier master first.');
     if (row.date < vendor.openingDate) fail('Entry date cannot be earlier than the supplier opening balance date.');
     if (kind === 'purchase') {
-      if (vendor.creditDays === null || vendor.creditDays === undefined || vendor.creditLimit === null || vendor.creditLimit === undefined) fail('Set this supplier’s credit period and acceptable credit limit first.');
-      const due = new Date(`${row.date}T12:00:00Z`); due.setUTCDate(due.getUTCDate() + vendor.creditDays);
-      row.dueDate = due.toISOString().slice(0,10);
+      if (paidOnPurchase) row.dueDate = row.date;
+      else {
+        if (vendor.creditDays === null || vendor.creditDays === undefined || vendor.creditLimit === null || vendor.creditLimit === undefined) fail('Set this supplier’s credit period and acceptable credit limit first.');
+        const due = new Date(`${row.date}T12:00:00Z`); due.setUTCDate(due.getUTCDate() + vendor.creditDays);
+        row.dueDate = due.toISOString().slice(0,10);
+      }
     }
   }
   if (kind === 'sale') {
-    if (state.sales.some(s => s.date === row.date && s.outlet === row.outlet)) fail('A collection for this outlet and date already exists.');
-    for (const key of ['sales', 'cash', 'upi', 'card', 'platforms', 'due', 'complimentary', 'advance', 'refund', 'opening', 'banked', 'counted']) row[key] = positive(row[key] || 0, key, true);
+    if(row.collectionFormat && row.collectionFormat!=='simple-v1')fail('Unknown collection format.');
+    if(row.collectionFormat==='simple-v1')normalizeCollection(row);
+    if (state.sales.some(s => s.date === row.date && s.outlet === row.outlet)) {
+      if (!state.live) fail('A collection for this outlet and date already exists.');
+      const conflict = new Error('A collection is already saved for this outlet and date. Close this form to review the saved entry.');
+      conflict.status = 409;
+      throw conflict;
+    }
+    for (const key of ['sales', 'cash', 'upi', 'card', 'platforms', 'due', 'complimentary', 'advance', 'refund', 'opening', 'banked', 'counted']) {
+      if(row.collectionFormat==='simple-v1'&&['sales','cash','upi','card','due'].includes(key))continue;
+      row[key] = positive(row[key] || 0, key, true);
+    }
     row.status = 'Submitted'; state.sales.push(row);
   } else if (kind === 'purchase') {
     row.amount = positive(row.amount, 'bill amount');
@@ -107,15 +122,24 @@ export function addRecord(state, person, kind, input) {
     if (!['Ingredients', 'Packaging'].includes(row.category)) fail('Choose a purchase category.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(row.dueDate || '') || row.dueDate < row.date || Number.isNaN(Date.parse(row.dueDate)) || new Date(`${row.dueDate}T12:00:00Z`).toISOString().slice(0, 10) !== row.dueDate) fail('Choose a valid due date on or after the bill date.');
     if (row.invoice && state.purchases.some(p => p.vendor === row.vendor && String(p.invoice||'').toLowerCase().trim() === row.invoice.toLowerCase().trim())) fail('That supplier bill is already recorded.');
+    if (paidOnPurchase && !['Bank', 'UPI', 'Cash'].includes(row.mode)) fail('Choose the payment mode: this supplier is paid at once. Refresh the purchase form if the field is missing.');
     row.reviewed = false; state.purchases.push(row);
+    if (paidOnPurchase) {
+      state.payments.push({ id:`${row.id}-payment`, purchaseId:row.id, vendor:row.vendor, date:row.date,
+        outlet:row.outlet, amount:row.amount, mode:row.mode, by:person.name,
+        reference:`Automatic payment · ${row.id}`, automatic:true });
+    }
   } else if (kind === 'payment') {
-    const vendor = state.vendors.find(v => v.id === row.vendor);
     if (!vendor) fail('Choose a supplier.');
     if (!row.reference?.trim()) fail('Enter the payment reference.');
     row.amount = positive(row.amount, 'payment amount');
-    if (state.live && state.payments.some(p => p.vendor === row.vendor && p.reference.toLowerCase().trim() === row.reference.toLowerCase().trim())) fail('That supplier payment reference already exists.');
-    if (state.purchases.some(p => p.vendor === row.vendor && !p.reviewed && p.date <= row.date)) fail('The owner must review this supplier’s pending bills before payment in this preview.');
-    if (row.amount > supplierBalance(state, vendor, row.date, row.outlet)) fail('Payment exceeds the supplier balance for this outlet and date.');
+    if (state.live && state.payments.some(p => p.vendor === row.vendor && String(p.reference || '').toLowerCase().trim() === row.reference.toLowerCase().trim())) fail('That supplier payment reference already exists.');
+    const balance = supplierBalance(state, vendor, row.date, state.live ? 'all' : row.outlet);
+    if ((!state.live || balance > 0) && state.purchases.some(p => p.vendor === row.vendor && !p.reviewed && p.date <= row.date &&
+      (!state.live || round(sum(state.payments.filter(payment => payment.purchaseId === p.id && payment.date <= row.date), 'amount')) < p.amount))) {
+      fail('The owner must review this supplier’s pending bills before payment.');
+    }
+    if (!state.live && row.amount > balance) fail('Payment exceeds the supplier balance for this outlet and date.');
     state.payments.push(row);
   } else if (kind === 'expense') {
     row.amount = positive(row.amount, 'expense amount');
@@ -145,11 +169,17 @@ export function addRecord(state, person, kind, input) {
     state.payroll.push(row);
   } else if (kind === 'salaryPayment') {
     const employee = state.payroll.find(p => p.id === row.employee);
+    const master = state.live && state.employees.find(e=>e.id===row.employeeId);
+    if(state.live && row.employeeId && !master)fail('Choose an employee from the master.');
+    if(master){row.amount=positive(row.amount,'salary payment');row.name=master.name;delete row.employee;state.salaryPayments.push(row);}
+    else {
     if (!employee) fail('Choose an employee.');
     if (state.live && row.date < employee.date) fail('Payment date cannot be before the salary month.');
     row.amount = positive(row.amount, 'salary payment');
-    if (row.amount > salaryRemaining(state, employee, row.date)) fail('Payment exceeds the remaining salary balance.');
+    if (!state.live && row.amount > salaryRemaining(state, employee, row.date)) fail('Payment exceeds the remaining salary balance.');
+    if(state.live)row.employeeId=employee.employeeId;
     state.salaryPayments.push(row);
+    }
   } else {
     if (!(row.category in state.budgets)) fail('Choose a budget category.');
     state.budgets[row.category] = positive(row.amount, 'budget', true);

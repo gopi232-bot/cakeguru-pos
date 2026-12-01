@@ -1,7 +1,7 @@
 import { SHOP_BUDGETS, monthEnd, validDate, freeCash, missingOutletSalesDays } from './finance-workspace-model.js';
 import { OUTLETS, cashPosition } from './finance-prototype-model.js';
 import { commitmentLine, commitmentActuals, approvedVendorBudgetPlan, vendorPurchaseBudgetEnabled } from './finance-commitments-model.js';
-import { adjustedAmount, salaryRemaining } from './finance-balance-adjustments.js';
+import { adjustedAmount, salaryRemaining, salaryAccounts } from './finance-balance-adjustments.js';
 const sum=(rows,key)=>Math.round(rows.reduce((n,r)=>n+Number(r[key]||0),0)*100)/100;
 const fail=message=>{throw new Error(message);};
 export const indiaToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -80,6 +80,14 @@ export function expenseOutstanding(state,asOf) {
 function amount(value) {if(value===''||value===null||value===undefined||!Number.isFinite(Number(value))||Number(value)<0||Number(value)>100000000)fail('Enter a valid amount.');return Math.round(Number(value)*100)/100;}
 export function monthlyRecord(state,person,kind,input,today=indiaToday()) {
   initializeMonthly(state);
+  if(kind==='salaryBudgetLine') {
+    if(person.role!=='finance')fail('Only finance chooses the budget line for salary dues.');
+    const line=commitmentLine(state,input.month,String(input.key||''));
+    if(!line||line.costCategory!=='Salaries')fail('Choose a salary line from the budget plan.');
+    state.salaryBudgetLine=line.id;
+    state.activity.unshift({date:today,by:person.name,action:'Chose the budget line for salary dues',detail:line.name});
+    return;
+  }
   if(kind==='expenseSubcategory') {
     if(person.role!=='finance')fail('Only finance can add expense subcategories.');
     if(!EXPENSE_CATEGORIES.includes(input.parent))fail('Choose a main expense category.');
@@ -124,9 +132,10 @@ export function monthlyRecord(state,person,kind,input,today=indiaToday()) {
     if(!validDate(input.date)||input.date<state.startDate||input.date>today)fail('Choose a valid expense date.');
     if(!EXPENSE_CATEGORIES.includes(input.category))fail('Choose an expense category.');
     if(!validDate(input.dueDate)||input.dueDate<input.date)fail('Choose a valid payment due date.');
-    const outlet=person.outlet||input.outlet;if(!OUTLETS.includes(outlet))fail('Choose a location.');
+    const outlet=person.role==='cashier'?person.outlet:'Whole bakery';
+    if(person.role==='cashier'&&!OUTLETS.includes(outlet))fail('Choose a location.');
     const child=input.subcategory?state.expenseSubcategories.find(c=>c.id===input.subcategory):null;
-    if(input.subcategory&&(!child||child.parent!==input.category||child.outlet!==outlet))fail('Choose a subcategory belonging to this expense category and location.');
+    if(input.subcategory&&(!child||child.parent!==input.category||person.role==='cashier'&&child.outlet!==outlet))fail('Choose a subcategory belonging to this expense category.');
     const budgetItem=input.budgetLine?commitmentLine(state,input.date.slice(0,7),input.budgetLine):null;
     if(input.budgetLine&&(!budgetItem||budgetItem.costCategory!==input.category||person.role!=='finance'))fail('Choose a matching budget item for this expense.');
     if(typeof input.description!=='string'||!input.description.trim()||input.description.length>200)fail('Enter an expense description.');
@@ -135,15 +144,14 @@ export function monthlyRecord(state,person,kind,input,today=indiaToday()) {
     if(paid>0&&!['Bank','UPI','Cash'].includes(input.mode))fail('Choose a payment mode.');
     if(person.role==='cashier'&&state.sales.some(s=>s.date===input.date&&s.outlet===outlet&&s.status==='Reviewed'))fail('This day has been reviewed. Ask finance to check it.');
     const row={id:crypto.randomUUID(),date:input.date,dueDate:input.dueDate,category:input.category,subcategory:child?.id||'',budgetLine:budgetItem?.id||'',description:input.description.trim(),outlet,amount:total,by:person.name};state.expenseDues.push(row);
-    if(paid>0)state.expenses.push({...row,id:crypto.randomUUID(),expenseDueId:row.id,amount:paid,mode:input.mode});
-    if(paid>0&&input.mode==='Cash')for(const s of state.sales)if(s.date===input.date&&s.outlet===outlet)s.status='Submitted';
+    if(paid>0)state.expenses.push({...row,id:crypto.randomUUID(),expenseDueId:row.id,amount:paid,mode:input.mode,drawerUnassigned:person.role==='finance'});
+    if(person.role==='cashier'&&paid>0&&input.mode==='Cash')for(const s of state.sales)if(s.date===input.date&&s.outlet===outlet)s.status='Submitted';
   } else if(kind==='expensePayment') {
     if(person.role!=='finance')fail('Only finance can settle unpaid expenses.');
     const due=expenseOutstanding(state,input.date).find(r=>r.id===input.id),paid=amount(input.amount);
     if(!due||!validDate(input.date)||input.date<state.startDate||input.date>today||paid<=0||paid>due.remaining)fail('Check the payment date and remaining expense balance.');
     if(!['Bank','UPI','Cash'].includes(input.mode))fail('Choose a payment mode.');
-    state.expenses.push({...due,id:crypto.randomUUID(),expenseDueId:due.id,date:input.date,amount:paid,mode:input.mode,by:person.name});
-    if(input.mode==='Cash')for(const s of state.sales)if(s.date===input.date&&s.outlet===due.outlet)s.status='Submitted';
+    state.expenses.push({...due,id:crypto.randomUUID(),expenseDueId:due.id,date:input.date,amount:paid,mode:input.mode,by:person.name,outlet:'Whole bakery',drawerUnassigned:true});
   } else if(kind==='finalReport') {
     if(person.role!=='owner')fail('Only the owner can finalise the month snapshot.');
     const report=ownerSnapshot(state,input.month,today);if(report.to>=today)fail('Finalise after the last day of the month.');
@@ -176,7 +184,7 @@ export function ownerSnapshot(state,month,today=indiaToday()) {
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month||'')||`${month}-01`<state.startDate)fail('Choose a reporting month on or after the start date.');
   const to=monthEnd(month),from=`${month}-01`,cutoff=to<today?to:today;
   const inMonth=rows=>rows.filter(r=>r.date>=from&&r.date<=cutoff),plan=budgetPlan(state,month),costs=monthlyActual(state,month),cash=freeCash(state,month,cutoff);
-  const sales=inMonth(state.sales),salaries=state.payroll.filter(p=>p.date<=cutoff),unpaidSalary=sum(salaries.map(p=>({amount:Math.max(0,salaryRemaining(state,p,cutoff))})),'amount');
+  const sales=inMonth(state.sales),salaries=state.payroll.filter(p=>p.date<=cutoff),unpaidSalary=sum(salaryAccounts(state,cutoff),'pending');
   const expenses=expenseOutstanding(state,cutoff),checks=[];
   const dayBook = dayBookActuals(state, month, cutoff);
   const imported=commitmentActuals(state,month);
@@ -187,9 +195,11 @@ export function ownerSnapshot(state,month,today=indiaToday()) {
   if(cash.missing)checks.push(`${cash.missing} supplier opening / credit details incomplete`);
   const pendingBills=state.purchases.filter(p=>p.date<=cutoff&&!p.reviewed).length;if(pendingBills)checks.push(`${pendingBills} supplier bills awaiting review`);
   const unreviewed=sales.filter(s=>s.status!=='Reviewed').length;if(unreviewed)checks.push(`${unreviewed} daily collections awaiting review`);
+  const pendingCashier=(state.cashierSubmissions||[]).filter(row=>row.status==='Pending'&&row.date<=cutoff).length;
+  if(pendingCashier)checks.push(`${pendingCashier} cashier submissions awaiting Finance review`);
   const missingSalary=state.employees.filter(e=>!state.payroll.some(p=>!p.openingBalance&&p.employeeId===e.id&&p.date.startsWith(month))).length;if(missingSalary)checks.push(`${missingSalary} employee salary dues missing (enter zero if none)`);
   const pendingBudgets=(state.budgetRequests||[]).filter(r=>r.status==='Pending'&&r.month<=month).length;if(pendingBudgets)checks.push(`${pendingBudgets} budget changes awaiting decision`);
   if(cash.variance!==null&&Math.abs(cash.variance)>0.01)checks.push('Cash / bank reconciliation difference to resolve');
   const vendorRows=cash.vendors.map(v=>({...v,budget:plan.vendors[v.id]||0,purchases:sum(inMonth(state.purchases).filter(p=>p.vendor===v.id),'amount')}));
-  return {month,from,to,cutoff,checks,missingDays,missingSalary,dayBookGross:dayBook?.gross,cash:{actual:cash.actual,asOf:cash.asOf,monthEnd:cash.monthEnd,free:cash.free,supplierNeed:cash.supplierNeed,collections:cash.collections,outflow:cash.outflow,variance:cash.variance,calculated:cash.calculated},sales:sum(sales,'sales'),salaryOutstanding:unpaidSalary,expenseOutstanding:sum(expenses,'remaining'),maturedExpenses:sum(expenses.filter(e=>e.dueDate<=cutoff),'remaining'),supplierOutstanding:sum(vendorRows.map(v=>({amount:Math.max(0,v.outstanding)})),'amount'),supplierAdvances:sum(vendorRows.map(v=>({amount:Math.max(0,-v.outstanding)})),'amount'),shop:imported?[...imported.groups,...(imported.unassigned?[{key:'Unassigned costs',budget:0,actual:imported.unassigned}]:[])]:Object.keys(SHOP_BUDGETS).map(key=>({key,budget:plan.shop[key]||0,actual:costs[key]||0})),vendors:vendorRows.map(({name,budget,purchases,outstanding,matured,excess,required})=>({name,budget,purchases,outstanding,matured,excess,required})),outlets:OUTLETS.slice(0,2).map(name=>({name,sales:sum(sales.filter(s=>s.outlet===name),'sales'),cashDifference:sum(sales.filter(s=>s.outlet===name).map(s=>({amount:cashPosition(state,s).difference})),'amount')}))};
+  return {month,from,to,cutoff,checks,missingDays,missingSalary,dayBookGross:dayBook?.gross,cash:{actual:cash.actual,asOf:cash.asOf,monthEnd:cash.monthEnd,free:cash.free,supplierNeed:cash.supplierNeed,collections:cash.collections,outflow:cash.outflow,variance:cash.variance,calculated:cash.calculated},sales:sum(sales,'sales'),salaryOutstanding:unpaidSalary,salaryAdvances:sum(salaryAccounts(state,cutoff),'advance'),expenseOutstanding:sum(expenses,'remaining'),maturedExpenses:sum(expenses.filter(e=>e.dueDate<=cutoff),'remaining'),supplierOutstanding:sum(vendorRows.map(v=>({amount:Math.max(0,v.outstanding)})),'amount'),supplierAdvances:sum(vendorRows.map(v=>({amount:Math.max(0,-v.outstanding)})),'amount'),shop:imported?[...imported.groups,...(imported.unassigned?[{key:'Unassigned costs',budget:0,actual:imported.unassigned}]:[])]:Object.keys(SHOP_BUDGETS).map(key=>({key,budget:plan.shop[key]||0,actual:costs[key]||0})),vendors:vendorRows.map(({name,budget,purchases,outstanding,matured,excess,required})=>({name,budget,purchases,outstanding,matured,excess,required})),outlets:OUTLETS.slice(0,2).map(name=>({name,sales:sum(sales.filter(s=>s.outlet===name),'sales'),cashDifference:sales.some(s=>s.outlet===name&&cashPosition(state,s).difference===null)?null:sum(sales.filter(s=>s.outlet===name).map(s=>({amount:cashPosition(state,s).difference})),'amount')}))};
 }

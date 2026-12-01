@@ -461,6 +461,7 @@ body.locked .sidebar, body.locked .main-col { visibility: hidden; }
 #lock { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; padding: 16px;
   background: radial-gradient(circle at 30% 20%, var(--brand-soft), var(--bg) 60%); overflow: auto; }
 #lock[hidden] { display: none; }
+#lock { align-items: safe center; }   /* a tall form, like first set-up, starts at the top and scrolls */
 .lock-card { width: 100%; max-width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 24px 22px; box-shadow: 0 10px 40px rgba(60,40,30,.15); text-align: center; }
 .lock-logo { display: block; width: 132px; height: 132px; margin: -6px auto 2px; animation: bw-bob 3.2s ease-in-out infinite; }
 @keyframes bw-bob { 50% { transform: translateY(-5px) rotate(-2deg); } }

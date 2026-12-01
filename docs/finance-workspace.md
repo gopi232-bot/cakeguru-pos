@@ -1,5 +1,7 @@
 # Finance workspace
 
+**Changed 1 Dec 2026 (R123, R124).** A new workspace starts with zero budgets, no suppliers and the start month the owner chooses. "Paid at once" is a supplier setting and the salary budget line is chosen in Budgets. The October 2026 import tools described further down were Cake Guru's one-time work and are no longer in the product; those sections, and the fixed dates and amounts, are kept only as history of Cake Guru's workspace.
+
 The finance workspace is a module in the existing app and SQLite database. It is available at `/finance`, with a link on the dashboard. `/finance-prototype.html` remains a fictional browser-only demonstration and is not the operational workspace.
 
 ## Run the prepared trial
@@ -117,3 +119,20 @@ Deployment 706e8ffb-65a6-437e-944e-b7cb6b62d35b succeeded; HTTPS health/client m
 R95 purchase budget source: the Owner explicitly replaced the fixed INR 2200000 purchase commitment with the sum of approved active vendor allocations from October 2026. A backed-up one-time FINANCE_PURCHASE_BUDGET_BASIS_B64 request enables purchaseBudgetBasis.method=approved-vendors. Shared calculations update the purchase category, legacy comparison, overall monthly total and live owner report once, excluding pending/rejected requests and approved removed allocations. Overall purchase edit/removal requests cannot override the sum; individual vendor changes retain Owner approval. Original imported plans and saved final snapshots remain untouched. Required checks: 47 modules, 181 tests passed.
 
 Verified Applied in successful deployment b76fa29d-5fd1-40d6-bd5c-2bec0ca26cbd at 2026-11-05T16:25:45.385Z. Receipt 6b27343e910829bcc892d44bb2b8222766b2616bc49039163072a503f6d79afe: 87 active vendors, purchase budget INR 2683640, overall monthly budget before INR 5196460 and after INR 5680100. Refreshed the live Owner tab and verified Revision 136, purchase cost INR 2206582, remaining INR 477058 and usage 82.2 percent. Screenshot saved at output/reports/Purchase-Budget-Vendor-Total.png. Consumed one-time request cleared without another deployment.
+
+
+## Verified release, 23 November 2026
+
+Deployment `f3ac088d-505d-4163-9d44-bdaeceaa7ede` serves `cg-v103-compact-collection-details`. Includes R110 running salary balances and R111 compact new and historical collection views. Google Drive source layout was checked against the latest 22 November sheet. All 218 tests and browser checks passed. Nine public files match local SHA256 hashes. HTTPS health is 200, the Owner remains configured, and unauthenticated workspace access returns 401. No operational transactions were posted for verification.
+
+The earlier deployment `123aed8f-77f8-4aa9-84e9-e7f15e48ca97` reported SUCCESS but still served v99; its completion was not publicly verified. For this release, source chunks were set directly with `skipDeploys:true`, followed by count/hash and empty unused source chunks. The existing image was then reconnected after updating its start command. Do not treat a staged-variable commit or deployment status alone as proof of published code.
+
+Previous source hash: `66acc96135580e7ef4877de9e260ff8e75c635d30dd7dd231b27295d6054865a`, 101 chunks. The loader requires the expected release hash. On the next release update the loader's expected hash as well as the source variables before reconnecting the image. Existing seed, import payload, database, sign-ins and volume configuration must remain intact. Build/update scripts and verification receipts are under ignored `tmp/`; never print source chunks or credentials. No Git commit or push was performed.
+
+## Front-end bulk upload, 29 November 2026
+
+R113 adds Bulk upload in the Finance and Purchase top bar. It accepts normalized CSV/XLSX files, one type at a time, matches existing masters, previews without posting, and saves Ready rows only after a backup and a current-revision/file check. No master, budget, credit rule, approval or balance rule is invented. A source receipt prevents repeat uploads. Purchase bills stay unreviewed; Local Purchase keeps its existing automatic payment. Unknown and possible duplicate rows are held for manual review.
+
+Verified release `cg-v105-bulk-upload`, deployment `fef8374b-aea7-409c-8ce7-9123c4a450c5`, source hash `a3ceaf6fb2b32422cb8c207397abe58547b6d45a3f6940963d00b6dbe24758aa` (101 chunks). Ten public asset hashes, health and sign-in protection verified. All 225 tests and 69-module syntax check passed. The first live expense preview exposed a wrong item-name lookup; nothing was posted for those rows before correction. The corrected preview and imports passed in the browser.
+
+Completed matched front-end imports: 26 purchase bills INR 160912, 61 salary payments INR 857899, 27 supplier payments INR 948208 and three expense bills/payments INR 294310. The payroll recheck used names, role/department details, narration and clear spelling variants; no master was changed. CSV register exports independently reconcile November salary payments INR 931947 (68 rows), purchases INR 861527 (125 rows), supplier payments INR 1199949 and expense payments including principal INR 518544. Twenty-two source-reported cash payments INR 31866 remain blocked until Owner review of the new bills; one bank payment INR 4209 is already recorded. One Jk Foods bill INR 6108 has no source payment split. The second Puratos INR 100000 voucher on 26 November remains held as a possible duplicate. These register totals do not certify that the month is complete. Updated stakeholder questions, narration mappings and pending-payment files are under `output/reports/November-2026-import/`; source analysis, receipts and independent reconciliation are under ignored `tmp/november-finance-intake/`. No commit or push.

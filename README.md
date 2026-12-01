@@ -13,9 +13,7 @@ npm start
 
 Open http://localhost:3000 for the **POS** and http://localhost:3000/dashboard for the **dashboard**. On a tablet on the same Wi-Fi, use `http://<this-pc's-IP>:3000`.
 
-Give the owner a dashboard sign-in once: sign in to the POS with the Owner PIN, then **Staff → Edit** yourself (email or mobile and a password). On a server, `npm run set-login -- "Owner" owner@yourbakery.in <password>` does the same.
-
-The first start creates `data/cakeguru.db` with demo products, cake options, customers and wholesale accounts. Delete that file to start over.
+The first start creates `data/cakeguru.db`, **blank**: no menu, staff or PINs. On the server computer, open http://localhost:3000 and set up the bakery: its name, the owner's name, PIN and dashboard sign-in. On a server with no screen, run `npm run first-owner -- "<name>" you@yourbakery.in <password>`; the owner changes that temporary password at the first sign-in, then sets a PIN under Staff. **Never delete `data/cakeguru.db` once it holds your records.**
 
 **Demo bakery for prospects:** "Sunrise Bakes" is a made-up bakery with three outlets, two weeks of sales, cake orders, kitchen stock and purchasing, kept in `data/demo/`. It never opens the shop's own data.
 
@@ -262,17 +260,7 @@ One installation can run several shops and a central kitchen (**Outlets**, admin
 - Type your PIN on the lock screen and tap **⏱ Clock in / out**. Breaks work the same way.
 - **Staff → Time sheets** shows hours per person. Managers can fix shifts (a reason is required and kept) and export a CSV for payroll.
 
-**Demo PINs** (fresh database only; change or remove them)
-
-| Person | Role | PIN |
-|---|---|---|
-| Owner | admin | 1234 |
-| Meera | manager | 2222 |
-| Ravi | cashier | 1111 |
-| Sam | cashier + wholesale | 3333 |
-| Arjun | time clock only | 4444 |
-
-On an existing database, the old manager PIN becomes the Owner's PIN. Change it with 🔑 after signing in.
+A new installation has no ready-made PINs. On a database from before staff accounts existed, the old manager PIN becomes the Owner's PIN. Change it with 🔑 after signing in.
 
 ## Backups
 
@@ -282,7 +270,7 @@ On an existing database, the old manager PIN becomes the Owner's PIN. Change it 
 
 ## Layout
 
-- `server/db.js`: SQLite schema and demo seed
+- `server/db.js`: SQLite schema and starting settings (sample data is in `scripts/sample-bakery.mjs`, for the demo and tests)
 - `server/index.js`: JSON API (Express)
 - `server/backup.js`, `scripts/`: backups, restore and device codes
 - `Dockerfile`, `deploy/`: hosting configs (see `docs/DEPLOY.md`)

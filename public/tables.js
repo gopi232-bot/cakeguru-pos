@@ -49,6 +49,31 @@ export function sortTableRows(rows,index,direction='asc') {
   }).map(item=>item.row);
 }
 
+// Move the existing editable rows so values, focusable controls and field names stay together.
+export function sortEntryTableRows(table, index, direction) {
+  const head = headerRow(table);
+  if (!head) return;
+  for (const body of table.tBodies) {
+    const rows = [...body.rows].filter(row => row !== head && row.cells.length === head.cells.length
+      && [...row.cells].every(cell => cell.colSpan === 1));
+    const entries = rows.map(row => ({ row, values:[...row.cells].map(cell => {
+      const control = cell.querySelector('input, select, textarea');
+      return control ? control.value : tidy(cell.querySelector('strong')?.textContent || mainText(cell));
+    }) }));
+    for (const entry of sortTableRows(entries, index, direction)) body.appendChild(entry.row);
+  }
+}
+
+export function pageEntryTableRows(table, requestedPage) {
+  const head = headerRow(table);
+  const rows = [...table.tBodies].flatMap(body => [...body.rows]).filter(row => row !== head
+    && row.cells.length === head?.cells.length && [...row.cells].every(cell => cell.colSpan === 1));
+  const page = clampPage(requestedPage, rows.length);
+  const start = (page - 1) * PAGE_SIZE;
+  rows.forEach((row,index) => row.classList.toggle('tt-hide', index < start || index >= start + PAGE_SIZE));
+  return { page, total:rows.length };
+}
+
 // ---------- Which tables ----------
 const DOCUMENT = '#print-area, .doc, .bill, .kot';
 const DOC_CLASS = /(^|\s)(doc-items|doc-totals|bill-items|bill-totals|deco-spec|signoff|count-table|layer-grid)(\s|$)/;
@@ -107,11 +132,75 @@ export const PDF_HINT = 'In the window that opens, choose "Save as PDF"';
 
 export function initTables({ print, head = () => '' } = {}) {
   const live = new Set();       // tables being looked after
+  const editableTables = new WeakSet();
   const states = new Map();     // page and filters survive a screen redrawing itself; a new screen starts fresh
   let pop = null;
   addEventListener('hashchange', () => { states.clear(); closePop(); });
 
   function closePop() { pop?.remove(); pop = null; }
+
+  function entrySorting(table) {
+    if (editableTables.has(table) || table.closest(DOCUMENT)) return;
+    const header = headerRow(table);
+    if (!header) return;
+    editableTables.add(table);
+    let sort = null;
+    let page = 1;
+    const pager = table.hasAttribute('data-entry-page') ? document.createElement('div') : null;
+    if (pager) {
+      pager.className = 'tt-bar tt-bottom';
+      table.after(pager);
+    }
+    const paintPage = () => {
+      if (!pager) return;
+      const result = pageEntryTableRows(table,page);
+      page = result.page;
+      pager.hidden = result.total <= PAGE_SIZE;
+      pager.innerHTML = `<span class="tt-count">${rangeLabel(page,result.total)}</span><span class="tt-pages">${pageButtons(page,pageCount(result.total)).map(number => number === null ? '<span class="tt-gap">…</span>'
+        : `<button type="button" data-entry-p="${number}" class="${number===page?'on':''}" aria-label="Page ${number}" ${number===page?'aria-current="page"':''}>${number}</button>`).join('')}</span>`;
+      guard();
+    };
+    if (pager) pager.onclick = event => {
+      const button = event.target.closest('[data-entry-p]');
+      if (!button) return;
+      event.stopPropagation();
+      page = Number(button.dataset.entryP);
+      paintPage();
+      pager.querySelector(`[data-entry-p="${page}"]`)?.focus({preventScroll:true});
+      header.scrollIntoView({block:'start'});
+    };
+    const buttons = [];
+    for (const [index, cell] of [...header.cells].entries()) {
+      const label = cellText(cell);
+      if (!label) continue;
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'tt-sort'; button.textContent = '↕';
+      button.setAttribute('aria-label', `Sort ${label} ascending`);
+      button.title = `Sort ${label} ascending`;
+      cell.append(button);
+      buttons.push({ cell, button, label, index });
+      const toggle = () => {
+        const direction = sort?.index === index && sort.direction === 'asc' ? 'desc' : 'asc';
+        sort = { index, direction };
+        sortEntryTableRows(table,index,direction);
+        page = 1;
+        paintPage();
+        for (const item of buttons) {
+          const active = item.index === index;
+          const next = active && direction === 'asc' ? 'descending' : 'ascending';
+          item.cell.setAttribute('aria-sort', active ? direction === 'asc' ? 'ascending' : 'descending' : 'none');
+          item.button.textContent = active ? direction === 'asc' ? '↑' : '↓' : '↕';
+          item.button.title = `Sort ${item.label} ${next}`;
+          item.button.setAttribute('aria-label', item.button.title);
+        }
+        guard();
+      };
+      button.onclick = event => { event.stopPropagation(); toggle(); };
+      cell.onclick = event => { if (!event.target.closest('button,input,select,a')) toggle(); };
+      cell.style.cursor = 'pointer';
+    }
+    paintPage();
+  }
 
   function read(e) {
     const { table } = e;
@@ -167,7 +256,7 @@ export function initTables({ print, head = () => '' } = {}) {
     for (const r of e.rows) r.tr.classList.toggle('tt-hide', !shown.has(r));
     const groups = new Set([...shown].map(r => r.group));
     for (const x of e.extras) {
-      const see = x.group ? groups.has(x.tr) : e.rows.length === 0 || (!on && (x.after ? shown.has(x.after) : e.state.page === 1));
+      const see = x.group ? groups.has(x.tr) : e.rows.length === 0 || ((!on || x.tr.matches('.budget-detail-row')) && (x.after ? shown.has(x.after) : e.state.page === 1));
       x.tr.classList.toggle('tt-hide', !see);
     }
     const foot = [...(e.table.tFoot?.rows || []), ...e.pinned];
@@ -363,6 +452,7 @@ export function initTables({ print, head = () => '' } = {}) {
   }
 
   function scan(records) {
+    for (const table of document.querySelectorAll('table[data-entry-sort]')) entrySorting(table);
     for (const e of [...live]) {
       if (e.table.isConnected) continue;
       e.top.remove(); e.bottom.remove(); live.delete(e);

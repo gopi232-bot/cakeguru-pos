@@ -8,11 +8,13 @@
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
     "test": "node --test tests/*.test.js",
+    "test:cloud": "node --env-file=.env.cloud --test tests/multi-site-hub.test.js",
     "check": "node scripts/check-source.mjs",
     "backup": "node scripts/backup.js",
     "restore": "node scripts/restore.js",
     "device-code": "node scripts/device-code.js",
     "set-login": "node scripts/set-login.js",
+    "first-owner": "node scripts/first-owner.js",
     "demo": "node scripts/demo-start.mjs",
     "finance:trial": "node scripts/finance-trial.mjs",
     "finance:hosted": "node scripts/finance-hosted.mjs",
@@ -24,6 +26,7 @@
   "dependencies": {
     "express": "^4.21.2",
     "nodemailer": "^10.1.7",
+    "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   }

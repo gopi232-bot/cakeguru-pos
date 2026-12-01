@@ -1,12 +1,12 @@
 # Android apps
 
-Cake Guru has four installable apps, all served by the same server, so every update reaches them at once:
+BakeWise has four installable apps, all served by the same server, so every update reaches them at once:
 
 | App | For | Address | Colour |
 |---|---|---|---|
-| **Cake Guru POS** | Counter staff and bakers: till, orders, production, stock, End of Day | `/` | Deep teal |
-| **CG Dashboard** | Owner, managers, office: every outlet, products, reports, wholesale, staff, settings | `/dashboard` | Near-black teal |
-| **Order cakes** | Retail customers: shop, cake designer, order tracking | `/shop` | Cake Guru teal |
+| **BakeWise POS** | Counter staff and bakers: till, orders, production, stock, End of Day | `/` | Deep teal |
+| **BakeWise Dashboard** | Owner, managers, office: every outlet, products, reports, wholesale, staff, settings | `/dashboard` | Near-black teal |
+| **Order cakes** | Retail customers: shop, cake designer, order tracking | `/shop` | Teal |
 | **Wholesale** | Wholesale buyers: portal | `/portal` | Muted teal |
 
 They are *installable web apps* (PWAs): an icon on the home screen, a full-screen window, app shortcuts, and a "No connection" page when offline. Business data always comes live from the server; nothing is stored on the phone.
@@ -45,7 +45,7 @@ For each app (`deploy/android/staff`, `deploy/android/dashboard` and `deploy/and
    The first build asks to create a signing key (`android.keystore`). **Keep the keystore and its passwords safe and backed up**: without them you cannot update the app.
 3. In Play Console create the app, upload `app-release-bundle.aab`, fill in the store listing (screenshots, description, privacy policy URL) and send it for review.
 4. In Play Console → **Test and release → App integrity**, copy the **SHA-256 certificate fingerprint** of the app signing key.
-5. In Cake Guru → **Settings → Android apps**, enter both package names and the fingerprint(s), and save. Check `https://<your domain>/.well-known/assetlinks.json` shows them.
+5. In BakeWise → **Settings → Android apps**, enter both package names and the fingerprint(s), and save. Check `https://<your domain>/.well-known/assetlinks.json` shows them.
 
 Once the fingerprint is in place the Play Store apps open full-screen with no browser bar. Until then they still work, with a thin address bar at the top.
 

@@ -1,6 +1,6 @@
 {
   "id": "/portal",
-  "name": "Cake Guru — Wholesale portal",
+  "name": "Wholesale portal",
   "short_name": "Wholesale",
   "description": "Order from your menu, change upcoming orders, and see invoices and statements",
   "start_url": "/portal?source=app",

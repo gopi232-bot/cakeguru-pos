@@ -57,7 +57,7 @@ Work through this list once, in order.
 | 16 | Set up devices used outside the shop | Staff → Devices | [ ] |
 | 17 | Decide maker-checker, roll-over time and waste reasons; do the first Start of Day | Settings → Business day | [ ] |
 
-> A new installation may contain **demo data** with demo staff. Start on a clean database at go-live, or make every demo person inactive. Demo sign-ins are listed only in the demo's own file, never in these manuals.
+> A new installation starts **blank**, with no ready-made PIN. The first owner is set up on the server computer at `http://localhost`, or with `npm run first-owner` on a server with no screen. An installation made before 1 Dec 2026 may still contain sample data and sample staff: make every sample person inactive and change any easy PIN before go-live.
 
 # 3. Settings reference
 
@@ -113,7 +113,7 @@ Open **Settings** (owner only). Change what you need and press **Save settings**
 
 - **UPI ID** and **name shown in UPI apps:** payment links and QR codes pay this account directly. Staff confirm such payments with **Mark paid** after checking the bank.
 - **Public web address:** the `https://` address customers use. Leave it empty while the app is used only inside the shop.
-- **WhatsApp updates:** messages to customers who agreed (order confirmed, payment link, payment received, ready, reminder). Uses Meta's WhatsApp Cloud API with approved templates; their text is in `docs/WHATSAPP.md`.
+- **WhatsApp updates:** messages to customers who agreed (order confirmed, payment link, payment received, ready, reminder). Uses Meta's WhatsApp Cloud API with approved templates; their text is in `docs/WHATSAPP.md`. The BakeWise plan includes 1,000 messages per outlet a month; **Reports → WhatsApp messages** shows how many each outlet has sent, and anything above the plan is billed at cost.
 - **Razorpay:** with your own Razorpay keys, customers can **Pay online** and the payment records itself. Test with test keys and a ₹1 payment first. Secrets are never shown again after saving.
 
 ## 3.6 Online shop & portal, wholesale, reports email
@@ -214,7 +214,28 @@ Anyone who can see a table or report can print or export it (PDF, CSV, Excel). T
 
 Five wrong passwords or codes pause that sign-in for 15 minutes.
 
-## 4.5 Trusted devices
+## 4.5 Head-office sign-in on the BakeWise cloud
+
+When the bakery's sites are linked to the BakeWise cloud, the owner and head office can see every outlet's figures from anywhere at the cloud's address followed by `/cloud`. These logins belong to the cloud, not to any till: they are separate from staff PINs and dashboard passwords, and each one sees this bakery only.
+
+| Kind | Can do |
+|---|---|
+| Owner | See the figures; add head-office logins, switch them off and on, give a new setup code |
+| Head office | See the figures only |
+
+1. BakeWise adds the bakery owner's first login and gives the owner a **setup code** (like `ABCD-EFGH-JKLM`) in person or on a call.
+2. The owner opens `/cloud`, chooses **First time or new code**, enters their email or mobile, the code and a new password of 8 or more characters.
+3. To add head office: **Logins → Add a login** (name, email or mobile, Owner or Head office). Hand over the code the same way. Never send a code by message or photo.
+
+| Situation | What to do |
+|---|---|
+| Forgot the password | The owner presses **New code** next to the person (BakeWise does this for an owner). The old password stops at once and they are signed out everywhere |
+| Someone leaves | **Switch off**. They are signed out at once |
+| Five wrong passwords | That login waits 15 minutes |
+
+A code works once, for 3 days. A bakery always keeps at least one owner login, and an owner can't switch themselves off.
+
+## 4.6 Trusted devices
 
 Only devices on the shop's own network (if that setting is on) and devices set up with a one-time code can show the PIN pad.
 
@@ -381,17 +402,52 @@ Every backup is **one file** with the whole database and all photos, kept in `da
 | `TRUST_LOCAL_NETWORK` | not set | Set to `0` on cloud servers |
 | `BACKUP_DIR` | not set | Folder that receives a copy of every backup |
 | `TZ` | system | Time zone, `Asia/Kolkata` |
+| `SYNC_ROLE` | not set | `hub` makes this server the BakeWise cloud (chapter 12.1). Never set at a shop |
+| `HUB_DATABASE_URL` | not set | On the BakeWise cloud only: the PostgreSQL (Supabase) address. Not set: the cloud keeps its data in its own SQLite file. Keep it secret |
+| `HUB_DATABASE_SCHEMA` | `bakewise` | The part of that database the cloud uses |
+| `HUB_DATABASE_CA` | not set | File with the database's certificate, so the connection is checked as well as encrypted |
 
 **Updating:** back up, stop the app, replace the program files (keep the `data` folder), run `npm ci --omit=dev`, start the app. The database upgrades itself on start. `/healthz` returns `{"ok":true}` for an uptime monitor.
 
-**Several sites (planned).** Each outlet and production unit will have its own server computer and keep billing without internet, sending its work to one cloud copy per bakery for head office, the owner's phone and the online shop. Menu and price changes will then be made at head office only. This is approved but not built yet; until then all outlets share one server.
+## 12.1 Several sites and the BakeWise cloud
+
+Each outlet and production unit can have its own server computer that keeps billing without internet and sends its sales to the **BakeWise cloud**, where head office sees every outlet (chapter 4.5). The cloud holds every bakery in one database and keeps each bakery's records apart. This is built and tested but **not yet in use**: it starts when you approve a cloud provider account and its cost. Until then all outlets share one server.
+
+**Linking a till as a site** (owner, once per server, needs the internet once):
+
+1. BakeWise adds the site on the cloud and gives you a **site key**, shown only once.
+2. On the site's server: **Dashboard → Outlets & staff → Sites & cloud copy → Link this computer as a site**. Enter the **Cloud copy address**, the **Site number** and the **Site key**, then **Link as a site**.
+3. Everything already on the computer goes up once. After that, each change goes up within seconds.
+
+The same screen then shows the site's status: entries **still waiting** to send, when it last reached the cloud, and any problem. **Send now** tries straight away. If the internet is down, billing carries on and the waiting entries go up when it is back. If the screen says the cloud has this site's work only up to an earlier entry, call BakeWise: another computer may be using the same site number.
+
+**On the BakeWise cloud** (run with `SYNC_ROLE=hub`, for BakeWise's operator only), the Sites screen lists bakeries and lets the operator:
+
+- **Add bakery**, and **Add site** to a bakery (the site key is shown once);
+- see each site's last report, entries waiting, clock and version, and each bakery's figures by day;
+- see each bakery's WhatsApp messages per outlet for the month, and how many are above the 1,000 included, for its invoice;
+- add a bakery's first owner login or give a new code (chapter 4.5);
+- **Export** one bakery to a file, and **Restore a bakery from a file**;
+- make and keep track of each bakery's **invoices** (below).
+
+**Invoicing bakeries.** First, once: fill in **BakeWise billing details and prices** at the bottom of the Sites screen: the company name, address, GSTIN, PAN, bank or UPI details, and the prices (₹10,000 a year per outlet, ₹30,000 set-up, free for the first 10 bakeries, WhatsApp extra per message, 18% GST, days to pay). The SAC code is 997331, which the CA confirmed. Then, for each bakery, fill in its **billing details**: legal name, address, and GSTIN or state.
+
+1. Under the bakery, press **New invoice**. It suggests the outlets the bakery runs (the central kitchen counts as one, head office does not), the date the next year starts, whether the set-up fee is due or free, and the WhatsApp months not yet billed.
+2. Press **Preview** to see the lines, the GST (CGST + SGST in BakeWise's own state, IGST for another state) and the total in figures and words.
+3. Press **Issue invoice**. It gets the next number, for example BW/2026-27/0001. **Print** opens it to print or save as PDF.
+
+When the money comes in, press **Mark paid** and enter the date and the payment reference (UTR or UPI id). A wrong invoice is **Cancelled** with a reason, never deleted; its number stays in the series and is not used again. A paid invoice cannot be cancelled. The app will not bill the same year, the set-up fee or a WhatsApp month twice, and bills WhatsApp only for months that have ended. An overdue invoice is marked ⚠️ Overdue. The bakery's owner sees their invoices at `/cloud`.
+
+**The cloud's database.** The BakeWise cloud keeps every bakery's data in Supabase (PostgreSQL) once `HUB_DATABASE_URL` is set on the cloud server; it creates its tables there by itself on start. In Supabase, open the project, press **Connect**, and copy the **Session pooler** address; put the database password into it. Keep the address only in the server's settings. Inside the database each bakery is locked apart: the cloud reads and writes one bakery at a time through a restricted role that cannot see any other bakery. Shop computers never use this database.
+
+**Export and restore one bakery.** An export file holds everything the cloud has for one bakery and nothing of any other; keep it as safely as a backup. A restore first shows what the file holds and refuses a damaged or edited file, or one that clashes with another bakery, without changing anything. Replacing a bakery needs its name typed; what the cloud held for it just before is saved in the backups folder (ending `-before-restore.json.gz`), so a restore can be undone. Other bakeries are never touched. An export from the SQLite cloud restores into the Supabase cloud and back, so this is also how a bakery moves. Afterwards that bakery's sites send everything they hold again by themselves, so work done after the export comes back. A record a shop deleted after the export stays in the cloud copy; bills are cancelled, never deleted, so sales figures are not affected.
 
 # 13. Troubleshooting
 
 | Problem | Cause and fix |
 |---|---|
 | "Can't reach the server" on a tablet | The server is off, asleep, or its address changed. Reserve its address in the router |
-| "Set up this device for staff" | The device isn't trusted. Use a setup code (4.5) |
+| "Set up this device for staff" | The device isn't trusted. Use a setup code (4.6) |
 | "PIN sign-in is paused" | 30 wrong PINs in 15 minutes. Wait, and find out who was guessing |
 | A biller has no Charge button | Correct: billers send to the cashier. At a one-person outlet give them the Cashier role too |
 | A cake isn't on the kitchen board | The advance isn't paid. The cashier collects it or a supervisor confirms it |

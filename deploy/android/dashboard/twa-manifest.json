@@ -1,8 +1,8 @@
 {
   "packageId": "in.yourbakery.dashboard",
   "host": "orders.yourbakery.in",
-  "name": "Cake Guru Dashboard",
-  "launcherName": "CG Dashboard",
+  "name": "BakeWise Dashboard",
+  "launcherName": "BW Dashboard",
   "display": "standalone",
   "orientation": "default",
   "themeColor": "#1d2b29",

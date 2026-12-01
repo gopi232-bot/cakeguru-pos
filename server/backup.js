@@ -94,7 +94,7 @@ export function restoreFrom(file) {
   let photos = 0;
   try {
     const hasFiles = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(FILES_TABLE);
-    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'orders'").get()) throw new Error(`${basename(file)} is not a Cake Guru backup`);
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'orders'").get()) throw new Error(`${basename(file)} is not a BakeWise backup`);
     if (hasFiles) {
       for (const f of db.prepare(`SELECT name, data FROM ${FILES_TABLE}`).all()) {
         if (basename(f.name) !== f.name) continue;

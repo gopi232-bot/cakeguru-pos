@@ -49,6 +49,7 @@ Tick what is included for this client.
 | Start / End of Day with maker-checker, late sales, day-end stock count | [ ] | |
 | Finance workspace (department PINs: bills, payments, salaries, expenses, budgets, collections) | [ ] | |
 | Trusted devices and nightly backups | [ ] | |
+| Several sites on the BakeWise cloud: sites keep billing offline, head-office sign-in at /cloud, one-bakery export and restore, BakeWise invoices to each bakery | [ ] | Built, needs an approved cloud account. Sites: |
 | Customisations (describe) | [ ] | |
 
 ## 1.2 Environment
@@ -295,7 +296,7 @@ The final terms are in the support agreement; these are the defaults.
 - Payments made to the bakery's own UPI ID are confirmed by staff with **Mark paid** after checking the bank; only Razorpay payments confirm themselves.
 - Printing uses the browser's print dialog, or a kitchen section's network printer; no cash-drawer or scanner drivers.
 - Staff devices must reach the server; the installed apps cannot sell without it.
-- All outlets share one server for now; outlets away from it need a working internet connection. Site servers with a cloud copy are planned, not built.
+- Until the bakery is on the BakeWise cloud, all outlets share one server and outlets away from it need a working internet connection. Site servers and the cloud are built and tested but need a cloud provider account the owner approves. On the cloud, only sales go up for now (stock, cake orders and menu from head office are later stages), and a record a shop deletes after a bakery export is not deleted again by a restore.
 - Items with sizes and add-ons are on the till only for now, not in the online shop, wholesale, bundles or indents.
 - Labels are not included; decided per client.
 - WhatsApp messages are sent only with approved templates and only to customers who opted in.

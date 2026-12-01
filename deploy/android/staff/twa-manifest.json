@@ -1,8 +1,8 @@
 {
   "packageId": "in.yourbakery.staff",
   "host": "orders.yourbakery.in",
-  "name": "Cake Guru POS",
-  "launcherName": "Cake Guru",
+  "name": "BakeWise POS",
+  "launcherName": "BakeWise",
   "display": "standalone",
   "orientation": "default",
   "themeColor": "#003d39",

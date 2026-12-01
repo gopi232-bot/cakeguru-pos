@@ -1,6 +1,6 @@
 {
   "id": "/shop",
-  "name": "Cake Guru — Order cakes online",
+  "name": "Order cakes online",
   "short_name": "Order cakes",
   "description": "Design a custom cake, order treats for pickup or delivery, and track your order",
   "start_url": "/shop?source=app",

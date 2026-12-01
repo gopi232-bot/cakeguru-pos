@@ -1,7 +1,7 @@
 import express from 'express';
 import { contextMiddleware,requestContext,runContext } from './platform/context.js';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +13,12 @@ import { checkPin, createDeviceCode, db, getSettings, hashPin, normLogin, pinKey
 import { backupsDir } from './paths.js';
 import { registerFinanceWorkspace } from './finance-workspace.js';
 import { proxyTrust } from './platform/proxy.js';
+import { createSiteSync } from './sync-site.js';
+import { createHubStore, minutesSince, registerHubRoutes, WA_INCLUDED } from './sync-hub.js';
+import { openHubDb } from './hub-db.js';
+import { createHubAccounts } from './hub-accounts.js';
+import { exportBakery, readExport, restoreBakery } from './hub-export.js';
+import { createHubBilling, invoiceHtml, STATES } from './hub-billing.js';
 
 export const app = express();
 app.use(contextMiddleware);
@@ -63,6 +69,13 @@ app.use(express.json({ limit: '12mb', verify: (req, res, buf) => { if (req.origi
 registerFinanceWorkspace(app, db);
 if (process.env.FINANCE_ROOT === '1') app.get('/', (req,res)=>res.redirect('/finance'));
 app.get('/finance', (req, res) => res.sendFile(join(root, 'public', 'finance.html')));
+// R125: the installable customer apps carry the bakery's own name.
+app.get(['/manifest-shop.webmanifest', '/manifest-portal.webmanifest'], (req, res) => {
+  const manifest = JSON.parse(readFileSync(join(root, 'public', req.path.slice(1)), 'utf8'));
+  const bakery = String(getSettings().bakery_name || '').trim();
+  if (bakery) manifest.name = `${bakery} — ${manifest.name}`;
+  res.set('Cache-Control', 'no-cache').type('application/manifest+json').send(JSON.stringify(manifest));
+});
 app.use(express.static(join(root, 'public')));
 app.use('/uploads', express.static(uploadsDir, { maxAge: '30d', immutable: true }));
 
@@ -177,7 +190,7 @@ const REPORT_GROUP = Object.fromEntries(Object.entries({
   staff: ['staff', 'kitchen_time', 'pax', 'waiters', 'commission', 'tips', 'kot_time'], stock: ['wastage', 'stock', 'expiry'],
   inventory: ['inv_stock', 'inv_flow', 'inv_consumption', 'inv_order_use', 'inv_costing', 'inv_purchases', 'inv_returns', 'inv_supplier_pay', 'inv_dues',
     'inv_transfers', 'inv_variance', 'inv_po', 'inv_no_po', 'inv_manual', 'inv_wastage', 'inv_asof', 'ledger'],
-  online: ['online_orders', 'platforms', 'wallet', 'gift_cards'], cash: ['cash_dues', 'cash_payments', 'cash_day', 'cash_drawers'],
+  online: ['online_orders', 'platforms', 'wallet', 'gift_cards', 'whatsapp'], cash: ['cash_dues', 'cash_payments', 'cash_day', 'cash_drawers'],
   kitchen: ['ck_orders', 'ck_flavours', 'ck_chefs', 'ck_delayed'],
 }).flatMap(([g, ks]) => ks.map(k => [k, g])));
 // The rights a request needs, besides its role permission.
@@ -349,6 +362,7 @@ function requiredPerm(req) {
   if (is('GET', /^\/auth\/me$/) || is('POST', /^\/(auth\/my-pin|auth\/outlet|manager-check)$/) || /^\/time\/me$/.test(p) || is('GET', /^\/outlets$/)) return 'any';
   if (/^\/auth\/account\//.test(p)) return 'any';
   if (is('GET', /^\/dashboard$/)) return 'oversee';
+  if (/^\/(sync|hub)(\/|$)/.test(p)) return m === 'GET' ? 'oversee' : 'admin';   // R70: sites and the cloud copy
   if (/^\/dispatch-slots(\/|$)/.test(p)) return m === 'GET' ? 'any' : 'manage';
   // Finished goods: the production manager fills indents and sends stock; the shop's supervisor asks and receives (R55, R58).
   if (is('GET', /^\/kitchen\/indents$/) || is('GET', /^\/(production|layer-report)$/)) return can(req.user, 'production') ? 'production' : 'oversee';   // R68
@@ -423,7 +437,7 @@ function requiredPerm(req) {
   if (is('GET', /^\/(wholesale|wholesale-menus)(\/|$)/)) return 'wholesale';
   return m === 'GET' ? 'any' : 'manage';
 }
-const PUBLIC = [['POST', '/auth/pin'], ['POST', '/auth/clock'], ['GET', '/auth/info'], ['POST', '/auth/logout'], ['POST', '/auth/enroll'],
+const PUBLIC = [['POST', '/auth/pin'], ['POST', '/auth/clock'], ['GET', '/auth/info'], ['POST', '/auth/logout'], ['POST', '/auth/enroll'], ['POST', '/auth/first-owner'],
   ['POST', '/auth/dash/login'], ['POST', '/auth/dash/logout']];
 
 // R60: tables, bundles and the time clock are switched per bakery in Settings. Open tables can still be finished.
@@ -453,7 +467,7 @@ app.use('/api', (req, res, next) => {
   requestContext().outletId = 1;
   requestContext().counter = null;
   requestContext().role = null;
-  if (PUBLIC.some(([m, p]) => m === req.method && p === req.path) || /^\/(shop|portal)\//.test(req.path)) return next();
+  if (PUBLIC.some(([m, p]) => m === req.method && p === req.path) || /^\/(shop|portal|cloud)\//.test(req.path)) return next();
   // The dashboard signs in with a password (and optional one-time code) from anywhere; the POS only on trusted devices.
   const appName = req.get('x-cg-app') === 'dash' ? 'dash' : 'pos';
   if (appName === 'pos' && !deviceTrusted(req)) return res.status(401).json({ error: DEVICE_MSG, code: 'DEVICE' });
@@ -494,6 +508,42 @@ app.use('/api', (req, res, next) => {
   res.status(403).json({ error, code: 'FORBIDDEN', need: perm, right: missing[0] });
 });
 
+// Stage 0 of the sites plan: a money action repeated by a double tap, or resent after the line dropped, is saved once.
+// The till sends an Idempotency-Key with each such request; the same key gets the first answer back, not a second payment.
+db.exec(`CREATE TABLE IF NOT EXISTS request_keys (
+  key        TEXT PRIMARY KEY,
+  method     TEXT NOT NULL,
+  path       TEXT NOT NULL,
+  status     INTEGER,                    -- NULL while the first request is still being saved
+  body       TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_request_keys_at ON request_keys(created_at);`);
+const ONCE = /^\/(orders|cake-orders|orders\/\d+\/(payments|fulfill|refund-out|return|waive)|cake-orders\/\d+\/settle|estimates\/\d+\/convert|due-bills\/\d+\/settle|wholesale\/\d+\/payments|payment-requests\/\d+\/paid|expenses|drawer\/(move|close)|gift-cards|customers\/\d+\/wallet)$/;
+app.use('/api', (req, res, next) => {
+  const raw = req.get('idempotency-key');
+  if (!raw || req.method !== 'POST' || !ONCE.test(req.path)) return next();
+  if (!/^[\w-]{8,80}$/.test(raw)) return res.status(400).json({ error: 'Bad request key' });
+  const key = `${req.user?.id || 0}:${raw}`;
+  const seen = db.prepare('SELECT * FROM request_keys WHERE key = ?').get(key);
+  if (seen) {
+    if (seen.path !== req.path) return res.status(422).json({ error: 'This request key was already used for something else' });
+    if (seen.status == null) return res.status(409).json({ error: 'This is already being saved. Please wait a moment.', code: 'IN_PROGRESS' });
+    res.set('Idempotent-Replay', 'true');
+    return res.status(seen.status).type('application/json').send(seen.body);
+  }
+  db.prepare("DELETE FROM request_keys WHERE created_at < datetime('now','localtime','-2 days')").run();
+  db.prepare('INSERT INTO request_keys (key, method, path) VALUES (?, ?, ?)').run(key, req.method, req.path);
+  const json = res.json.bind(res);
+  res.json = body => {
+    // A refusal is not remembered, so the same action can be tried again once the problem is fixed.
+    if (res.statusCode < 400) db.prepare('UPDATE request_keys SET status = ?, body = ? WHERE key = ?').run(res.statusCode, JSON.stringify(body), key);
+    else db.prepare('DELETE FROM request_keys WHERE key = ?').run(key);
+    return json(body);
+  };
+  next();
+});
+
 // Money and stock only move inside a business day: blocked before Start of Day, and while an older day
 // is still waiting for its End of Day. After the close, selling goes on as late sales (drawer actions don't).
 app.use('/api', (req, res, next) => {
@@ -519,12 +569,45 @@ const userView = u => {
     login: u.login || null, has_password: !!u.password_hash, must_change_password: !!u.must_change_password, totp_on: !!u.totp_on, can_dashboard: canDash(u) };
 };
 
+// R122: a new installation has no staff and no PIN. Its first owner is created once, from the server computer itself
+// (or with `npm run first-owner` where there is no screen), and chooses their own PIN and dashboard password.
+const noStaffYet = () => !db.prepare('SELECT 1 FROM users').get();
+const onThisComputer = req => /^(::ffff:)?127\.0\.0\.1$|^::1$/.test(String(req.socket.remoteAddress || ''))
+  && !(req.headers['x-forwarded-for'] || req.headers['cf-connecting-ip'] || req.headers.forwarded)
+  && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.get('host') || '');
+// PINs anyone would try first: one digit repeated, or digits in a row.
+const easyPin = pin => /^(\d)\1+$/.test(pin) || '01234567890'.includes(pin) || '09876543210'.includes(pin);
+app.post('/api/auth/first-owner', h(req => {
+  if (!noStaffYet()) throw new HttpError(409, 'This installation already has staff. Sign in instead.');
+  const origin = req.get('origin');
+  if (!onThisComputer(req) || req.get('sec-fetch-site') === 'cross-site' || (origin && origin !== `${req.protocol}://${req.get('host')}`)) {
+    throw new HttpError(403, 'Set up the first owner on the server computer itself, at http://localhost. On a server with no screen, run: npm run first-owner');
+  }
+  const b = req.body || {};
+  const bakery = cleanText(b.bakery_name, 80), name = cleanText(b.name, 60), pin = String(b.pin || '').trim(), login = normLogin(b.login);
+  need(bakery, "Enter the bakery's name");
+  need(name, 'Enter your name');
+  need(/^\d{4,8}$/.test(pin), 'PIN must be 4–8 digits');
+  need(!easyPin(pin), 'That PIN is too easy to guess. Choose another');
+  need(login, 'Enter an email address or a 10-digit mobile number to sign in to the dashboard');
+  return tx(() => {
+    const id = Number(db.prepare("INSERT INTO users (name, roles) VALUES (?, 'admin')").run(name).lastInsertRowid);
+    setPin(id, pin);
+    setPasswordOr400(id, b.password);
+    db.prepare('UPDATE users SET login = ? WHERE id = ?').run(login, id);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('bakery_name', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(bakery);
+    db.prepare('INSERT INTO staff_audit (user_id, by, what) VALUES (?, ?, ?)').run(id, name, 'First owner set up');
+    return { ok: true };
+  });
+}));
+
 app.get('/api/auth/info', h(req => {
   const s = getSettings();
   const withDefault = findUserByPinNoUpgrade('1234');
   const trusted = deviceTrusted(req);
   return { bakery_name: s.bakery_name, auto_lock_minutes: Number(s.auto_lock_minutes) || 0, device_trusted: trusted, time_clock: s.feature_timeclock !== '0',
-    default_admin_pin: trusted && rolesOf(withDefault).includes('admin') };
+    default_admin_pin: trusted && rolesOf(withDefault).includes('admin'),
+    needs_setup: noStaffYet(), setup_here: onThisComputer(req) };
 }));
 // Like findUserByPin but read-only (used only to warn that 1234 still opens an admin account).
 function findUserByPinNoUpgrade(pin) {
@@ -650,7 +733,7 @@ app.post('/api/auth/account/2fa/setup', h(async req => {
   need(!u.totp_on, 'One-time codes are already on');
   const secret = b32encode(randomBytes(20));
   db.prepare('UPDATE users SET totp_secret = ?, totp_last = NULL WHERE id = ?').run(secret, u.id);
-  const issuer = getSettings().bakery_name || 'Cake Guru';
+  const issuer = getSettings().bakery_name || 'BakeWise';
   const uri = `otpauth://totp/${encodeURIComponent(`${issuer}:${u.login}`)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
   return { secret, uri, qr: await QRCode.toString(uri, { type: 'svg', margin: 1 }) };
 }));
@@ -3088,6 +3171,7 @@ app.post('/api/orders/:id/payments', h(req => {
   need(!o.cashier_pending || o.outlet_id === requestContext().outletId, "This bill is waiting at another shop's cashier");
   const payments = cleanPayments(req.body.payments || [req.body]);
   need(payments.length, 'Amount must be positive');
+  paidAsSeen(o, req.body);
   const sum = round2(payments.reduce((s, p) => s + p.amount, 0));
   need(sum <= round2(o.total - o.paid) + 0.001, 'Payment exceeds balance due');
   checkStoredValue(payments, o.customer_id);
@@ -3105,6 +3189,14 @@ app.post('/api/orders/:id/payments', h(req => {
   finishCake(o.id, req.body.taken_by);
   return loadOrder(o.id);
 }));
+
+// Stage 0: the till says how much it saw paid. If that changed, someone already took this money (another tap, till or retry).
+function paidAsSeen(o, body) {
+  if (body?.expect_paid == null || body.expect_paid === '') return;
+  if (Math.abs(round2(body.expect_paid) - round2(o.paid)) > 0.009) {
+    throw new HttpError(409, `This bill changed: ₹${round2(o.paid)} is already paid on it. Check it again before taking more money.`, { code: 'CHANGED', paid: round2(o.paid) });
+  }
+}
 
 // A quote becomes a real order as soon as its deposit reaches the threshold.
 function confirmIfDeposited(orderId) {
@@ -3127,6 +3219,7 @@ app.post('/api/orders/:id/to-cashier', h(req => {
 app.post('/api/orders/:id/fulfill', h(req => fulfilOrder(loadOrder(req.params.id), req.body)));
 function fulfilOrder(o, body) {
   need(['open', 'ready'].includes(o.status), `Order is already ${o.status}`);
+  paidAsSeen(o, body);
   need(!o.stage || o.cake_settled_at, 'Do the settlement first: enter the final weight and add-ons');   // R27
   const payments = cleanPayments(body.payments);
   need(o.bill_kind !== 'due' || !payments.length, DUE_MSG);
@@ -5778,6 +5871,8 @@ app.post('/api/portal-users/:id/invite', h(req => {
 app.get('/shop', (req, res) => res.sendFile(join(root, 'public', 'shop.html')));
 app.get('/portal', (req, res) => res.sendFile(join(root, 'public', 'portal.html')));
 app.get('/dashboard', (req, res) => res.sendFile(join(root, 'public', 'dashboard.html')));
+// R117: head-office sign-in, only on the BakeWise cloud.
+app.get('/cloud', (req, res, next) => process.env.SYNC_ROLE === 'hub' ? res.sendFile(join(root, 'public', 'cloud.html')) : next());
 
 // ---------- Reports ----------
 // Every report returns one model: { title, period, basis_label, kpis[], tables[{title, columns[], rows[], totals}], chart?, notes[] }.
@@ -5804,6 +5899,7 @@ const REPORTS = {
   inv_transfers: 'Material transfers', inv_variance: 'Stock & transfer variance', inv_po: 'Purchase orders', inv_no_po: 'No-PO purchases', inv_manual: 'Manual stock entries',
   inv_wastage: 'Material wastage', inv_asof: 'Stock at a date & time', ledger: 'Payment ledger (to pay / to collect)',
   online_orders: 'Online orders', platforms: 'Platform summary & item performance', wallet: 'Customer wallet', gift_cards: 'Gift cards',
+  whatsapp: 'WhatsApp messages by outlet',
 };
 const BASIS_LABEL = { business: 'by business day', entry: 'by date ordered', fulfilment: 'by date completed', payment: 'by date paid', pickup: 'by pickup/delivery date', opened: 'by date the drawer was opened' };
 const RANGE_LABEL = {
@@ -7610,6 +7706,30 @@ const builders = {
       { label: 'Outstanding on cards', value: sum(cards, 'balance'), fmt: 'money' }],
       tables: [{ title: 'Gift card transactions', columns: cols, rows, totals: autoTotals(cols, rows) }, { title: 'Cards with a balance', columns: ccols, rows: cards, totals: autoTotals(ccols, cards) }] };
   },
+  // R119: WhatsApp messages sent, per outlet per calendar month, against the plan's monthly allowance. Only messages
+  // WhatsApp accepted count (Meta charges for those); failed ones are listed apart. Months are counted whole.
+  whatsapp(p, range) {
+    const from = `${range.from.slice(0, 7)}-01`, to = `${range.to.slice(0, 7)}-31`;
+    const names = Object.fromEntries(db.prepare('SELECT id, name FROM outlets').all().map(o => [o.id, o.name]));
+    const counts = db.prepare(`SELECT substr(m.sent_at, 1, 7) AS month, o.outlet_id, m.event, COUNT(*) AS n FROM whatsapp_messages m JOIN orders o ON o.id = m.order_id
+      WHERE m.status = 'sent' AND date(m.sent_at) BETWEEN ? AND ? ${outletSql(p, 'o.outlet_id')} GROUP BY month, o.outlet_id, m.event`).all(from, to);
+    const by = new Map();
+    for (const c of counts) {
+      const k = `${c.month}|${c.outlet_id}`;
+      const r = by.get(k) || by.set(k, { month: c.month, outlet: names[c.outlet_id] || `Outlet ${c.outlet_id}`, confirmed: 0, payment_link: 0, paid: 0, ready: 0, reminder: 0, sent: 0 }).get(k);
+      r[c.event] = (r[c.event] || 0) + c.n;
+      r.sent += c.n;
+    }
+    const rows = [...by.values()].sort((a, b) => b.month.localeCompare(a.month) || a.outlet.localeCompare(b.outlet))
+      .map(r => ({ ...r, included: WA_INCLUDED, extra: Math.max(0, r.sent - WA_INCLUDED), left: Math.max(0, WA_INCLUDED - r.sent) }));
+    const failed = db.prepare(`SELECT COUNT(*) AS n FROM whatsapp_messages m JOIN orders o ON o.id = m.order_id
+      WHERE m.status = 'failed' AND date(m.created_at) BETWEEN ? AND ? ${outletSql(p, 'o.outlet_id')}`).get(from, to).n;
+    const cols = [col('month', 'Month'), col('outlet', 'Outlet'), col('confirmed', 'Order confirmed', 'num'), col('payment_link', 'Payment link', 'num'), col('paid', 'Payment received', 'num'),
+      col('ready', 'Ready', 'num'), col('reminder', 'Reminder', 'num'), col('sent', 'Sent', 'num'), { ...col('included', 'Included in plan', 'num'), nosum: true }, { ...col('left', 'Still included', 'num'), nosum: true }, col('extra', 'Above the plan', 'num')];
+    return { kpis: [{ label: 'Messages sent', value: sum(rows, 'sent') }, { label: 'Above the plan', value: sum(rows, 'extra') }, { label: 'Failed (not charged)', value: failed }],
+      notes: [`The plan includes ${WA_INCLUDED.toLocaleString('en-IN')} WhatsApp messages per outlet each calendar month (R119). Whole months are counted, so the dates chosen are widened to full months.`],
+      tables: [{ title: 'WhatsApp messages by outlet and month', columns: cols, rows, totals: autoTotals(cols, rows) }] };
+  },
 };
 
 function buildReport(kind, params = {}) {
@@ -8612,11 +8732,177 @@ app.get('/api/backups/:name', (req, res) => {
   res.download(file, req.params.name);
 });
 
+// ---------- Sites and the cloud copy (R70, docs/multi-site-sync-plan.md Stage 1) ----------
+// SYNC_ROLE=hub makes this server a bakery's cloud copy. Any other server can be enrolled as a site;
+// until then nothing is recorded or sent, and billing never waits on the sync.
+const HUB = process.env.SYNC_ROLE === 'hub';
+const APP_VERSION = (() => { try { return JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version; } catch { return ''; } })();
+// The cloud's own data: the server's SQLite file, or hosted PostgreSQL when HUB_DATABASE_URL is set (R121).
+export const hubDb = HUB ? await openHubDb(db) : null;
+export const hubStore = HUB ? createHubStore(hubDb) : null;
+if (hubStore) registerHubRoutes(app, hubStore);
+export const siteSync = createSiteSync(db, { appVersion: APP_VERSION });
+// The sync modules report a refusal as an error with a status; it becomes a normal refusal here, not a logged crash.
+const refusal = e => { throw e?.status ? new HttpError(e.status, e.message, e.extra) : e; };
+// R116: the hub holds every bakery. Its Sites screen is for the cloud's operator; every figure is read for one named bakery.
+app.get('/api/sync/status', h(async req => {
+  if (!HUB) return siteSync.status();
+  const date = isDate(req.query.date) ? req.query.date : today();
+  const bakeries = (await hubStore.bakeries()).map(b => ({ ...b, minutes_ago: minutesSince(b.last_batch_at) }));
+  const chosen = bakeries.find(b => b.id === Number(req.query.bakery)) || bakeries[0];
+  if (!chosen) return { role: 'hub', store: hubStore.kind, date, bakeries, bakery: null, sites: [], figures: [] };
+  const view = await hubStore.forBakery(chosen.id);
+  const [sites, figures, logins, whatsapp] = [await view.sites(), await view.figures(date), await hubAccounts.logins(chosen.id), await view.whatsapp(date.slice(0, 7))];
+  return { role: 'hub', store: hubStore.kind, date, bakeries, bakery: view.bakery, sites: sites.map(x => ({ ...x, minutes_ago: minutesSince(x.last_batch_at) })), figures, logins, whatsapp };
+}));
+app.post('/api/sync/enrol', h(async req => {
+  need(!HUB, 'This computer is the BakeWise cloud. Sites are added in the list below.');
+  return siteSync.enrol({ hub_url: req.body.hub_url, site_no: req.body.site_no, token: req.body.token, by: req.user.name }).catch(refusal);
+}));
+app.post('/api/sync/send', h(async () => {
+  need(!HUB && siteSync.site(), 'This computer is not a site yet');
+  const r = await siteSync.sendNow();
+  return { ...siteSync.status(), result: r };
+}));
+// The site key is shown once, here, to be typed into the site's own enrolment form. Only its hash is kept.
+app.post('/api/hub/sites', h(req => {
+  need(HUB, 'Sites are added on the cloud copy');
+  return hubStore.createSite({ bakery_id: req.body.bakery_id, site_no: req.body.site_no, name: req.body.name, by: req.user.name }).catch(refusal);
+}));
+app.post('/api/hub/bakeries', h(req => {
+  need(HUB, 'Bakeries are added on the BakeWise cloud');
+  return hubStore.createBakery({ name: req.body.name, by: req.user.name }).catch(refusal);
+}));
+
+// ---------- Head-office sign-in on the BakeWise cloud (R117) ----------
+// A bakery's owner and head office sign in at /cloud and see their own bakery only. The bakery always comes
+// from the signed-in login; any bakery named in the request is ignored. The cloud's operator adds the first login.
+export const hubAccounts = HUB ? createHubAccounts(hubDb) : null;
+const CLOUD_COOKIE = 'bw_cloud';
+const cloudFails = new Map();   // per address: many wrong passwords or codes pause sign-in from there for 15 minutes
+function cloudGuard(req) {
+  const f = cloudFails.get(req.ip);
+  if (f?.until > Date.now()) throw new HttpError(429, `Too many wrong tries from here. Try again in ${Math.ceil((f.until - Date.now()) / 60000)} min.`);
+}
+function cloudResult(req, ok) {
+  if (ok) return;
+  const now = Date.now(), f = cloudFails.get(req.ip) || { times: [], until: 0 };
+  f.times = f.times.filter(t => now - t < 15 * 60_000).concat(now);
+  if (f.times.length >= 20) { f.until = now + 15 * 60_000; f.times = []; console.warn(`[security] 20 wrong cloud sign-ins in 15 minutes from ${req.ip}; paused for 15 minutes`); }
+  cloudFails.set(req.ip, f);
+}
+const cloudUser = req => hubAccounts.session(readCookie(req, CLOUD_COOKIE));
+const cloudOnly = fn => h(async (req, res) => {
+  need(HUB, 'Head-office sign-in is on the BakeWise cloud');
+  req.cloud = await cloudUser(req);
+  if (!req.cloud) throw new HttpError(401, 'Please sign in', { code: 'AUTH' });
+  try { return await fn(req, res); } catch (e) { return refusal(e); }
+});
+const cloudOwner = fn => cloudOnly((req, res) => { if (req.cloud.role !== 'owner') throw new HttpError(403, "Only the bakery's owner can do this"); return fn(req, res); });
+async function cloudSignIn(req, res, attempt) {
+  need(HUB, 'Head-office sign-in is on the BakeWise cloud');
+  cloudGuard(req);
+  let r;
+  try { r = await attempt(); } catch (e) { cloudResult(req, !(e.status === 400 || e.status === 401) || e.message.startsWith('The password must')); return refusal(e); }
+  cloudResult(req, true);
+  setCookie(req, res, CLOUD_COOKIE, r.token, hubAccounts.IDLE_HOURS * 3600);
+  return r.user;
+}
+app.post('/api/cloud/login', h((req, res) => cloudSignIn(req, res, () => hubAccounts.signIn({ login: req.body.login, password: req.body.password }))));
+app.post('/api/cloud/setup', h((req, res) => cloudSignIn(req, res, () => hubAccounts.setup({ login: req.body.login, code: req.body.code, password: req.body.password }))));
+app.post('/api/cloud/logout', h(async (req, res) => {
+  if (HUB) await hubAccounts.signOut(readCookie(req, CLOUD_COOKIE));
+  setCookie(req, res, CLOUD_COOKIE, '', 0);
+  return { ok: true };
+}));
+app.get('/api/cloud/me', cloudOnly(req => req.cloud));
+app.post('/api/cloud/password', cloudOnly(req => hubAccounts.changePassword(req.cloud, req.body.current, req.body.password)));
+app.get('/api/cloud/overview', cloudOnly(async req => {
+  const date = isDate(req.query.date) ? req.query.date : today();
+  const view = await hubStore.forBakery(req.cloud.bakery_id);
+  const sites = (await view.sites()).map(({ site_no, name, last_batch_at, pending }) => ({ site_no, name, last_batch_at, pending, minutes_ago: minutesSince(last_batch_at) }));
+  const figures = await view.figures(date);
+  const sum = k => round2(figures.reduce((t, f) => t + (Number(f[k]) || 0), 0));
+  return { bakery: view.bakery.name, date, sites, figures, totals: { bills: sum('bills'), sales: sum('sales'), taken: sum('taken'), refunded: sum('refunded') } };
+}));
+app.get('/api/cloud/logins', cloudOwner(req => hubAccounts.logins(req.cloud.bakery_id)));
+app.post('/api/cloud/logins', cloudOwner(req => hubAccounts.addLogin({ bakery_id: req.cloud.bakery_id, name: req.body.name, login: req.body.login, role: req.body.role, by: req.cloud.name })));
+app.post('/api/cloud/logins/:id/reset', cloudOwner(req => hubAccounts.resetLogin(req.cloud.bakery_id, req.params.id)));
+app.post('/api/cloud/logins/:id/active', cloudOwner(req => hubAccounts.setActive(req.cloud.bakery_id, req.params.id, !!req.body.active, req.cloud)));
+// The cloud's operator (on its own Sites screen) adds a bakery's first login, or gives a new setup code when the owner is locked out.
+app.post('/api/hub/bakeries/:id/logins', h(req => {
+  need(HUB, 'Head-office logins are added on the BakeWise cloud');
+  return hubAccounts.addLogin({ bakery_id: req.params.id, name: req.body.name, login: req.body.login, role: req.body.role || 'owner', by: req.user.name }).catch(refusal);
+}));
+// ---------- One bakery out of, or back into, the BakeWise cloud (R118) ----------
+// Only the cloud's operator with admin rights. A restore first saves what the cloud holds for that bakery now,
+// so a restore can itself be undone.
+const cloudAdmin = req => { need(HUB, 'Bakery export and restore are on the BakeWise cloud'); if (!can(req.user, 'admin')) throw new HttpError(403, 'Only the cloud operator can export or restore a bakery'); };
+const restoreBody = express.raw({ type: 'application/octet-stream', limit: '512mb' });
+app.get('/api/hub/bakeries/:id/export', h(async (req, res) => {
+  cloudAdmin(req);
+  let x;
+  try { x = await exportBakery(hubDb, req.params.id, { appVersion: APP_VERSION, by: req.user.name }); } catch (e) { return refusal(e); }
+  console.log(`[hub] ${req.user.name} exported bakery ${x.bakery.id} (${x.bakery.name}): ${x.counts.records} records`);
+  res.set({ 'Content-Type': 'application/gzip', 'Content-Disposition': `attachment; filename="${x.name}"` }).send(x.bytes);
+}));
+app.post('/api/hub/restore/check', restoreBody, h(async req => {
+  cloudAdmin(req);
+  try { return (await readExport(hubDb, req.body)).summary; } catch (e) { return refusal(e); }
+}));
+app.post('/api/hub/restore', restoreBody, h(async req => {
+  cloudAdmin(req);
+  let check;
+  try { check = await readExport(hubDb, req.body); } catch (e) { return refusal(e); }
+  let saved = null;
+  if (check.replaces) {
+    const before = await exportBakery(hubDb, check.summary.bakery_id, { appVersion: APP_VERSION, by: `${req.user.name}, before a restore` });
+    mkdirSync(backupsDir, { recursive: true });
+    saved = before.name.replace(/\.json\.gz$/, '-before-restore.json.gz');
+    writeFileSync(join(backupsDir, saved), before.bytes);
+  }
+  try {
+    const r = await restoreBakery(hubDb, req.body, { confirm: req.get('x-confirm-bakery') ? decodeURIComponent(req.get('x-confirm-bakery')) : '' });
+    console.log(`[hub] ${req.user.name} restored bakery ${r.bakery_id} (${r.bakery}) from the export of ${r.exported_at}`);
+    return { ...r, saved_before: saved };
+  } catch (e) { return refusal(e); }
+}));
+// ---------- BakeWise invoicing its bakeries (R120) ----------
+// The cloud's operator sets BakeWise's details and prices, each bakery's billing details, and issues invoices.
+// Reading needs oversee; anything that writes needs admin (requiredPerm on /hub). A bakery's owner sees its own invoices at /cloud.
+export const hubBilling = HUB ? createHubBilling(hubDb, hubStore) : null;
+const billing = fn => h(async req => { need(HUB, 'Invoicing is on the BakeWise cloud'); try { return await fn(req); } catch (e) { return refusal(e); } });
+const invoiceOpts = b => ({ date: b.date, setup: b.setup || 'none',
+  subscription: b.subscription ? { from: b.subscription.from, outlets: Number(b.subscription.outlets) } : null,
+  whatsapp: b.whatsapp ? { from: b.whatsapp.from, to: b.whatsapp.to } : null });
+app.get('/api/hub/billing/settings', billing(async () => ({ settings: await hubBilling.settings(), states: STATES })));
+app.post('/api/hub/billing/settings', billing(req => hubBilling.saveSettings(req.body, req.user.name)));
+app.get('/api/hub/bakeries/:id/billing', billing(async req => ({ profile: await hubBilling.profile(req.params.id), suggest: await hubBilling.suggest(req.params.id), invoices: await hubBilling.list(req.params.id), states: STATES })));
+app.post('/api/hub/bakeries/:id/billing', billing(req => hubBilling.saveProfile(req.params.id, req.body, req.user.name)));
+app.post('/api/hub/bakeries/:id/invoices/preview', billing(async req => { const { marks, ...d } = await hubBilling.draft(req.params.id, invoiceOpts(req.body)); return d; }));
+app.post('/api/hub/bakeries/:id/invoices', billing(async req => {
+  const inv = await hubBilling.issue(req.params.id, invoiceOpts(req.body), req.user.name);
+  console.log(`[hub] ${req.user.name} issued ${inv.invoice_no} to bakery ${inv.bakery_id} for ${inv.total}`);
+  return inv;
+}));
+app.get('/api/hub/invoices/:id', billing(async req => { const inv = await hubBilling.get(req.params.id); return { ...inv, html: invoiceHtml(inv) }; }));
+app.post('/api/hub/invoices/:id/paid', billing(req => hubBilling.markPaid(req.params.id, { date: req.body.date, ref: req.body.ref })));
+app.post('/api/hub/invoices/:id/cancel', billing(req => hubBilling.cancel(req.params.id, req.body.reason)));
+// The bakery's owner sees its own invoices only; head-office viewers do not see money owed to BakeWise.
+app.get('/api/cloud/invoices', cloudOwner(req => hubBilling.list(req.cloud.bakery_id)));
+app.get('/api/cloud/invoices/:id', cloudOwner(async req => { const inv = await hubBilling.get(req.params.id, req.cloud.bakery_id); return { ...inv, html: invoiceHtml(inv) }; }));
+
+app.post('/api/hub/bakeries/:id/logins/:uid/reset', h(req => {
+  need(HUB, 'Head-office logins are on the BakeWise cloud');
+  return hubAccounts.resetLogin(req.params.id, req.params.uid).catch(refusal);
+}));
+
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
 export function startServer() {
   return app.listen(PORT, HOST, () => runContext({}, () => {
-  console.log(`Cake Guru POS running at http://localhost:${PORT}`);
+  console.log(`BakeWise POS running at http://localhost:${PORT}`);
+  if (!HUB) siteSync.start();
   autoGenerate();
   setInterval(() => runContext({},autoGenerate), 30 * 60 * 1000);
   runDueReports();

@@ -22,8 +22,10 @@ try {
 }
 process.env.DB_PATH = dbFile;
 
-// A brand-new database seeds the sample menu, staff PINs, customers and wholesale accounts.
+// The sample menu, staff PINs, customers and wholesale accounts. A real installation starts blank (R122).
 const { db, setPassword, pinKey } = await import('../server/db.js');
+const { loadSampleBakery } = await import('./sample-bakery.mjs');
+loadSampleBakery();
 const { cakePng } = await import('./demo-cake-art.mjs');
 
 // Repeatable "random" numbers, so every rebuild tells the same story.

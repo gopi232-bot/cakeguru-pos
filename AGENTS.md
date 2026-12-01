@@ -5,6 +5,7 @@
 Short version of what matters most:
 
 - Two apps, POS and dashboard, on one codebase. No rewrite. Make changes in this codebase. Do not add a framework or a separate product, and keep the counter app on SQLite. The one approved exception to "one server" is `docs/multi-site-sync-plan.md`: the same app on site computers plus one cloud copy per bakery (R69 to R75, not built yet). The cloud side may use hosted PostgreSQL, and only the cloud side (R112, `docs/national-plan.md`).
+- BakeWise and Cake Guru are separate companies. BakeWise is the product, sold to many bakeries. Cake Guru is its first client, not the product. Never build logic around Cake Guru's own needs. Anything general (menus, roles, tax, outlets, teams, bake list, receipts, approvals and so on) is a setting each bakery can change. Cake Guru's way of working is configuration data and is never hard-coded. If an existing rule looks Cake Guru-specific, say so and propose a setting (owner, 1 Dec 2026).
 - Never delete `data/cakeguru.db`, and do not use reset, clean or discard to recover from a problem.
 - Scripts that import `server/db.js` open the **live** database unless `DB_PATH` is set. `npm start` and `npm run dev` do too.
 - Do not run `npm run demo:reset`. The demo holds the owner's test data. Try changes on a copy (`HANDOVER.md` section 4).
