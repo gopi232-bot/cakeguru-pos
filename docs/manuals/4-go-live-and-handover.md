@@ -1,7 +1,7 @@
 ---
 title: Go-live & Handover
 subtitle: Readiness, cut-over, acceptance and sign-off
-doc_id: CG-GLH
+doc_id: BW-GLH
 audience: Client owner, implementation team, support
 status: To be completed with the client
 ---
@@ -95,8 +95,8 @@ All items must be ticked before cut-over.
 | 2 | Server never sleeps; it has a fixed local address | [ ] |
 | 3 | Every till, tablet, kitchen screen and phone opens the app | [ ] |
 | 4 | Printers print estimates, invoices, advance slips, KOTs, cake order sheets and Z reports correctly | [ ] |
-| 5 | Demo data removed or a clean database in use | [ ] |
-| 6 | Demo staff removed; every person has their own PIN and the right role (biller, cashier, supervisor, icing team, live kitchen, rider) | [ ] |
+| 5 | A clean installation: no sample data. The first owner is set up with their own PIN and password. On an installation made before 1 December 2026, sample data is removed | [ ] |
+| 6 | No sample staff; every person has their own PIN that is not easy to guess and the right role (biller, cashier, supervisor, icing team, live kitchen, rider) | [ ] |
 | 7 | Back-office sign-ins set for owner, finance, production and purchase managers, with one-time codes on | [ ] |
 | 8 | Each outlet has a cashier, or its one person has both Biller and Cashier roles | [ ] |
 | 9 | Bakery details, GSTIN, FSSAI, state code, GST rates and HSN codes correct on a printed invoice | [ ] |
@@ -115,7 +115,8 @@ All items must be ticked before cut-over.
 | 22 | End of Day settings: roll-over time, maker-checker, waste reasons | [ ] |
 | 23 | Razorpay live keys and webhook set; a real ₹1 online payment confirms the order (if used) | [ ] |
 | 24 | WhatsApp templates approved; a test message arrives (if used) | [ ] |
-| 25 | Finance workspace department PINs set by the owner (if used) | [ ] |
+| 25 | Finance workspace (if used): switched on, start month chosen, department PINs set by the owner, its fixed shop list checked to fit, and budgets approved | [ ] |
+| 26 | The bakery's name shows on bills, the installed shop and wholesale apps, and the finance screens | [ ] |
 
 # 3. Cut-over
 
@@ -226,6 +227,8 @@ The client runs each test on their own devices and marks it Pass or Fail. Any fa
 | 57 | Staff sign-in from an unknown device outside the shop | Device setup screen shown, no PIN pad | |
 | 58 | Back up now and download; restore on a spare computer | File downloads; orders and photos present after restore | |
 | 59 | Finance workspace: cashier submits a day's collection, finance accepts it (if used) | It enters the totals only after acceptance; rejection needs a reason | |
+| 60 | On the new installation before staff are added: try to open the set-up screen from another device, and try an easy PIN on the server computer (if a spare clean copy is available) | The other device can't set it up; the easy PIN is refused | |
+| 61 | Finance workspace: Purchase marks a supplier **Paid at once** and saves a bill (if used) | The bill and its full payment are both recorded; the owner still reviews the bill | |
 
 ## 5.2 Issues log
 
@@ -277,9 +280,9 @@ The final terms are in the support agreement; these are the defaults.
 
 | # | Item | Format / where | Received |
 |---|---|---|---|
-| 1 | User Guide (CG-USR) | PDF | [ ] |
-| 2 | Administrator Guide (CG-ADM) | PDF | [ ] |
-| 3 | Software Design Document (CG-SDD) | PDF | [ ] |
+| 1 | User Guide (BW-USR) | PDF | [ ] |
+| 2 | Administrator Guide (BW-ADM) | PDF | [ ] |
+| 3 | Software Design Document (BW-SDD) | PDF | [ ] |
 | 4 | Business rules (`docs/business-rules.md`), deployment, Android and WhatsApp guides | File | [ ] |
 | 5 | Owner's dashboard sign-in, password changed by the client in person | In person | [ ] |
 | 6 | Domain, Cloudflare / hosting accounts in the client's name | Client's email | [ ] |
@@ -299,6 +302,8 @@ The final terms are in the support agreement; these are the defaults.
 - Until the bakery is on the BakeWise cloud, all outlets share one server and outlets away from it need a working internet connection. Site servers and the cloud are built and tested but need a cloud provider account the owner approves. On the cloud, only sales go up for now (stock, cake orders and menu from head office are later stages), and a record a shop deletes after a bakery export is not deleted again by a restore.
 - Items with sizes and add-ons are on the till only for now, not in the online shop, wholesale, bundles or indents.
 - Labels are not included; decided per client.
+- A bakery can't yet set its own logo or colours.
+- If the finance workspace is included, note these limits. The finance workspace's shop list and its department sign-ins (including one cashier each for two shops, and a central store) are still fixed in the program. A bakery can't change them yet, so check that they fit before offering the workspace. A detailed item-by-item budget can't be loaded from a file, and without it expense bills can't be bulk uploaded.
 - WhatsApp messages are sent only with approved templates and only to customers who opted in.
 - If hosted on the shop PC, the online shop is unavailable whenever that PC is off.
 - Swiggy / Zomato orders are entered by hand; e-invoice IRNs are generated on the government portal and typed back in.

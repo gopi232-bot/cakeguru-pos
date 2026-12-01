@@ -1,7 +1,7 @@
 ---
 title: User Guide
 subtitle: The counter, cakes, the kitchens and the end of the day
-doc_id: CG-USR
+doc_id: BW-USR
 audience: Billers, cashiers, supervisors, icing team, live kitchen, riders, back-office staff
 ---
 # 1. Getting started
@@ -26,6 +26,8 @@ BakeWise POS gives each job its own role. What you see depends on your role.
 At a small shop one person can hold two roles (for example Biller and Cashier). Each action is still recorded under the role used.
 
 ## 1.2 Signing in
+
+On a brand-new installation, the first screen is **Set up your bakery**. Only the owner fills it in, once, on the server computer (see the Administrator Guide).
 
 The POS opens on a **PIN screen**. Type your own PIN and press **Sign in**. Your name and role appear at the top. Everything you do is recorded under your name, so never use someone else's PIN.
 
@@ -374,7 +376,9 @@ The dashboard (`/dashboard`) is for the owner, finance, production and purchasin
 
 The owner can look at the production side but can't change it, apart from owner decisions: approving purchase orders, reviewing bills, confirming suppliers and approving the month-end audit.
 
-Finance also has a separate **finance workspace** (`/finance`) for supplier bills and payments, salaries, expenses, budgets and the outlets' daily collections. It is described in the Administrator Guide.
+Where the bakery uses it, finance also has a separate **finance workspace** (`/finance`) for supplier bills and payments, salaries, expenses, budgets and the outlets' daily collections. It is described in the Administrator Guide.
+
+The online shop and the wholesale portal, when installed on a phone, are named after your bakery.
 
 ## 10.1 Head office on the BakeWise cloud
 

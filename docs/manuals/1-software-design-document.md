@@ -1,7 +1,7 @@
 ---
 title: Software Design Document
 subtitle: Architecture, data, interfaces and security
-doc_id: CG-SDD
+doc_id: BW-SDD
 audience: Technical staff, IT partners, auditors
 ---
 # 1. Introduction
@@ -22,7 +22,8 @@ BakeWise POS is point-of-sale and order-management software made only for bakeri
 - stores and purchasing: raw materials, approved suppliers, purchase orders with an owner approval limit, urgent no-PO receipts, Excel upload and a month-end audit (R61–R68)
 - items with variations and add-ons, food type, and a menu upload from Excel (R78)
 - features switched on or off per bakery (R60, R81), and paging, filters, sorting and exports on every table (R76)
-- a finance workspace with department PINs for supplier bills, salaries, expenses, budgets and outlet collections (R87–R113)
+- a finance workspace with department PINs for supplier bills, salaries, expenses, budgets and outlet collections (R87–R113, R123)
+- a blank start for each new bakery, with its first owner set up on the server computer (R122), and the bakery's own name on customer apps and finance screens (R125)
 - future orders, quotes, deposits and UPI payment links
 - custom cakes built from templates, sizes, tiers, per-layer flavours and photos
 - bundles (packs, trays, hampers) and production by department
@@ -114,7 +115,7 @@ BakeWise POS is point-of-sale and order-management software made only for bakeri
 | Installable apps | `manifest-*.webmanifest`, `sw.js`, `pwa.js`, `offline.html` | Home-screen install, app icons, offline page |
 | Finance workspace | `public/finance.html` and the `public/finance-…` scripts; `server/finance-workspace.js` and the other `server/finance-…` files | Department-PIN workspace for supplier bills, payroll, expenses, budgets and outlet collections, on the same database (section 4.30) |
 | Backup module | `server/backup.js` | Snapshots, pruning, extra copy, restore |
-| Command-line tools | `scripts/` | Backup, restore, device setup codes, source check, demo build |
+| Command-line tools | `scripts/` | First owner on a server with no screen, backup, restore, device setup codes, source check, demo build |
 | Libraries | `qrcode` (UPI QR codes), `nodemailer` (report email), `xlsx` (reading uploaded Excel files) | |
 
 ## 3.2 Source layout
@@ -122,15 +123,15 @@ BakeWise POS is point-of-sale and order-management software made only for bakeri
 | Path | Contents |
 |---|---|
 | `server/index.js` | Express app: security headers, authentication, every API route, reports engine, schedulers |
-| `server/db.js` | Schema, migrations, demo seed, settings, transactions, PIN hashing, device codes |
+| `server/db.js` | Schema, migrations, neutral starting settings (no sample data), transactions, PIN hashing, device codes |
 | `server/paths.js` | Locations of the database, uploads and backups |
 | `server/backup.js` | Backup, prune, extra copy and restore |
-| `server/finance-…` files | Finance workspace API, uploads and one-time importers |
+| `server/finance-…` files | Finance workspace API, month openings and uploads. No bakery's one-time data corrections are part of the product (R124) |
 | `server/sync-site.js` | A site's outbox triggers, sender and catch-up (R114, R115, R118) |
 | `server/sync-hub.js`, `server/sync-hub-postgres.sql` | The BakeWise cloud's receiver and store, all bakeries in one database (R116); the PostgreSQL version with row-level security |
 | `server/hub-db.js`, `server/hub-accounts.js`, `server/hub-export.js`, `server/hub-billing.js` | The cloud's database, SQLite or PostgreSQL (R121); head-office logins on the cloud (R117); one-bakery export and restore (R118); BakeWise's invoices to bakeries (R120) |
 | `public/` | Staff app, shop, portal, finance workspace, head-office page (`cloud.html`, `cloud.js`), styles, `tables.js` (paging, filters, sorting and exports on every table) |
-| `scripts/` | `backup.js`, `restore.js`, `device-code.js`, `set-login.js`, `check-source.mjs`, demo scripts |
+| `scripts/` | `first-owner.js`, `backup.js`, `restore.js`, `device-code.js`, `set-login.js`, `check-source.mjs`, demo scripts, and `sample-bakery.mjs` (made-up sample data for the demo and tests only) |
 | `tests/` | Node test runner suites, including `rules.test.js` with one test per business rule |
 | `deploy/` | Docker Compose, Caddy, systemd, Cloudflare and Windows start-up files |
 | `docs/` | `business-rules.md`, deployment guide, multi-site and national plans, and these manuals |
@@ -290,7 +291,7 @@ Roles stack. Each user signs in with a personal 4–8 digit PIN. Sessions last 1
 
 ## 4.16 Installable apps
 
-- The staff app (`/`), online shop (`/shop`) and portal (`/portal`) each have a web manifest and icons, so they install on Android from the browser.
+- The staff app (`/`), online shop (`/shop`) and portal (`/portal`) each have a web manifest and icons, so they install on Android from the browser. The shop and portal manifests are served with the bakery's name from `settings.bakery_name` (R125); the staff apps are named BakeWise.
 - `sw.js` caches only the app shell, network first, so updates take effect at once; `/api`, `/pay` and `/uploads` are never cached. Without a connection, pages fall back to `offline.html`.
 - `/.well-known/assetlinks.json` is built from the Android settings (package name and signing fingerprint) so a Play Store package made with Bubblewrap (`deploy/android/`) opens without a browser bar.
 
@@ -314,7 +315,7 @@ Roles stack. Each user signs in with a personal 4–8 digit PIN. Sessions last 1
 - **One-time codes:** TOTP (RFC 6238, SHA-1, 6 digits, 30 s, ±1 step). The secret is in `users.totp_secret`; `totp_last` stores the last step used so a code can't be replayed. Set-up returns an `otpauth://` URI and a QR code; codes are switched on only after a correct code.
 - **Lock-out:** five wrong passwords or codes for one sign-in name pause it for 15 minutes; a per-IP limit applies too. A new password, a changed sign-in or an admin reset ends that person's other dashboard sessions.
 - **Home** (`GET /api/dashboard`, managers): per active outlet, the business-day state, today's counter sales, orders taken, payments by method, pickups due and ready, low stock, items at best-before, open indents and whether a drawer is open; plus quotes awaiting a deposit, overdue wholesale invoices and seven days of sales.
-- `npm run set-login` sets a sign-in and password from the server console (first owner, or a locked-out admin).
+- `npm run set-login` sets a sign-in and password from the server console for someone already on the staff, such as a locked-out admin.
 
 ## 4.20 Discount codes, due bills and complimentary bills
 
@@ -402,6 +403,9 @@ Platforms and commission % are settings; platform orders are entered by staff an
 - **Free cash (R87):** actual cash and bank less, per supplier, the greater of matured unpaid bills and the amount above the acceptable credit limit. It is not a P&L.
 - **Uploads (R113):** Excel/CSV bulk upload of purchase bills, supplier payments, salary payments and expense bills: up to 500 rows / 2 MB, preview with Ready / Blocked / Review, then an atomic import of Ready rows after a backup.
 - **Owner only (R107):** activity trail, history & archive, month-end snapshot and department access.
+- **Per bakery (R123):** a new workspace has zero budgets and no suppliers. First set-up (`POST /api/finance-workspace/setup`) takes `startMonth`, which can't move once there are records. `payOnPurchase` on a supplier records a bill's payment with the bill (R105). `salaryBudgetLine` names the budget line salary dues count against; with none chosen, the only salary line takes them. Screens, printed tables and the month report use `settings.bakery_name` (R125).
+- **Saved imports (R124):** imported workbook and day book screens appear only when such records exist, and take shop names, dates and column names from them. There is no importer for a detailed budget plan.
+- **Switch:** the finance API answers only when `FINANCE_WORKSPACE_ENABLED=1`.
 
 ## 4.31 Several sites and the BakeWise cloud (R69–R75, R112, R114–R121)
 
@@ -477,6 +481,7 @@ The full list of endpoints, read from the code, is in Appendix B.
 
 | Threat | Control |
 |---|---|
+| Default or shared sign-ins | A new installation has no staff and no PIN (R122). The first owner is created once, only by a request from the server computer itself (loopback address, no proxy headers, same origin), or with `npm run first-owner`. Easy PINs are refused at that set-up |
 | PIN guessing | PINs stored as salted scrypt hashes, looked up with an HMAC key. 5 wrong PINs pause that device for 1 minute; 30 wrong PINs across the shop in 15 minutes pause PIN sign-in for 15 minutes |
 | Dashboard password guessing | Salted scrypt hashes; 5 failures per sign-in name pause it for 15 minutes; per-IP rate limit; optional one-time codes (TOTP) with replay protection |
 | Staff screens exposed to the internet | Trusted devices: unknown devices never reach the PIN pad. Requests through a proxy or tunnel never count as local |
@@ -506,7 +511,10 @@ Personal data held: customer names, phone numbers, email addresses, delivery add
 
 # 9. Constraints and known limitations
 
-- **One server per bakery business, for now.** SQLite supports one running instance. Several outlets share that server, so outlets away from it need the internet to reach it. Site servers with a cloud copy are planned (section 4.31) but not built.
+- **One server per bakery business at the shops today.** SQLite supports one running instance. Several outlets share that server, so outlets away from it need the internet to reach it. Site servers with a cloud copy have their first stage built but not in use (section 4.31).
+- **Finance shops and sign-ins.** The finance workspace's shop list and its department sign-ins (including one cashier each for two shops, and a central store) are still fixed in the program. A bakery can't change them yet, so check that they fit before offering the workspace.
+- **Branding.** A bakery can't yet set its own logo or colours, and WhatsApp template names are fixed (they start with `cg_`) and must be created with those names in the bakery's WhatsApp account.
+- **Fixed for every bakery.** Role names and their powers, the bill layout and invoice number pattern, and several kitchen steps are the same for every bakery.
 - **Variations are till-only** (T21): not yet in the online shop, wholesale, bundles or indents, and recipes don't differ by variation.
 - **Labels** are not built; decided per client (R56).
 - **Payments to the bakery's own UPI ID** are confirmed by staff with *Mark paid*; only Razorpay payments are confirmed automatically.

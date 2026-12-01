@@ -1,7 +1,7 @@
 ---
 title: Administrator Guide
 subtitle: Set-up, settings, staff, production, security and upkeep
-doc_id: CG-ADM
+doc_id: BW-ADM
 audience: Bakery owner, administrators, IT support
 ---
 # 1. About this guide
@@ -39,12 +39,12 @@ Work through this list once, in order.
 
 | # | Task | Where | Done |
 |---|---|---|---|
-| 1 | Sign in to the dashboard with the owner sign-in your partner gave you, **choose your own password** and turn on one-time codes | Dashboard → Security | [ ] |
-| 2 | Enter the bakery's name, legal name, address, phone, GSTIN, FSSAI and receipt footer | Settings → Bakery | [ ] |
-| 3 | Set GST, round-off, deposit and loyalty rules | Settings → Money | [ ] |
+| 1 | Set up the first owner (chapter 2.1), then sign in to the dashboard and turn on one-time codes | Server computer, then Dashboard → Security | [ ] |
+| 2 | Check the bakery's name and enter its legal name, address, phone, GSTIN, FSSAI and receipt footer | Settings → Bakery | [ ] |
+| 3 | Set GST, deposit and loyalty rules | Settings → Money | [ ] |
 | 4 | Switch features on or off: dine-in tables, bundles, time clock, the pax / tip / online button | Settings → Live kitchen (KOT) → Features for this bakery | [ ] |
 | 5 | Add the outlets and the central kitchen, each with a short code | Outlets | [ ] |
-| 6 | Add the menu: items, sizes, add-ons, prices (one by one or from Excel) | Products | [ ] |
+| 6 | Add the menu: items, sizes, add-ons, prices (one by one or from Excel), and the kitchen departments that make them | Products | [ ] |
 | 7 | Set up cake flavours (with eggless rates), add-ons and the design album | Cake menu | [ ] |
 | 8 | Set up the live-kitchen sections that get KOTs | Settings → Live kitchen (KOT), Kitchen counters | [ ] |
 | 9 | Create discount codes | Settings → Discount codes | [ ] |
@@ -56,8 +56,27 @@ Work through this list once, in order.
 | 15 | Set the backup time and an offsite backup folder; press **Back up now** | Settings → Security & backups | [ ] |
 | 16 | Set up devices used outside the shop | Staff → Devices | [ ] |
 | 17 | Decide maker-checker, roll-over time and waste reasons; do the first Start of Day | Settings → Business day | [ ] |
+| 18 | Enter your delivery charges and storage spots, any online platforms with their commission, and check the pickup times and expense headings | Settings → Pickup & storage, Delivery & till, Online platforms & expenses | [ ] |
 
-> A new installation starts **blank**, with no ready-made PIN. The first owner is set up on the server computer at `http://localhost`, or with `npm run first-owner` on a server with no screen. An installation made before 1 Dec 2026 may still contain sample data and sample staff: make every sample person inactive and change any easy PIN before go-live.
+## 2.1 The first owner
+
+A new installation starts **blank**: no bakery name, menu, customers, staff or discount codes, and **no PIN or password that works**.
+
+1. On the **server computer itself**, open `http://localhost:3000`. The screen says **Set up your bakery**.
+2. Enter the bakery's name, your name, your email or 10-digit mobile number, a dashboard password of 8 or more characters, and your own PIN of 4 to 8 digits. A PIN that is one digit repeated, or digits in a row, is refused.
+3. Press **Set up**, then sign in. This screen works only once, while there is nobody on the staff. Another device sees only a message to use the server computer.
+
+On a server with no screen (a cloud server), run this on the server instead:
+
+```
+npm run first-owner -- "<your name>" <email or mobile> <temporary password>
+```
+
+You choose your own password at the first dashboard sign-in. Then set your PIN under **Staff**, and enter the bakery's name under **Settings**.
+
+What a new installation already has: one outlet called **Main shop**, an empty wholesale price list, a **Local market** supplier for market buying, and ordinary starting settings (for example 5% GST, pickup times, expense headings and waste reasons). Check them and change what doesn't fit.
+
+> An installation made before 1 December 2026 keeps what it had, which may include sample data, sample staff and easy PINs. Make every sample person inactive and change any easy PIN before go-live.
 
 # 3. Settings reference
 
@@ -198,6 +217,7 @@ Anyone who can see a table or report can print or export it (PDF, CSV, Excel). T
 - Every person has their own PIN; never share PINs. Never write PINs or passwords in a document or a chat.
 - Five wrong PINs pause that device for a minute. Thirty wrong PINs across the shop within 15 minutes pause PIN sign-in for 15 minutes.
 - If someone forgets their PIN, the owner sets a new one under **Edit**.
+- A new installation has no ready-made PIN. Don't pick an easy one such as a repeated digit or digits in a row.
 
 ## 4.4 Dashboard sign-in
 
@@ -364,7 +384,16 @@ The finance manager has **Due bills** (search by day, customer, mobile or bill n
 
 ## 10.2 The finance workspace
 
-`/finance` is a separate workspace on the same server and database, built from the bakery's spreadsheets. It has its own sign-in with **department PINs** (Owner, Finance, Purchase, and one per outlet cashier). The owner sets the first PIN and then each department's PIN.
+`/finance` is a separate workspace on the same server and database. It carries your bakery's name from **Settings**. It has to be switched on for the server (chapter 12). It has its own sign-in with **department PINs** (Owner, Finance, Purchase, and one per outlet cashier). The owner sets the first PIN and then each department's PIN.
+
+**Setting it up.** On the server computer, open `/finance`, choose the owner PIN and the month your finance records **start from**: this month, or an earlier one. The month can't be moved once there are records. Opening balances for a month can be confirmed from the month after it.
+
+**Your own money settings.** A new workspace has no suppliers, and every budget is zero.
+
+- **Budgets:** Finance proposes each amount and the owner approves it. Purchase does the same for supplier budgets.
+- **Paid at once:** in a supplier's record, Purchase can set **When a bill from this supplier is saved** to **Paid at once**. Saving a bill then also records its full payment. Use it for cash buying.
+- **Salary budget line:** only where the budget is held item by item with more than one salary line. Finance presses **Choose salary budget line** in Budgets. Until then, salary dues show as awaiting allocation.
+
 
 | Department | Works on |
 |---|---|
@@ -373,7 +402,13 @@ The finance manager has **Due bills** (search by day, customer, mobile or bill n
 | Outlet cashiers | Their own outlet's daily collection and petty cash, which wait for finance to accept |
 | Owner | Reviews bills, approves budgets and removals, month openings, the two-page month-end snapshot, Owner tools (activity trail, history, department access) |
 
-A new purchase bill waits for owner review before it can be paid. Free cash is worked out from actual cash and bank less what suppliers must be paid now. Records are kept for at least six months in the active view, and older months stay searchable. The detailed rules are R87–R113 in `docs/business-rules.md`.
+A new purchase bill waits for owner review before it can be paid. Free cash is worked out from actual cash and bank less what suppliers must be paid now. Records are kept for at least six months in the active view, and older months stay searchable. The detailed rules are R87–R113 and R123 in `docs/business-rules.md`.
+
+### Limits today
+
+- The finance workspace's shop list and its department sign-ins (including one cashier each for two shops, and a central store) are still fixed in the program. A bakery can't change them yet, so check that they fit before offering the workspace.
+- A detailed item-by-item budget can't be loaded from a file. Use the main budget headings and their subcategories.
+- Bulk upload of **expense bills** needs those detailed budget items, so without them, enter expense bills one at a time.
 
 # 11. Backups and restore
 
@@ -391,7 +426,7 @@ Every backup is **one file** with the whole database and all photos, kept in `da
 
 | Set-up | Start | Stop |
 |---|---|---|
-| Shop PC (installed task) | Starts with Windows | Task Scheduler → *Cake Guru POS* → End |
+| Shop PC (installed task) | Starts with Windows | Task Scheduler → the app's task (the current install script names it *Cake Guru POS*) → End |
 | Cloud (Docker) | `docker compose -f deploy/docker-compose.yml up -d` | `... stop app` |
 
 | Variable | Default | Purpose |
@@ -406,6 +441,8 @@ Every backup is **one file** with the whole database and all photos, kept in `da
 | `HUB_DATABASE_URL` | not set | On the BakeWise cloud only: the PostgreSQL (Supabase) address. Not set: the cloud keeps its data in its own SQLite file. Keep it secret |
 | `HUB_DATABASE_SCHEMA` | `bakewise` | The part of that database the cloud uses |
 | `HUB_DATABASE_CA` | not set | File with the database's certificate, so the connection is checked as well as encrypted |
+
+To switch on the finance workspace at `/finance`, also set `FINANCE_WORKSPACE_ENABLED=1`. It is off unless set.
 
 **Updating:** back up, stop the app, replace the program files (keep the `data` folder), run `npm ci --omit=dev`, start the app. The database upgrades itself on start. `/healthz` returns `{"ok":true}` for an uptime monitor.
 
@@ -447,6 +484,7 @@ When the money comes in, press **Mark paid** and enter the date and the payment 
 | Problem | Cause and fix |
 |---|---|
 | "Can't reach the server" on a tablet | The server is off, asleep, or its address changed. Reserve its address in the router |
+| "This installation isn't set up yet" | Nobody is on the staff yet. Set up the first owner (chapter 2.1) |
 | "Set up this device for staff" | The device isn't trusted. Use a setup code (4.6) |
 | "PIN sign-in is paused" | 30 wrong PINs in 15 minutes. Wait, and find out who was guessing |
 | A biller has no Charge button | Correct: billers send to the cashier. At a one-person outlet give them the Cashier role too |
@@ -463,7 +501,7 @@ When the money comes in, press **Mark paid** and enter the date and the payment 
 
 | Check | How often | Done |
 |---|---|---|
-| Demo staff made inactive; every person has their own PIN | At go-live | [ ] |
+| No sample staff left active; every person has their own PIN that is not easy to guess | At go-live | [ ] |
 | Owner and back-office sign-ins use one-time codes | At go-live | [ ] |
 | Trusted devices reviewed and old ones removed | Monthly | [ ] |
 | Staff who left are made inactive | When they leave | [ ] |
