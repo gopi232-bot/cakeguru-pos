@@ -129,6 +129,7 @@ In PowerShell, set the variables first: `$env:DB_PATH='tmp/trial/demo-copy.sqlit
 | `server/backup.js` | Automatic and manual backups |
 | `server/sync-site.js`, `server/sync-hub.js`, `server/hub-db.js`, `server/hub-accounts.js`, `server/hub-export.js`, `server/hub-billing.js` | Sites plan Stage 1: a site's outbox and sender; the cloud copy's receiver (R115); head-office logins on the cloud (R117); one-bakery export and restore (R118); BakeWise's invoices to bakeries (R120); the cloud's database, SQLite or PostgreSQL (R121) |
 | `public/tables.js` | R76: paging, filters, Print, Export PDF and Export CSV on every table, automatically. Do not build these per screen. Add `data-plain` to a table to leave it out |
+| `server/modules.js` | R126: which modules a bakery has, and the check that refuses the rest |
 | `server/platform/context.js` | Per-request context (outlet, approver, request ID) |
 | `public/app.js` | The whole staff client, vanilla JavaScript with no build step (about 6,700 lines), used by both POS and dashboard |
 | `public/app.css` | Staff client styles |
@@ -196,7 +197,7 @@ The full table is in `docs/business-rules.md` Part 1. In short:
 
 **The menu format:** `server/assets/menu-upload-format.xlsx` is saved by real Excel so that it keeps its drop-downs and Check column. The upload reads the first sheet by its column headings (`MENU_SHEET` in `server/index.js`). Change both together.
 
-**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v103-compact-collection-details` now, so use `cg-v104-short-name` next.
+**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v115-modules` now, so use `cg-v116-short-name` next.
 
 ## 8. How a change gets finished
 
@@ -278,6 +279,8 @@ Do not rename these unless asked. Renaming database values would break existing 
 - The demo server once exited on its own with code 4 and no logged reason. **Cause unknown.** It restarted with data intact. If it happens again, capture the log.
 
 ## 12. Open items
+
+2 Dec 2026, R126 module plans (no commit, not deployed): `server/modules.js` holds the modules, packages, dependencies and what each stops; `modules.guard` runs before every `/api` route, and a new route that starts work in a module needs a line in `STOPS`. The plan lives in `hub_bakeries` (`modules`, `outlet_limit`) on the cloud, travels in the `hello` and `push` answers, and is kept in `sync_site.plan`. The owner's own switches are settings `module_<key>`. A screen belongs to a module through `module:` in `NAV`. Service worker `cg-v115-modules`. Tests: `tests/modules.test.js`. Not run on PostgreSQL yet. The manuals do not cover it yet.
 
 1 Dec 2026: manuals revision 2.2 and the four PDFs rebuilt (`python docs/manuals/build.py`) for R122, R123 and R125, with current limits stated and document references renamed from CG- to BW-. This replaces the "PDFs were not rebuilt" note below. Sample pages were checked as images; the rest of each manual was not proofread again.
 

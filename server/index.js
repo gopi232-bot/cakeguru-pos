@@ -13,6 +13,7 @@ import { checkPin, createDeviceCode, db, getSettings, hashPin, normLogin, pinKey
 import { backupsDir } from './paths.js';
 import { registerFinanceWorkspace } from './finance-workspace.js';
 import { proxyTrust } from './platform/proxy.js';
+import { bakeryCode, createModules, MODULES, PACKAGES, packageLabel, packageOf, ROLE_MODULES } from './modules.js';
 import { createSiteSync } from './sync-site.js';
 import { createHubStore, minutesSince, registerHubRoutes, WA_INCLUDED } from './sync-hub.js';
 import { openHubDb } from './hub-db.js';
@@ -66,6 +67,9 @@ function setCookie(req, res, name, value, maxAge) {
 // Photos arrive as base64 data URLs, hence the larger body limit.
 // The Razorpay webhook is verified against the exact bytes received, so keep them.
 app.use(express.json({ limit: '12mb', verify: (req, res, buf) => { if (req.originalUrl.startsWith('/razorpay/webhook')) req.rawBody = buf; } }));
+// R126: modules that are off refuse new work on the server, whatever the screen shows.
+export const modules = createModules(db, getSettings);
+app.use('/api', modules.guard);
 registerFinanceWorkspace(app, db);
 if (process.env.FINANCE_ROOT === '1') app.get('/', (req,res)=>res.redirect('/finance'));
 app.get('/finance', (req, res) => res.sendFile(join(root, 'public', 'finance.html')));
@@ -387,7 +391,8 @@ function requiredPerm(req) {
   }
   // Finished goods made are the production manager's to record (R55); wastage and counts at a shop are the supervisor's.
   if (is('POST', /^\/stock\/bulk$/) || is('POST', /^\/products\/\d+\/stock$/)) {
-    return b.kind === 'baked' || (Array.isArray(b.items) && b.items.some(i => i?.kind === 'baked')) ? 'production' : 'approve';
+    const baked = b.kind === 'baked' || (Array.isArray(b.items) && b.items.some(i => i?.kind === 'baked'));
+    return baked && !modules.roleOff('production_manager') ? 'production' : 'approve';   // R126: without production or a central kitchen, the shop makes its own goods
   }
   if (/^\/(timesheets|time-entries)/.test(p)) return 'manage';
   if (is('PUT', /^\/settings$/)) return 'admin';
@@ -801,7 +806,14 @@ function outletValues(b) {
   return [name, String(b.code || '').trim().toUpperCase().slice(0, 8) || null, kind, String(b.address || '').trim() || null, String(b.phone || '').trim() || null,
     sup, b.online_pickup === false || b.online_pickup === 0 ? 0 : 1, b.active === false || b.active === 0 ? 0 : 1];
 }
+// R126: the plan's number of outlets (a central kitchen counts as one). Outlets already open are never closed.
+function outletRoom(active, id = 0) {
+  const limit = modules.plan()?.outlet_limit;
+  if (!limit || !active || outletById(id)?.active) return;
+  need(db.prepare('SELECT COUNT(*) AS n FROM outlets WHERE active = 1').get().n < limit, `Your BakeWise plan has ${limit} outlet${limit === 1 ? '' : 's'}. Ask BakeWise to add another`);
+}
 app.post('/api/outlets', h(req => {
+  outletRoom(outletValues(req.body)[7]);
   const id = Number(db.prepare('INSERT INTO outlets (name, code, kind, address, phone, supplied_by, online_pickup, active, sort) VALUES (?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(sort),0)+1 FROM outlets))')
     .run(...outletValues(req.body)).lastInsertRowid);
   return outletRow(outletById(id));
@@ -811,6 +823,7 @@ app.put('/api/outlets/:id', h(req => {
   need(outletById(id), 'Unknown outlet');
   const v = outletValues(req.body);
   need(v[5] !== id, "An outlet can't supply itself");
+  outletRoom(v[7], id);
   if (!v[7]) need(db.prepare('SELECT COUNT(*) AS n FROM outlets WHERE active = 1 AND id != ?').get(id).n > 0, 'Keep at least one active outlet');
   db.prepare('UPDATE outlets SET name = ?, code = ?, kind = ?, address = ?, phone = ?, supplied_by = ?, online_pickup = ?, active = ? WHERE id = ?').run(...v, id);
   return outletRow(outletById(id));
@@ -1219,8 +1232,14 @@ function applyDashLogin(id, b, keepToken, byUserId = null) {
   if (b.reset_2fa) db.prepare('UPDATE users SET totp_on = 0, totp_secret = NULL, totp_last = NULL WHERE id = ?').run(id);
 }
 const activeAdmins = () => db.prepare("SELECT COUNT(*) AS n FROM users WHERE active = 1 AND (',' || roles || ',') LIKE '%,admin,%'").get().n;
+// R126: a role for a module the bakery doesn't have can't be newly given; someone who has it keeps it.
+function rolesInPlan(roles, had = '') {
+  const bad = rolesOf({ roles }).find(r => modules.roleOff(r) && !rolesOf({ roles: had }).includes(r));
+  need(!bad, bad && `That role needs ${ROLE_MODULES[bad].map(k => MODULES[k].label).join(' or ')}, which this bakery doesn't have on`);
+}
 app.post('/api/staff', h(req => {
   const v = staffValues(req.body);
+  rolesInPlan(v.roles);
   need(req.body.pin, 'Give them a PIN');
   return tx(() => {
     const id = Number(db.prepare('INSERT INTO users (name, roles, active, home_outlet, rights) VALUES (?, ?, ?, ?, ?)').run(v.name, v.roles, v.active, activeOutlet(req.body.home_outlet), v.rights).lastInsertRowid);
@@ -1236,6 +1255,7 @@ app.put('/api/staff/:id', h(req => {
   return tx(() => {
     const before = db.prepare('SELECT roles, active, rights FROM users WHERE id = ?').get(id);
     need(before, 'Unknown staff member');
+    rolesInPlan(v.roles, before.roles);
     if (!('rights' in req.body)) v.rights = before.rights;
     db.prepare('UPDATE users SET name = ?, roles = ?, active = ?, rights = ? WHERE id = ?').run(v.name, v.roles, v.active, v.rights, id);
     auditStaff(id, req.user.name, before, { roles: v.roles, active: v.active, rights: v.rights });
@@ -1253,11 +1273,11 @@ app.put('/api/staff/:id', h(req => {
 // The manager PIN hash never leaves the server.
 const publicSettings = () => {
   const { manager_pin_hash, pin_secret, smtp_pass, razorpay_key_secret, razorpay_webhook_secret, whatsapp_token, ...rest } = getSettings();
-  return { ...rest, smtp_pass_set: !!smtp_pass, razorpay_secret_set: !!razorpay_key_secret, razorpay_webhook_set: !!razorpay_webhook_secret, whatsapp_token_set: !!whatsapp_token };
+  return { ...rest, modules: modules.view(), role_modules: ROLE_MODULES, smtp_pass_set: !!smtp_pass, razorpay_secret_set: !!razorpay_key_secret, razorpay_webhook_set: !!razorpay_webhook_secret, whatsapp_token_set: !!whatsapp_token };
 };
 app.get('/api/settings', h(() => publicSettings()));
 app.put('/api/settings', h(req => {
-  const { manager_pin, current_pin, manager_pin_hash, pin_secret, taken_by, smtp_pass_set, razorpay_secret_set, razorpay_webhook_set, whatsapp_token_set, wa_reminder_last, ...rest } = req.body || {};
+  const { manager_pin, current_pin, manager_pin_hash, pin_secret, taken_by, smtp_pass_set, razorpay_secret_set, razorpay_webhook_set, whatsapp_token_set, wa_reminder_last, modules: _m, role_modules: _r, ...rest } = req.body || {};
   // Secrets are write-only: an empty box keeps the saved value.
   for (const k of ['smtp_pass', 'razorpay_key_secret', 'razorpay_webhook_secret', 'whatsapp_token']) if (rest[k] === '' || rest[k] == null) delete rest[k];
   if (rest.razorpay_key_id != null) rest.razorpay_key_id = String(rest.razorpay_key_id).trim();
@@ -5293,7 +5313,7 @@ app.post('/api/wholesale/generate', h(req => {
 // Standing orders become real orders wholesale_lead_days ahead, so they reach production in time.
 function autoGenerate() {
   const s = getSettings();
-  if (s.wholesale_auto_generate !== '1') return;
+  if (s.wholesale_auto_generate !== '1' || !modules.on('wholesale')) return;
   const lead = Math.max(0, Math.min(14, Number(s.wholesale_lead_days) || 0));
   for (let i = 0; i <= lead; i++) {
     try { generateStanding(addDaysStr(today(), i)); } catch (err) { console.error('Standing order generation failed:', err.message); }
@@ -5526,7 +5546,7 @@ const cleanText = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, 
 const phoneDigits = v => String(v || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
 
 // ---------- Online shop (public) ----------
-const shopOn = () => getSettings().online_enabled === '1';
+const shopOn = () => getSettings().online_enabled === '1' && modules.on('online_shop');
 const deliveryZones = () => String(getSettings().delivery_charges || '').split('\n').map(l => l.split('|')).filter(([l]) => l?.trim())
   .map(([label, amt]) => ({ label: label.trim(), amount: Math.max(0, Number(amt) || 0) }));
 const windowsList = () => String(getSettings().pickup_windows || '').split('\n').map(x => x.trim()).filter(Boolean);
@@ -5537,7 +5557,7 @@ app.get('/api/shop/info', h(() => {
   for (let i = 0; i < 90; i++) { const d = addDaysStr(today(), i); if (closedReason(d)) closed.push(d); }
   return {
     bakery_name: s.bakery_name, phone: s.phone, address: s.address, currency: s.currency, tax_rate: Number(s.tax_rate) || 0, tax_inclusive: s.prices_include_tax === '1',
-    open: s.online_enabled === '1', message: s.online_message, payment: s.online_payment, deposit_pct: Number(s.deposit_required_pct) || 0,
+    open: shopOn(), message: s.online_message, payment: s.online_payment, deposit_pct: Number(s.deposit_required_pct) || 0,
     delivery: s.online_delivery === '1' ? deliveryZones() : [], windows: windowsList(), closed, cutoff: s.next_day_cutoff, upi: !!s.upi_id, whatsapp: waOn(),
     outlets: shopOutlets().map(o => ({ id: o.id, name: o.name, address: o.address, phone: o.phone })),
   };
@@ -8748,12 +8768,12 @@ const refusal = e => { throw e?.status ? new HttpError(e.status, e.message, e.ex
 app.get('/api/sync/status', h(async req => {
   if (!HUB) return siteSync.status();
   const date = isDate(req.query.date) ? req.query.date : today();
-  const bakeries = (await hubStore.bakeries()).map(b => ({ ...b, minutes_ago: minutesSince(b.last_batch_at) }));
+  const bakeries = (await hubStore.bakeries()).map(b => ({ ...b, code: bakeryCode(b.id), minutes_ago: minutesSince(b.last_batch_at) }));
   const chosen = bakeries.find(b => b.id === Number(req.query.bakery)) || bakeries[0];
-  if (!chosen) return { role: 'hub', store: hubStore.kind, date, bakeries, bakery: null, sites: [], figures: [] };
+  if (!chosen) return { role: 'hub', store: hubStore.kind, date, bakeries, bakery: null, modules: MODULES, packages: PACKAGES, sites: [], figures: [] };
   const view = await hubStore.forBakery(chosen.id);
   const [sites, figures, logins, whatsapp] = [await view.sites(), await view.figures(date), await hubAccounts.logins(chosen.id), await view.whatsapp(date.slice(0, 7))];
-  return { role: 'hub', store: hubStore.kind, date, bakeries, bakery: view.bakery, sites: sites.map(x => ({ ...x, minutes_ago: minutesSince(x.last_batch_at) })), figures, logins, whatsapp };
+  return { role: 'hub', store: hubStore.kind, date, bakeries, bakery: view.bakery, modules: MODULES, packages: PACKAGES, sites: sites.map(x => ({ ...x, minutes_ago: minutesSince(x.last_batch_at) })), figures, logins, whatsapp };
 }));
 app.post('/api/sync/enrol', h(async req => {
   need(!HUB, 'This computer is the BakeWise cloud. Sites are added in the list below.');
@@ -8771,7 +8791,12 @@ app.post('/api/hub/sites', h(req => {
 }));
 app.post('/api/hub/bakeries', h(req => {
   need(HUB, 'Bakeries are added on the BakeWise cloud');
-  return hubStore.createBakery({ name: req.body.name, by: req.user.name }).catch(refusal);
+  return hubStore.createBakery({ name: req.body.name, modules: req.body.modules, outlet_limit: req.body.outlet_limit, by: req.user.name }).catch(refusal);
+}));
+// R126: BakeWise sets what a bakery has. Its sites get the new plan the next time they report, usually within a minute.
+app.post('/api/hub/bakeries/:id/plan', h(req => {
+  need(HUB, 'Plans are set on the BakeWise cloud');
+  return hubStore.setPlan(req.params.id, { modules: req.body.modules, outlet_limit: req.body.outlet_limit, by: req.user.name }).catch(refusal);
 }));
 
 // ---------- Head-office sign-in on the BakeWise cloud (R117) ----------
@@ -8824,6 +8849,12 @@ app.get('/api/cloud/overview', cloudOnly(async req => {
   const figures = await view.figures(date);
   const sum = k => round2(figures.reduce((t, f) => t + (Number(f[k]) || 0), 0));
   return { bakery: view.bakery.name, date, sites, figures, totals: { bills: sum('bills'), sales: sum('sales'), taken: sum('taken'), refunded: sum('refunded') } };
+}));
+// R126: the bakery's own plan, to read only.
+app.get('/api/cloud/plan', cloudOnly(async req => {
+  const { plan } = (await hubStore.forBakery(req.cloud.bakery_id)).bakery;
+  return { code: plan.code, package: packageLabel(packageOf(plan.modules)), outlet_limit: plan.outlet_limit,
+    modules: Object.entries(MODULES).map(([key, m]) => ({ key, label: m.label, about: m.about, has: !plan.modules || plan.modules.includes(key) })) };
 }));
 app.get('/api/cloud/logins', cloudOwner(req => hubAccounts.logins(req.cloud.bakery_id)));
 app.post('/api/cloud/logins', cloudOwner(req => hubAccounts.addLogin({ bakery_id: req.cloud.bakery_id, name: req.body.name, login: req.body.login, role: req.body.role, by: req.cloud.name })));

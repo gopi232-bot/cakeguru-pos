@@ -68,7 +68,7 @@ function shell(app, tab, body) {
   $('#cl-brand').textContent = ME.bakery;
   $('#cl-user').innerHTML = `${esc(ME.name)} · <a href="#" id="cl-out">Sign out</a>`;
   $('#cl-out').onclick = async e => { e.preventDefault(); await api('/logout', { method: 'POST' }).catch(() => {}); ME = null; location.hash = '#/login'; };
-  const tabs = [['home', 'Figures'], ...(ME.role === 'owner' ? [['logins', 'Logins'], ['invoices', 'Invoices']] : []), ['password', 'My password']];
+  const tabs = [['home', 'Figures'], ['plan', 'My plan'], ...(ME.role === 'owner' ? [['logins', 'Logins'], ['invoices', 'Invoices']] : []), ['password', 'My password']];
   app.innerHTML = `<nav class="tabs">${tabs.map(([k, l]) => `<a href="#/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</nav><div class="spacer"></div><div id="pane">${body}</div>`;
   return $('#pane');
 }
@@ -136,6 +136,15 @@ async function viewInvoices(app) {
     } catch (e) { toast(e.message, true); }
   });
 }
+// R126: what the bakery's BakeWise plan has. Read only; BakeWise changes it.
+async function viewPlan(app) {
+  const p = await api('/plan');
+  shell(app, 'plan', `<div class="card"><h2>${esc(p.package)}</h2><p>Bakery ID <strong>${esc(p.code)}</strong> · ${p.outlet_limit ? `${p.outlet_limit} outlet${p.outlet_limit === 1 ? '' : 's'}` : 'no outlet limit set'}</p>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Module</th><th>In your plan</th></tr></thead><tbody>
+    <tr><td><strong>POS & dashboard</strong><br><span class="small muted">Billing, cashier, day close, menu, staff and reports</span></td><td><span class="badge ok">Yes</span></td></tr>
+    ${p.modules.map(m => `<tr><td><strong>${esc(m.label)}</strong><br><span class="small muted">${esc(m.about)}</span></td><td>${m.has ? '<span class="badge ok">Yes</span>' : '<span class="badge">No</span>'}</td></tr>`).join('')}
+    </tbody></table></div><p class="small muted">To change your plan, ask BakeWise.</p></div>`);
+}
 function viewPassword(app) {
   const pane = shell(app, 'password', `<div class="card auth" style="margin:0"><h2>Change my password</h2>
     <div class="form"><label class="field full">Current password<input id="pw-cur" type="password" autocomplete="current-password"></label>
@@ -159,6 +168,7 @@ async function route() {
   try {
     if (view === 'logins' && ME.role === 'owner') return await viewLogins(app);
     if (view === 'invoices' && ME.role === 'owner') return await viewInvoices(app);
+    if (view === 'plan') return await viewPlan(app);
     if (view === 'password') return viewPassword(app);
     return await viewHome(app);
   } catch (e) { app.innerHTML = `<div class="card"><p class="err">${esc(e.message)}</p></div>`; }

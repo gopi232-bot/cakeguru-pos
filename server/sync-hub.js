@@ -11,6 +11,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { SYNC_PROTOCOL, SYNC_TABLES } from './sync-site.js';
 import { insertMany, nowLocal, sqliteHubDb } from './hub-db.js';
+import { bakeryCode, checkModules, cleanPlan } from './modules.js';
 
 const sha = v => createHash('sha256').update(String(v)).digest('hex');
 // R119: WhatsApp messages included per outlet each calendar month in the BakeWise plan (docs/national-plan.md).
@@ -74,6 +75,9 @@ function prepareSqlite(db) {
         DROP TABLE hub_records_old; DROP TABLE hub_sites_old; COMMIT; PRAGMA foreign_keys = ON;`);
     } catch (e) { db.exec('ROLLBACK; PRAGMA foreign_keys = ON;'); throw e; }
   } else createTables(db);
+  for (const [c, t] of [['modules', 'TEXT'], ['outlet_limit', 'INTEGER'], ['plan_by', 'TEXT'], ['plan_at', 'TEXT']]) {   // R126
+    if (!hasColumn(db, 'hub_bakeries', c)) db.exec(`ALTER TABLE hub_bakeries ADD COLUMN ${c} ${t}`);
+  }
   if (!hasColumn(db, 'hub_sites', 'resend')) db.exec('ALTER TABLE hub_sites ADD COLUMN resend INTEGER NOT NULL DEFAULT 0');
 }
 
@@ -81,7 +85,15 @@ function prepareSqlite(db) {
 export function createHubStore(q) {
   if (q.kind === 'sqlite') prepareSqlite(q.raw);
   const { j, jn, jpk } = q;
-  const bakery = async id => (await q.get('SELECT * FROM hub_bakeries WHERE id = ?', Number(id))) || null;
+  // R126: no modules saved means every module (a bakery added before plans).
+  const withPlan = ({ modules, outlet_limit, ...b }) => ({ ...b, plan: cleanPlan({ code: bakeryCode(b.id), modules: modules == null ? null : JSON.parse(modules), outlet_limit }) });
+  const planValues = p => {
+    const modules = p.modules == null ? null : JSON.stringify(checkModules(p.modules));
+    const limit = p.outlet_limit === '' || p.outlet_limit == null ? null : Number(p.outlet_limit);
+    if (limit !== null && !(Number.isInteger(limit) && limit >= 1 && limit <= 9999)) throw fail(400, 'The number of outlets is a whole number from 1, or empty for no limit');
+    return [modules, limit];
+  };
+  const bakery = async id => { const b = await q.get('SELECT * FROM hub_bakeries WHERE id = ?', Number(id)); return b ? withPlan(b) : null; };
   const needBakery = async id => { const b = await bakery(id); if (!b) throw fail(404, 'No such bakery in the BakeWise cloud'); return b; };
 
   // Everything a head office may read, for one bakery only. Every query names the bakery, and on PostgreSQL each read
@@ -144,7 +156,7 @@ export function createHubStore(q) {
     kind: q.kind,
     db: q,
     async siteByToken(token) {
-      const s = token ? await q.get(`SELECT s.*, b.name AS bakery_name FROM hub_sites s JOIN hub_bakeries b ON b.id = s.bakery_id
+      const s = token ? await q.get(`SELECT s.*, b.name AS bakery_name, b.modules, b.outlet_limit FROM hub_sites s JOIN hub_bakeries b ON b.id = s.bakery_id
         WHERE s.token_hash = ? AND s.active = 1 AND b.active = 1`, sha(token)) : null;
       // Compare again in constant time, so the lookup leaks nothing about other keys.
       return s && timingSafeEqual(Buffer.from(s.token_hash), Buffer.from(sha(token))) ? s : null;
@@ -152,15 +164,23 @@ export function createHubStore(q) {
     // The operator's list: names and site counts only, never another bakery's records.
     bakeries: () => q.all(`SELECT b.id, b.name, b.active, b.created_at, COUNT(s.site_no) AS sites, MAX(s.last_batch_at) AS last_batch_at
       FROM hub_bakeries b LEFT JOIN hub_sites s ON s.bakery_id = b.id GROUP BY b.id, b.name, b.active, b.created_at ORDER BY b.id`),
-    async createBakery({ name, by }) {
+    async createBakery({ name, modules, outlet_limit, by }) {
       const n = String(name || '').trim().slice(0, 80);
       if (!n) throw fail(400, "Give the bakery's name");
+      const [mods, limit] = planValues({ modules, outlet_limit });
       return q.tx(async t => {
         if (await t.get('SELECT 1 AS x FROM hub_bakeries WHERE lower(name) = lower(?)', n)) throw fail(409, `${n} is already in the BakeWise cloud`);
-        const r = await t.run('INSERT INTO hub_bakeries (name, created_by, created_at) VALUES (?, ?, ?) RETURNING id', n, by || null, nowLocal());
-        return t.get('SELECT * FROM hub_bakeries WHERE id = ?', r.rows[0].id);
+        const r = await t.run('INSERT INTO hub_bakeries (name, created_by, created_at, modules, outlet_limit) VALUES (?, ?, ?, ?, ?) RETURNING id', n, by || null, nowLocal(), mods, limit);
+        return withPlan(await t.get('SELECT * FROM hub_bakeries WHERE id = ?', r.rows[0].id));
       }, { lock: 'bakeries' });
     },
+    async setPlan(id, { modules, outlet_limit, by }) {
+      const b = await needBakery(id);
+      if (!Array.isArray(modules)) throw fail(400, 'Choose the modules');
+      await q.run('UPDATE hub_bakeries SET modules = ?, outlet_limit = ?, plan_by = ?, plan_at = ? WHERE id = ?', ...planValues({ modules, outlet_limit }), by || null, nowLocal(), b.id);
+      return bakery(b.id);
+    },
+    planOf: site => withPlan({ id: site.bakery_id, modules: site.modules, outlet_limit: site.outlet_limit }).plan,
     async createSite({ bakery_id, site_no, name, by }) {
       const b = await needBakery(bakery_id), n = Number(site_no);
       if (!Number.isInteger(n) || n < 1 || n > 99999) throw fail(400, 'The site number is a whole number from 1 to 99999');
@@ -227,12 +247,12 @@ export function registerHubRoutes(app, store) {
   };
   app.post('/sync/v1/hello', async (req, res) => {
     const s = await site(req, res);
-    if (s) res.json({ site_no: s.site_no, name: s.name, bakery: s.bakery_name, last_seq: s.last_seq, protocol: SYNC_PROTOCOL, hub_time: new Date().toISOString() });
+    if (s) res.json({ site_no: s.site_no, name: s.name, bakery: s.bakery_name, plan: store.planOf(s), last_seq: s.last_seq, protocol: SYNC_PROTOCOL, hub_time: new Date().toISOString() });
   });
   app.post('/sync/v1/push', async (req, res) => {
     const s = await site(req, res);
     if (!s) return;
-    try { res.json(await store.apply(s, req.body || {})); }
+    try { res.json({ ...await store.apply(s, req.body || {}), plan: store.planOf(s) }); }
     catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'The cloud copy could not store this batch', ...(e.extra || {}) }); if (!e.status) console.error(`[hub] ${e.message}`); }
   });
 }

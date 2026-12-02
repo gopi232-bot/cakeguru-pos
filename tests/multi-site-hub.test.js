@@ -184,6 +184,24 @@ test('R117 head office signs in to its own bakery only, with a setup code it tur
   assert.equal((await guess.call('POST', '/login', { login: 'nobody@example.com', password: newPassword() })).status, 401, 'an unknown login gets the same answer as a wrong password');
 });
 
+test('R126 the operator sets a bakery\'s plan, and its owner sees only their own', async () => {
+  const op = await as(OWNER);
+  const a = await op.ok('POST', '/api/hub/bakeries', { name: 'Plan A', modules: [], outlet_limit: 2 });
+  const b = await op.ok('POST', '/api/hub/bakeries', { name: 'Plan B', modules: ['cakes'] });
+  assert.equal((await op.call('POST', '/api/hub/bakeries', { name: 'Plan C', modules: ['production'] })).status, 400);
+  assert.equal((await (await as(KAVYA)).call('POST', `/api/hub/bakeries/${a.id}/plan`, { modules: ['finance'] })).status, 403, 'only the operator');
+  const { code } = await op.ok('POST', `/api/hub/bakeries/${a.id}/logins`, { name: 'Ona', login: 'ona@example.com' });
+  const me = browser();
+  await me.ok('POST', '/setup', { login: 'ona@example.com', code, password: newPassword() });
+  let p = await me.ok('GET', '/plan');
+  assert.deepEqual([p.code, p.package, p.outlet_limit, p.modules.filter(m => m.has).length], [`BW-${1000 + a.id}`, 'POS & dashboard', 2, 0]);
+  await op.ok('POST', `/api/hub/bakeries/${a.id}/plan`, { modules: ['cakes', 'online_shop'], outlet_limit: '' });
+  p = await me.ok('GET', `/plan?bakery=${b.id}`);
+  assert.deepEqual([p.code, p.package, p.outlet_limit], [`BW-${1000 + a.id}`, 'POS, cakes & online shop', null]);
+  assert.ok((await me.call('POST', '/plan', { modules: ['finance'] })).status >= 400, 'the owner cannot change it');
+  assert.equal((await browser().call('GET', '/plan')).status, 401);
+});
+
 test('R117 the head-office page is served only on the BakeWise cloud', async () => {
   const r = await fetch(`${base}/cloud`);
   assert.equal(r.status, 200);

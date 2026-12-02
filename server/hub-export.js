@@ -23,7 +23,7 @@ const checksum = c => sha(JSON.stringify([c.bakery, c.sites, c.users, c.records]
 
 export async function exportBakery(dbOrQ, bakeryId, { appVersion = '', by = null } = {}) {
   const q = asQ(dbOrQ);
-  const b = await q.get('SELECT id, name, active, created_by, created_at FROM hub_bakeries WHERE id = ?', Number(bakeryId));
+  const b = await q.get('SELECT id, name, active, created_by, created_at, modules, outlet_limit FROM hub_bakeries WHERE id = ?', Number(bakeryId));
   if (!b) throw fail(404, 'No such bakery in the BakeWise cloud');
   const content = {
     bakery: b,
@@ -89,8 +89,9 @@ export async function restoreBakery(dbOrQ, bytes, { confirm } = {}) {
       await t.run('DELETE FROM hub_sites WHERE bakery_id = ?', id);
       await t.run('UPDATE hub_bakeries SET name = ?, active = ? WHERE id = ?', file.bakery.name, file.bakery.active ? 1 : 0, id);
     } else {
-      await t.run('INSERT INTO hub_bakeries (id, name, active, created_by, created_at) VALUES (?, ?, ?, ?, ?)',
-        id, file.bakery.name, file.bakery.active ? 1 : 0, file.bakery.created_by ?? null, file.bakery.created_at || new Date().toISOString().slice(0, 19).replace('T', ' '));
+      // R126: a bakery new to this cloud brings its plan. One already here keeps the plan BakeWise has set now, not the file's older one.
+      await t.run('INSERT INTO hub_bakeries (id, name, active, created_by, created_at, modules, outlet_limit) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        id, file.bakery.name, file.bakery.active ? 1 : 0, file.bakery.created_by ?? null, file.bakery.created_at || new Date().toISOString().slice(0, 19).replace('T', ' '), file.bakery.modules ?? null, file.bakery.outlet_limit ?? null);
       await t.fixIds('hub_bakeries');
     }
     // Each site is asked to send everything again the next time it reports, in case it sent work after this export.

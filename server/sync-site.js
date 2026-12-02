@@ -4,6 +4,7 @@
 // A background job sends the outbox to the bakery's cloud copy (the hub) and retries until the hub acknowledges it.
 // Nothing here is on the billing path: if the hub cannot be reached, the till bills exactly as before.
 import { createHash } from 'node:crypto';
+import { cleanPlan } from './modules.js';
 
 export const SYNC_PROTOCOL = 1;
 // Site work that goes up in Stage 1 (Part 7, "Site" class), plus orders, which carry the sales.
@@ -48,7 +49,16 @@ export function createSiteSync(db, { fetchImpl = (...a) => fetch(...a), appVersi
     at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
   );`);
 
+  if (!db.prepare('PRAGMA table_info(sync_site)').all().some(c => c.name === 'plan')) db.exec('ALTER TABLE sync_site ADD COLUMN plan TEXT');
   const site = () => db.prepare('SELECT * FROM sync_site WHERE id = 1').get() || null;
+  // R126: the bakery's plan comes with each answer from the cloud and is kept, so it holds without internet.
+  // An answer with no plan (an older cloud) or an odd one leaves the last plan as it is.
+  function keepPlan(answer) {
+    const p = cleanPlan(answer?.plan);
+    if (!p) return;
+    const text = JSON.stringify(p);
+    db.prepare('UPDATE sync_site SET plan = ? WHERE id = 1 AND plan IS NOT ?').run(text, text);
+  }
   const tables = () => SYNC_TABLES.filter(t => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t));
   const columnsOf = t => db.prepare(`PRAGMA table_info(${q(t)})`).all();
 
@@ -142,6 +152,7 @@ export function createSiteSync(db, { fetchImpl = (...a) => fetch(...a), appVersi
       else db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('sync_log', ?)").run(last);
       db.prepare('INSERT INTO sync_site (id, site_no, site_name, hub_url, token, acked_seq, enrolled_by) VALUES (1, ?, ?, ?, ?, ?, ?)')
         .run(siteNo, [hello.name, hello.bakery].filter(Boolean).join(' · ') || null, hubUrl, String(token), last, by || null);
+      keepPlan(hello);
       snapshot();
       installTriggers();
       db.exec('COMMIT');
@@ -174,6 +185,7 @@ export function createSiteSync(db, { fetchImpl = (...a) => fetch(...a), appVersi
   let checked = false;
   async function catchUp(s) {
     const hello = await call(s.hub_url, s.token, '/sync/v1/hello', { protocol: SYNC_PROTOCOL, site_no: s.site_no });
+    keepPlan(hello);
     const last = Number(hello.last_seq) || 0;
     if (last > s.acked_seq) {
       db.exec('BEGIN');
@@ -237,6 +249,7 @@ export function createSiteSync(db, { fetchImpl = (...a) => fetch(...a), appVersi
             db.prepare('UPDATE sync_site SET last_error = ? WHERE id = 1').run(msg.slice(0, 300));
             return { sent, ok: false, error: msg };
           }
+          keepPlan(r);
           const acked = Math.min(Number(r.acked) || 0, upTo);
           db.prepare("UPDATE sync_site SET acked_seq = MAX(acked_seq, ?), last_ok_at = datetime('now','localtime'), last_error = NULL WHERE id = 1").run(acked);
           db.prepare('DELETE FROM sync_log WHERE seq <= ?').run(acked);

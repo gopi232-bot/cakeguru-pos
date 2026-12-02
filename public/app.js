@@ -217,6 +217,11 @@ const ROLE_LABEL = { biller: 'Biller', cashier: 'Cashier', supervisor: 'Supervis
 const can = perm => !!S.user && (Array.isArray(perm) ? perm.some(can) : perm === 'any' || S.user.perms.includes(perm));
 // R60: tables, bundles and the time clock can be switched off per bakery.
 const featureOn = name => S.settings[`feature_${name}`] !== '0';
+// R126: the modules this bakery has. moduleShown also covers one that left the plan but has records to look at.
+const moduleRow = key => S.settings.modules?.list.find(m => m.key === key);
+const moduleOn = key => moduleRow(key)?.on !== false;
+const moduleShown = keys => [].concat(keys).some(k => { const m = moduleRow(k); return !m || m.on || m.old; });
+const roleOffered = role => { const need = S.settings.role_modules?.[role]; return !need || need.some(moduleOn); };
 // Someone who only takes money: their screens are about payments and nothing else.
 const cashierOnly = () => has('bill.collect') && !has('bill.sale') && !has('bill.orders') && !has('bill.tables') && !can('approve') && !can('oversee');
 // A right from Staff → Rights (e.g. 'bill.reprint').
@@ -601,29 +606,29 @@ const loyalty = () => ({
 // app: which app the screen belongs to ('both' = either). at: POS screens for a shop or a kitchen only.
 const NAV = [
   { view: 'home', icon: '📊', label: 'Home', perm: 'oversee', app: 'dash' },
-  { view: 'financeworkspace', icon: '₹', label: 'Finance workspace', perm: ['oversee', 'purchase'], app: 'dash', href: '/finance' },
+  { view: 'financeworkspace', icon: '₹', label: 'Finance workspace', perm: ['oversee', 'purchase'], app: 'dash', href: '/finance', module: 'finance' },
   { view: 'today', icon: '🏠', label: 'Today', perm: 'sell', app: 'pos', at: 'shop' },
   { view: 'pos', icon: '🛒', label: 'New Sale / Order', perm: 'sell', app: 'pos', at: 'shop', billing: true },
-  { view: 'cakeorder', icon: '🎂', label: 'Cake order', perm: 'sell', app: 'pos', at: 'shop', billing: true },
-  { view: 'cakekitchen', icon: '🧁', label: 'Cake kitchen', perm: 'kitchen', app: 'pos' },
+  { view: 'cakeorder', icon: '🎂', label: 'Cake order', perm: 'sell', app: 'pos', at: 'shop', billing: true, module: 'cakes' },
+  { view: 'cakekitchen', icon: '🧁', label: 'Cake kitchen', perm: 'kitchen', app: 'pos', module: 'cakes' },
   { view: 'kots', icon: '🍳', label: 'KOTs', perm: ['sell', 'kot'], app: 'pos', notCashier: true },
   { view: 'kotreports', icon: '⏱', label: 'KOT reports', perm: 'kot', app: 'pos' },
   { view: 'dispatch', icon: '🛵', label: 'Dispatch', perm: 'dispatch', app: 'pos' },
   { view: 'orders', icon: '📋', label: 'Orders', perm: ['sell', 'oversee'], app: 'both', notCashier: true },
   { view: 'stock', icon: '📦', label: 'Stock', perm: 'approve', app: 'pos' },
-  { view: 'indents', icon: '🚛', label: 'Indents', perm: 'approve', app: 'pos', multi: true },
+  { view: 'indents', icon: '🚛', label: 'Indents', perm: 'approve', app: 'pos', multi: true, module: 'central_kitchen' },
   { view: 'customers', icon: '👥', label: 'Customers', perm: ['sell', 'oversee'], app: 'both', at: 'shop', notCashier: true },
   { view: 'giftcards', icon: '🎁', label: 'Gift cards', perm: 'sell', app: 'both', at: 'shop', notCashier: true },
   { view: 'expenses', icon: '🧾', label: 'Expenses', perm: 'sell', app: 'both' },
   { view: 'cashreports', icon: '📈', label: 'Reports', perm: 'sell', app: 'pos', right: 'rep.cash' },
-  { view: 'kitchenreports', icon: '🧁', label: 'Kitchen reports', perm: ['kitchen', 'approve'], app: 'pos', right: 'rep.kitchen' },
+  { view: 'kitchenreports', icon: '🧁', label: 'Kitchen reports', perm: ['kitchen', 'approve'], app: 'pos', right: 'rep.kitchen', module: 'cakes' },
   { view: 'duebills', icon: '🧾', label: 'Due bills', perm: 'finance', app: 'dash' },
-  { view: 'wholesale', icon: '🚚', label: 'Wholesale', perm: 'wholesale', app: 'dash' },
+  { view: 'wholesale', icon: '🚚', label: 'Wholesale', perm: 'wholesale', app: 'dash', module: 'wholesale' },
   { view: 'products', icon: '🥐', label: 'Products', perm: 'manage', app: 'dash' },
-  { view: 'cakemenu', icon: '🎂', label: 'Cake menu', perm: 'manage', app: 'dash' },
-  { view: 'inventory', icon: '🧺', label: 'Stores & purchasing', perm: 'back_view', app: 'dash' },
-  { view: 'production', icon: '👩‍🍳', label: 'Bake list', perm: ['production', 'oversee'], app: 'dash' },
-  { view: 'finished', icon: '🏭', label: 'Finished goods', perm: ['production', 'oversee'], app: 'dash' },
+  { view: 'cakemenu', icon: '🎂', label: 'Cake menu', perm: 'manage', app: 'dash', module: 'cakes' },
+  { view: 'inventory', icon: '🧺', label: 'Stores & purchasing', perm: 'back_view', app: 'dash', module: 'stores' },
+  { view: 'production', icon: '👩‍🍳', label: 'Bake list', perm: ['production', 'oversee'], app: 'dash', module: 'production' },
+  { view: 'finished', icon: '🏭', label: 'Finished goods', perm: ['production', 'oversee'], app: 'dash', module: ['production', 'central_kitchen'] },
   { view: 'outlets', icon: '🏬', label: 'Outlets', perm: 'manage', app: 'dash', multiOrAdmin: true },
   { view: 'sites', icon: '🌐', label: 'Sites & cloud copy', perm: 'oversee', app: 'dash' },
   { view: 'reports', icon: '📈', label: 'Reports', perm: 'back_view', app: 'dash' },
@@ -634,10 +639,10 @@ const NAV = [
   { view: 'sod', perm: 'sell', app: 'pos', menu: 'none' },
 ];
 const atKitchen = () => S.outlets?.find(o => o.id === S.outletId)?.kind === 'kitchen';
-const viewAllowed = name => { const n = NAV.find(x => x.view === name); return !n || ((n.app === 'both' || n.app === APP) && can(n.perm) && (!n.right || has(n.right)) && !(n.notCashier && cashierOnly())); };
+const viewAllowed = name => { const n = NAV.find(x => x.view === name); return !n || ((n.app === 'both' || n.app === APP) && (!n.module || moduleShown(n.module)) && can(n.perm) && (!n.right || has(n.right)) && !(n.notCashier && cashierOnly())); };
 function navItems() {
   return NAV.filter(n => (n.menu || n.app) === APP || (n.menu || n.app) === 'both')
-    .filter(n => can(n.perm) && (DASH || !n.at || (n.at === 'kitchen') === atKitchen())
+    .filter(n => can(n.perm) && (!n.module || moduleShown(n.module)) && (DASH || !n.at || (n.at === 'kitchen') === atKitchen())
       && (!n.multi || S.multi) && (!n.multiOrAdmin || S.multi || can('admin'))
       && (!n.billing || has('bill.sale') || has('bill.tables') || has('bill.orders')) && (!n.right || has(n.right)) && !(n.notCashier && cashierOnly()));
 }
@@ -703,6 +708,8 @@ async function route() {
   main.innerHTML = '<div class="empty">Loading…</div>';
   refreshDay();
   try { await views[currentView](main, params); } catch (err) { main.innerHTML = `<div class="empty">⚠️ ${esc(err.message)}</div>`; }
+  const mods = [].concat(NAV.find(n => n.view === name)?.module || []);
+  if (currentView === name && mods.length && !mods.some(moduleOn)) main.insertAdjacentHTML('afterbegin', `<div class="card notice">${esc(moduleRow(mods[0])?.label || 'This')} is no longer in your BakeWise plan. You can look at old records and finish work already started.</div><div class="spacer"></div>`);
 }
 const rerender = () => route();
 window.addEventListener('hashchange', route);
@@ -2089,7 +2096,7 @@ views.pos = async main => {
       : (posCat === 'All' || p.category === posCat) && (!q || p.name.toLowerCase().includes(q))));
     if (isCode) list.sort((a, b) => (String(a.code) === q ? -1 : 0) - (String(b.code) === q ? -1 : 0) || a.code - b.code);
     // The custom cake builder sits with the cakes: under All and Party Cakes, or when a search matches it.
-    const cakeTile = q ? 'custom cake'.includes(q) : posCat === 'All' || /party cakes?/i.test(posCat);
+    const cakeTile = !moduleOn('cakes') ? false : q ? 'custom cake'.includes(q) : posCat === 'All' || /party cakes?/i.test(posCat);
     $('#pos-grid').innerHTML = (cakeTile ? `<button class="product-tile cake-tile" data-cake>
         <span class="name">🎂 Custom cake</span><span class="stock" title="Flavour, weight, design, delivery">Flavour, weight, design, delivery…</span><span class="price">New order</span></button>` : '') +
       list.map(p => {
@@ -4186,7 +4193,8 @@ let repState = { kind: 'summary', params: { ...DEFAULT_PARAMS.summary }, saved: 
 // Start on the first report this person may open.
 const firstReport = () => REPORT_GROUPS.find(([g]) => has(`rep.${REPORT_RIGHT[g]}`))?.[1][0][0] || 'summary';
 views.reports = async main => {
-  const allowed = REPORT_GROUPS.filter(([g]) => has(`rep.${REPORT_RIGHT[g]}`)).flatMap(([, ks]) => ks.map(k => k[0]));
+  const groupShown = g => has(`rep.${REPORT_RIGHT[g]}`) && (g !== 'Inventory' || moduleShown(['stores', 'production']));   // R126
+  const allowed = REPORT_GROUPS.filter(([g]) => groupShown(g)).flatMap(([, ks]) => ks.map(k => k[0]));
   if (!repState.inbox && !repState.saved && !allowed.includes(repState.kind) && allowed.length) repState = { ...repState, kind: firstReport(), params: { ...(DEFAULT_PARAMS[firstReport()] || { range: 'today' }) } };
   const [savedList, cats] = await Promise.all([api('/saved-reports'), Promise.resolve([...new Set(S.products.map(p => p.category))].sort())]);
   if (['inv_stock', 'inv_flow'].includes(repState.kind) && !S.matCats) S.matCats = await api('/inv/materials').then(r => [...new Set((r.materials || r).map(m => m.category).filter(Boolean))].sort()).catch(() => []);
@@ -4208,7 +4216,7 @@ views.reports = async main => {
     <div class="rep-layout">
       <aside class="rep-side">
         <input id="rp-find" class="rep-find" placeholder="Find a report…" value="${esc(repState.find)}" autocomplete="off">
-        ${REPORT_GROUPS.filter(([g]) => has(`rep.${REPORT_RIGHT[g]}`)).map(([g, ks]) => `<h3 class="rep-sub" data-group>${esc(g)}</h3>${ks.map(([k, l, ic]) => `<button class="rep-pick ${!repState.inbox && !repState.saved && k === kind ? 'active' : ''}" data-kind="${k}" data-name="${esc(l.toLowerCase())}">${ic} ${l}</button>`).join('')}`).join('')}
+        ${REPORT_GROUPS.filter(([g]) => groupShown(g)).map(([g, ks]) => `<h3 class="rep-sub" data-group>${esc(g)}</h3>${ks.map(([k, l, ic]) => `<button class="rep-pick ${!repState.inbox && !repState.saved && k === kind ? 'active' : ''}" data-kind="${k}" data-name="${esc(l.toLowerCase())}">${ic} ${l}</button>`).join('')}`).join('')}
         <h3 class="rep-sub">Saved</h3>
         ${savedList.map(sv => `<button class="rep-pick ${repState.saved === sv.id ? 'active' : ''}" data-saved="${sv.id}">⭐ ${esc(sv.name)}${sv.schedule ? `<span class="small muted"> · ${esc(scheduleText(sv.schedule))}</span>` : ''}</button>`).join('') || '<p class="small muted">Save a report to rerun it in one tap — or to have it sent on a schedule.</p>'}
       </aside>
@@ -4577,7 +4585,7 @@ async function editStaff(u, after) {
     title: u.id ? `Edit ${u.name}` : 'Add staff',
     body: `<div class="form">
       <label class="field full">Name<input id="se-name" value="${esc(u.name)}"></label>
-      <div class="field full">Roles<div class="chips">${Object.entries(ROLE_LABEL).map(([k, l]) => `<label class="check chip"><input type="checkbox" data-role="${k}" ${u.roles?.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+      <div class="field full">Roles<div class="chips">${Object.entries(ROLE_LABEL).filter(([k]) => u.roles?.includes(k) || roleOffered(k)).map(([k, l]) => `<label class="check chip"><input type="checkbox" data-role="${k}" ${u.roles?.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
         <span class="small muted">Leave all unticked for someone who only clocks in and out.</span></div>
       <label class="field">${u.id ? 'New PIN (leave empty to keep)' : 'PIN (4–8 digits)'}<input id="se-pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></label>
       ${u.id ? `<label class="check"><input type="checkbox" id="se-active" ${u.active ? 'checked' : ''}> Active</label>` : ''}
@@ -4735,6 +4743,10 @@ views.settings = async main => {
         <h2 style="margin-top:16px">Complimentary bills</h2><div class="form">
         ${f('comp_daily_limit', `Daily limit per outlet (${esc(s.currency)}, 0 = no limit)`, 'number', 'min="0" step="1"')}</div>
         <p class="small muted">Each complimentary bill needs a reason and a supervisor's PIN. Over the limit, only the owner's PIN approves it.</p></div>
+      <div class="card"><h2>Modules</h2>
+        ${s.modules.linked ? `<p>Your BakeWise plan: <strong>${esc(s.modules.package)}</strong> · bakery ID <strong>${esc(s.modules.code)}</strong>${s.modules.outlet_limit ? ` · ${s.modules.outlet_limit} outlet${s.modules.outlet_limit === 1 ? '' : 's'}` : ''}</p>` : ''}
+        <div class="form">${s.modules.list.filter(m => m.subscribed).map(m => `<label class="check full"><input type="checkbox" data-module="${m.key}" ${s[`module_${m.key}`] !== '0' ? 'checked' : ''}> <span><strong>${esc(m.label)}</strong><br><span class="small muted">${esc(m.about)}${m.needs.length ? `. Needs ${esc(m.needs.map(n => moduleRow(n).label).join(', '))}` : ''}</span></span></label>`).join('') || '<p class="muted full">Billing, cashier, day close, menu, staff, reports and the dashboard.</p>'}</div>
+        <p class="small muted">Untick what you don't use: its screens and roles disappear. Nothing is deleted, and ticking it brings everything back.${s.modules.linked ? ' To add a module to your plan, ask BakeWise.' : ''}</p></div>
       <div class="card"><h2>Live kitchen (KOT)</h2>
         ${counters.length ? `<table class="small"><thead><tr><th>Counter</th><th>Makes</th><th>Status</th><th></th></tr></thead><tbody>
           ${counters.map(c => `<tr data-kcid="${c.id}"><td><strong>${esc(c.name)}</strong></td><td>${esc(c.categories.join(', ') || '—')}</td>
@@ -4759,7 +4771,7 @@ views.settings = async main => {
           <td class="right"><button class="btn sm danger" data-cdel>Remove</button></td></tr>`).join('') || '<tr><td class="muted">None</td></tr>'}</tbody></table>
         <div class="row" style="margin-top:8px"><input id="cl-name" placeholder="e.g. Holi – closed, or Orders full" class="grow">
           <input id="cl-from" type="date"><input id="cl-to" type="date"><button class="btn sm" id="cl-add">Add</button></div></div>
-      <div class="card"><h2>Online shop & portal</h2><div class="form">
+      <div class="card"${moduleShown(['online_shop', 'wholesale']) ? '' : ' hidden'}><h2>Online shop & portal</h2><div class="form">
         <label class="check full"><input type="checkbox" name="online_enabled" ${s.online_enabled === '1' ? 'checked' : ''}> Take orders in the online shop</label>
         <label class="field">Customers pay online<select name="online_payment">${[['deposit', `A deposit (${esc(s.deposit_required_pct)}% — set under Money)`], ['full', 'The full amount'], ['none', 'Nothing — pay at pickup']].map(([v, l]) => `<option value="${v}" ${s.online_payment === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="check"><input type="checkbox" name="online_delivery" ${s.online_delivery === '1' ? 'checked' : ''}> Offer delivery online</label>
@@ -4808,7 +4820,7 @@ views.settings = async main => {
         <p class="small muted">With keys saved, payment links, online-shop orders and portal invoices get a <strong>Pay online</strong> button (UPI, cards, netbanking) and mark themselves paid.
           Create the keys in the Razorpay dashboard → Account &amp; Settings → API keys. Webhook URL: <code>${esc((s.public_url || location.origin).replace(/\/+$/, ''))}/razorpay/webhook</code>, event <code>payment_link.paid</code>.</p>
         <p class="small muted" style="margin-top:12px">Overrides (order rules, low deposits, orders completed unpaid) are approved with a supervisor's own PIN.</p></div>
-      <div class="card"><h2>Wholesale</h2><div class="form">
+      <div class="card"${moduleShown('wholesale') ? '' : ' hidden'}><h2>Wholesale</h2><div class="form">
         ${f('wholesale_lead_days', 'Create standing orders this many days ahead', 'number', 'min="0" max="14"')}
         ${f('wholesale_lock_time', 'Lock orders at (day before delivery)', 'time')}
         ${f('wholesale_terms_days', 'Default payment terms (days)', 'number', 'min="0" max="180"')}
@@ -4909,6 +4921,7 @@ views.settings = async main => {
     body.eod_maker_checker = body.eod_maker_checker ? '1' : '0';
     body.kot_auto_print = body.kot_auto_print ? '1' : '0';
     for (const f of ['feature_tables', 'feature_bundles', 'feature_timeclock', 'feature_bill_extras']) body[f] = body[f] ? '1' : '0';
+    $$('[data-module]', main).forEach(i => { body[`module_${i.dataset.module}`] = i.checked ? '1' : '0'; });
     body.wa_events = $$('[data-wa]:checked', main).map(i => i.dataset.wa).join(',');
     if (bk?.extra_dir_from_env) delete body.backup_dir;
     try { await api('/settings', { method: 'PUT', body }); await loadBase(); toast('Settings saved'); } catch (e) { fail(e); }
@@ -6478,17 +6491,30 @@ views.sites = async main => {
     const bset = can('admin') ? await api('/hub/billing/settings') : null;
     const stateOpts = (states, v) => `<option value="">Choose…</option>${Object.entries(states).map(([c, n]) => `<option value="${c}" ${c === v ? 'selected' : ''}>${c} ${esc(n)}</option>`).join('')}`;
     const invState = i => (i.status === 'cancelled' ? 'Cancelled' : i.status === 'paid' ? `Paid ${esc(i.paid_at)}` : i.overdue ? '⚠️ Overdue' : 'Waiting for payment');
+    // R126: a package fills in the ticks; the ticks can then be changed.
+    const planForm = (id, mods, limit) => `<label class="field">Package<select data-pkg="${id}"><option value="">${mods ? 'Custom' : 'Choose…'}</option>${Object.entries(st.packages).map(([k, p]) => `<option value="${k}" ${mods && p.modules.length === mods.length && p.modules.every(m => mods.includes(m)) ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></label>
+      <label class="field">Outlets in the plan<input type="number" min="1" max="9999" data-limit="${id}" value="${limit || ''}" placeholder="No limit"></label>
+      <div class="field full">Modules<div class="chips">${Object.entries(st.modules).map(([k, m]) => `<label class="check chip" title="${esc(m.about)}"><input type="checkbox" data-mod="${id}" value="${k}" ${mods?.includes(k) ? 'checked' : ''}> ${esc(m.label)}</label>`).join('')}</div></div>`;
+    const ticks = id => $$(`[data-mod="${id}"]`, main);
+    const planBody = id => {
+      const modules = ticks(id).filter(i => i.checked).map(i => i.value);
+      if (!modules.length && $(`[data-pkg="${id}"]`, main).value !== 'pos') throw new Error('Choose a package');
+      return { modules, outlet_limit: $(`[data-limit="${id}"]`, main).value };
+    };
     const fig = st.figures, b = st.bakery, name = n => st.sites.find(x => x.site_no === n)?.name || `Site ${n}`;
     main.innerHTML = `<div class="toolbar"><h1>🌐 Sites & cloud copy</h1></div>
       <p class="muted">This is the BakeWise cloud. It holds every bakery in one database and keeps each bakery's records apart (R116). Figures are only as new as each site's last report.</p>
-      <div class="card"><h2>Bakeries</h2><div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>Bakery</th><th class="num">Sites</th><th>Last updated</th><th></th></tr></thead><tbody>
-        ${st.bakeries.map(x => `<tr><td>${x.id}</td><td><strong>${esc(x.name)}</strong></td><td class="num">${x.sites}</td><td>${esc(agoText(x.minutes_ago))}</td>
+      <div class="card"><h2>Bakeries</h2><div class="table-wrap"><table class="table"><thead><tr><th>Bakery ID</th><th>Bakery</th><th class="num">Sites</th><th>Last updated</th><th></th></tr></thead><tbody>
+        ${st.bakeries.map(x => `<tr><td>${esc(x.code)}</td><td><strong>${esc(x.name)}</strong></td><td class="num">${x.sites}</td><td>${esc(agoText(x.minutes_ago))}</td>
           <td class="right">${b && x.id === b.id ? '<span class="small muted">Showing</span>' : `<button class="btn sm" data-bakery="${x.id}">Show</button>`}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No bakeries yet.</td></tr>'}
       </tbody></table></div>
-      ${can('admin') ? `<div class="form"><label class="field">New bakery<input id="si-bname" maxlength="80" placeholder="Bakery name"></label></div><button class="btn" id="si-badd">Add bakery</button>
+      ${can('admin') ? `<div class="form"><label class="field">New bakery<input id="si-bname" maxlength="80" placeholder="Bakery name"></label>${planForm('nb', null, null)}</div><button class="btn" id="si-badd">Add bakery</button>
         <div class="spacer"></div><p class="small muted">One bakery's export file holds everything the cloud has for that bakery and nothing of any other (R118). Keep export files as safely as a backup: they hold the bakery's sales.</p>
         ${b ? `<button class="btn" id="si-export">⬇ Export ${esc(b.name)}</button> ` : ''}<label class="btn">⬆ Restore a bakery from a file<input type="file" id="si-restore" accept=".gz,application/gzip" hidden></label>` : ''}</div>
       ${b ? `<div class="spacer"></div>
+      <div class="card"><h2>${esc(b.name)}: plan</h2><p class="small muted">Bakery ID <strong>${esc(b.plan.code)}</strong>. It identifies the bakery and is not a password. Billing, cashier, day close, menu, staff, reports and the dashboard are always on. A change reaches each site the next time it reports, usually within a minute. Taking a module out deletes nothing: old records stay readable and started work can be finished.</p>
+        ${can('admin') ? `<div class="form">${planForm('pl', b.plan.modules || Object.keys(st.modules), b.plan.outlet_limit)}</div><button class="btn primary" id="pl-save">Save plan</button>`
+          : `<p>${esc((b.plan.modules || Object.keys(st.modules)).map(k => st.modules[k].label).join(', ') || 'POS & dashboard only')}</p>`}</div><div class="spacer"></div>
       <div class="card"><h2>${esc(b.name)}: sites</h2><div class="table-wrap"><table class="table"><thead><tr><th>Site</th><th>Name</th><th>Last updated</th><th class="num">Still waiting at the site</th><th>Clock</th><th>Version</th></tr></thead><tbody>
         ${st.sites.map(x => `<tr><td>${x.site_no}</td><td><strong>${esc(x.name)}</strong></td><td>${x.minutes_ago != null && x.minutes_ago > 15 ? '⚠️ ' : ''}${esc(agoText(x.minutes_ago))}</td>
           <td class="num">${x.pending || 0}</td><td>${x.clock_skew_s != null && Math.abs(x.clock_skew_s) > 300 ? `⚠️ ${Math.round(x.clock_skew_s / 60)} min out` : 'OK'}</td><td>${esc(x.app_version || '')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No sites yet.</td></tr>'}
@@ -6536,9 +6562,23 @@ views.sites = async main => {
           <label class="field full">BakeWise address<input data-bset="seller_address" maxlength="300" value="${esc(bset.settings.seller_address)}"></label></div>
         <button class="btn" id="bs-save">Save BakeWise details</button></div>` : ''}`;
     $('#si-date')?.addEventListener('change', e => { sitesDate = e.target.value; go(); });
+    $$('[data-pkg]', main).forEach(sel => {
+      const id = sel.dataset.pkg;
+      sel.onchange = () => { const p = st.packages[sel.value]; if (p) ticks(id).forEach(i => { i.checked = p.modules.includes(i.value); }); };
+      ticks(id).forEach(i => i.onchange = () => {
+        // A module brings the ones it needs, and takes away the ones that need it.
+        if (i.checked) (st.modules[i.value].needs || []).forEach(n => { ticks(id).find(t => t.value === n).checked = true; });
+        else ticks(id).filter(t => st.modules[t.value].needs?.includes(i.value)).forEach(t => { t.checked = false; });
+        const now = ticks(id).filter(t => t.checked).map(t => t.value);
+        sel.value = Object.keys(st.packages).find(k => st.packages[k].modules.length === now.length && now.every(m => st.packages[k].modules.includes(m))) || '';
+      });
+    });
+    $('#pl-save')?.addEventListener('click', async () => {
+      try { await api(`/hub/bakeries/${b.id}/plan`, { method: 'POST', body: planBody('pl') }); toast('Plan saved'); go(); } catch (e) { fail(e); }
+    });
     $$('[data-bakery]', main).forEach(x => x.onclick = () => { sitesBakery = x.dataset.bakery; go(); });
     $('#si-badd')?.addEventListener('click', async () => {
-      try { const nb = await api('/hub/bakeries', { method: 'POST', body: { name: $('#si-bname').value.trim() } }); sitesBakery = String(nb.id); toast(`${nb.name} added`); go(); } catch (e) { fail(e); }
+      try { const nb = await api('/hub/bakeries', { method: 'POST', body: { name: $('#si-bname').value.trim(), ...planBody('nb') } }); sitesBakery = String(nb.id); toast(`${nb.name} added`); go(); } catch (e) { fail(e); }
     });
     const showCode = r => modal({ title: `${r.user.bakery} · ${r.user.name}`, body: `<p>Give this setup code to <strong>${esc(r.user.name)}</strong> in person or on a call. They open <strong>/cloud</strong>, choose <strong>First time or new code</strong>, and set their own password. It works once, for ${r.expires_hours} hours, and is not shown again. Do not send it by message or photo.</p>
       <p><code style="user-select:all;font-size:1.3rem">${esc(r.code)}</code></p>`, foot: '<button class="btn primary" data-close>Done</button>', onClose: go });

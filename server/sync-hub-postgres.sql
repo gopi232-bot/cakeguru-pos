@@ -12,6 +12,12 @@ CREATE TABLE IF NOT EXISTS hub_bakeries (
   created_at TEXT NOT NULL
 );
 
+-- R126: the bakery's plan. No modules saved means every module.
+ALTER TABLE hub_bakeries ADD COLUMN IF NOT EXISTS modules TEXT;
+ALTER TABLE hub_bakeries ADD COLUMN IF NOT EXISTS outlet_limit INTEGER;
+ALTER TABLE hub_bakeries ADD COLUMN IF NOT EXISTS plan_by TEXT;
+ALTER TABLE hub_bakeries ADD COLUMN IF NOT EXISTS plan_at TEXT;
+
 CREATE TABLE IF NOT EXISTS hub_sites (
   bakery_id     INTEGER NOT NULL REFERENCES hub_bakeries(id),
   site_no       INTEGER NOT NULL,
