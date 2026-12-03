@@ -396,6 +396,43 @@ test('R128 the Company screen shows BakeWise its own business, and no bakery\'s 
   for (const word of ['"bills"', '"sales"', '"taken"', 'customer', 'INV-']) assert.ok(!text.includes(word), word);
 });
 
+test('R129 the operator lists are searched on the server, and money is for the admin only', async () => {
+  const op = await as(OWNER), k = await as(KAVYA);
+  const all = await op.ok('GET', '/api/hub/list/bakeries');
+  assert.equal(all.total, all.rows.length);
+  assert.deepEqual((await op.ok('GET', '/api/hub/list/bakeries?q=bakery%20B')).rows.map(b => b.name), ['Bakery B']);
+  const b = all.rows.find(x => x.name === 'Bakery B');
+  assert.ok((await op.ok('GET', `/api/hub/list/bakeries?q=${b.code.toLowerCase()}`)).rows.some(x => x.id === b.id), 'found by its ID');
+  assert.ok('owed' in b);
+  const c = (await op.ok('GET', '/api/hub/counts')).counts;
+  assert.equal(c.bakeries.all, all.total);
+  assert.equal(Object.entries(c.bakeries).reduce((t, [s, n]) => t + (s === 'all' ? 0 : n), 0), all.total, 'every bakery has one status');
+  for (const [s, n] of Object.entries(c.bakeries)) if (s !== 'all') assert.equal((await op.ok('GET', `/api/hub/list/bakeries?status=${s}`)).total, n);
+  for (const name of ['shops', 'logins', 'invoices', 'subscriptions']) for (const [s, n] of Object.entries(c[name])) {
+    assert.equal((await op.ok('GET', `/api/hub/list/${name}${s === 'all' ? '' : `?state=${s}`}`)).total, n, `${name} ${s}`);
+  }
+  assert.equal((await op.call('GET', '/api/hub/list/constructor')).status, 404);
+  assert.equal((await op.call('GET', '/api/hub/bakeries/99999/summary')).status, 404);
+  assert.equal((await op.call('GET', '/api/hub/bakeries/99999/day')).status, 404);
+  const s = await op.ok('GET', `/api/hub/bakeries/${b.id}/summary`);
+  assert.equal(s.code, b.code);
+  // Nothing secret, and no bakery's bills or customers.
+  const text = JSON.stringify([all, s, await op.ok('GET', '/api/hub/list/logins'), await op.ok('GET', '/api/hub/list/shops')]);
+  for (const word of ['password_hash', 'setup_hash', 'token_hash', '"sales"', 'INV-', 'customer']) assert.ok(!text.includes(word), word);
+  // Someone with a role below admin: refused, or without money.
+  for (const name of ['invoices', 'subscriptions', 'attention']) assert.equal((await k.call('GET', `/api/hub/list/${name}`)).status, 403, name);
+  const seen = await k.call('GET', '/api/hub/list/bakeries');
+  if (seen.status === 200) assert.ok(!/"(owed|overdue|yearly|ends)"/.test(JSON.stringify(seen.data)));
+});
+
+test('R129 a list gives at most 500 rows, with the true total', async () => {
+  const { createHubLists, LIMIT } = await import('../server/hub-lists.js');
+  await hubDb.tx(async t => { for (let i = 0; i < LIMIT + 5; i++) await t.run('INSERT INTO hub_bakeries (name, created_at) VALUES (?, ?)', `Many ${i}`, '2026-12-01 10:00:00'); });
+  const r = await createHubLists(hubDb, hubStore).list('bakeries', { q: 'many' }, { today: '2026-12-10', admin: true });
+  assert.deepEqual([r.rows.length, r.total], [LIMIT, LIMIT + 5]);
+  await hubDb.run("DELETE FROM hub_bakeries WHERE name LIKE 'Many %'");
+});
+
 test('R121 on PostgreSQL, the restricted role sees only the bakery it is working for', { skip: !PG && 'runs only with HUB_DATABASE_URL (npm run test:cloud)' }, async () => {
   assert.equal(hubStore.kind, 'pg');
   const op = await as(OWNER);

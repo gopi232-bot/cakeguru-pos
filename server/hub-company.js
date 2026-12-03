@@ -19,36 +19,43 @@ export async function companyView(q, store, today) {
   const upTo = (d, from) => d && d >= from && d <= today;
   const open = invoices.filter(i => i.status === 'issued'), overdue = open.filter(i => i.due_date < today), paid = invoices.filter(i => i.status === 'paid');
 
+  // One read for every bakery. Naming the bakeries keeps it on the index, however many bills there are.
+  const reporting = new Map((await q.all(`SELECT bakery_id, COUNT(*) AS n FROM hub_records WHERE bakery_id IN (SELECT id FROM hub_bakeries WHERE active = 1) AND tbl = 'outlets' AND deleted = 0
+    AND COALESCE(${q.jn('data', 'active')}, 1) != 0 GROUP BY bakery_id`)).map(r => [r.bakery_id, r.n]));
+  const group = rows => rows.reduce((m, r) => { if (!m.has(r.bakery_id)) m.set(r.bakery_id, []); m.get(r.bakery_id).push(r); return m; }, new Map());
+  const invoicesOf = group(invoices), sitesOf = group(sites);
+
   const attention = [], list = [];
   for (const b of bakeries) {
-    const mine = invoices.filter(i => i.bakery_id === b.id), own = sites.filter(s => s.bakery_id === b.id);
+    const mine = invoicesOf.get(b.id) || [], own = sitesOf.get(b.id) || [];
     const sub = mine.find(i => i.sub_from && i.sub_from <= today && i.sub_to >= today), ends = mine.reduce((m, i) => (i.sub_to && i.sub_to > m ? i.sub_to : m), '') || null;
     const coming = !sub && mine.some(i => i.sub_from && i.sub_from > today);
     const line = sub && JSON.parse(sub.lines).find(l => l.kind === 'subscription');
-    const reported = b.active ? await (await store.forBakery(b.id)).activeOutlets() : 0;
+    const reported = reporting.get(b.id) || 0;
     const last = own.map(s => s.last_batch_at).filter(Boolean).sort().pop() || null;
     const owed = mine.filter(i => i.status === 'issued'), late = owed.filter(i => i.due_date < today);
     const state = !b.active ? 'Inactive' : sub ? 'Subscribed' : coming ? 'Starts later' : ends ? 'Subscription ended' : 'Not subscribed yet';
-    list.push({ id: b.id, code: bakeryCode(b.id), name: b.name, since: String(b.created_at).slice(0, 10), state, package: packageLabel(packageOf(b.modules == null ? null : JSON.parse(b.modules))),
+    const pkg = packageOf(b.modules == null ? null : JSON.parse(b.modules));
+    list.push({ id: b.id, code: bakeryCode(b.id), name: b.name, since: String(b.created_at).slice(0, 10), state, package: packageLabel(pkg), package_key: pkg, outlet_limit: b.outlet_limit,
       outlets: reported, paid_outlets: Number(line?.qty || 0), yearly: round2(line?.amount), ends, sites: own.length, minutes_ago: minutesSince(last), owed: add(owed, 'total'), overdue: add(late, 'total') });
     if (!b.active) {
-      for (const i of late) attention.push({ bakery: b.id, name: b.name, level: 'bad', what: `Invoice ${i.invoice_no} is overdue since ${i.due_date}`, amount: round2(i.total) });
+      for (const i of late) attention.push({ bakery: b.id, name: b.name, level: 'bad', kind: 'money', what: `Invoice ${i.invoice_no} is overdue since ${i.due_date}`, amount: round2(i.total) });
       continue;
     }
-    const say = (level, what, amount) => attention.push({ bakery: b.id, name: b.name, level, what, ...(amount ? { amount: round2(amount) } : {}) });
-    for (const i of late) say('bad', `Invoice ${i.invoice_no} is overdue since ${i.due_date}`, i.total);
-    if (state === 'Subscription ended') say('bad', `Subscription ended on ${ends}`);
-    else if (ends && state === 'Subscribed' && ends <= addDays(today, RENEW_DAYS)) say('warn', `Subscription ends on ${ends}`);
+    const say = (level, kind, what, amount) => attention.push({ bakery: b.id, name: b.name, level, kind, what, ...(amount ? { amount: round2(amount) } : {}) });
+    for (const i of late) say('bad', 'money', `Invoice ${i.invoice_no} is overdue since ${i.due_date}`, i.total);
+    if (state === 'Subscription ended') say('bad', 'subscription', `Subscription ended on ${ends}`);
+    else if (ends && state === 'Subscribed' && ends <= addDays(today, RENEW_DAYS)) say('warn', 'subscription', `Subscription ends on ${ends}`);
     for (const s of own) {
       const ago = minutesSince(s.last_batch_at);
-      if (ago == null) say('warn', `${s.name} has not been linked yet`);
-      else if (ago > QUIET_MINUTES) say('bad', `${s.name} has not reported for ${Math.floor(ago / 1440)} day${ago < 2880 ? '' : 's'}`);
+      if (ago == null) say('warn', 'setup', `${s.name} has not been linked yet`);
+      else if (ago > QUIET_MINUTES) say('bad', 'shop', `${s.name} has not reported for ${Math.floor(ago / 1440)} day${ago < 2880 ? '' : 's'}`);
     }
-    if (!own.length) say('warn', 'No shop computer added yet');
-    if (!owners.has(b.id)) say('warn', 'The owner has not signed in yet');
-    if (sub && !profiles.has(b.id)) say('warn', 'Billing details are missing');
-    if (sub && reported > Number(line?.qty || 0)) say('warn', `${reported} outlets are reporting, ${Number(line?.qty || 0)} are paid for`);
-    if (b.outlet_limit && reported > b.outlet_limit) say('warn', `${reported} outlets are reporting, the plan allows ${b.outlet_limit}`);
+    if (!own.length) say('warn', 'setup', 'No shop computer added yet');
+    if (!owners.has(b.id)) say('warn', 'setup', 'The owner has not signed in yet');
+    if (sub && !profiles.has(b.id)) say('warn', 'setup', 'Billing details are missing');
+    if (sub && reported > Number(line?.qty || 0)) say('warn', 'plan', `${reported} outlets are reporting, ${Number(line?.qty || 0)} are paid for`);
+    if (b.outlet_limit && reported > b.outlet_limit) say('warn', 'plan', `${reported} outlets are reporting, the plan allows ${b.outlet_limit}`);
   }
   attention.sort((x, y) => (x.level === y.level ? 0 : x.level === 'bad' ? -1 : 1));
   const live = list.filter(b => b.state !== 'Inactive'), subs = list.filter(b => b.state === 'Subscribed');

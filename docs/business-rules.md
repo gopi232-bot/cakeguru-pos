@@ -181,6 +181,14 @@ These come from the owner's instruction that BakeWise must not be defined by any
 ### BakeWise's own performance (owner, 3 Dec 2026)
 - R128 **(you asked, 3 Dec 2026)** The operator portal opens on a Company screen: bakeries and subscriptions, outlets paid for and reporting, the yearly value of running subscriptions (before GST), money billed and received (with GST) this month, this financial year and month by month, what is owed and overdue, a list of what needs attention, and every bakery in one table. Only the cloud's admin sees it. It uses BakeWise's own invoices and each bakery's status, never a bakery's sales, bills or customers. Cancelled invoices do not count. A subscription ending within 60 days, a shop computer silent for a day, an unpaid outlet and missing details are raised.
 
+### The operator portal's menu (owner, 3 Dec 2026)
+- R129 **(you asked, 3 Dec 2026)** The operator portal is built for hundreds of bakeries. Everything to open is in a tree on the left, parent and child: Performance, Bakeries (by status, by package, and the bakeries you opened), Shops, Billing (invoices and subscriptions by state), Bakery logins, Settings, BakeWise staff. The right side has a title, a search and at most one or two buttons, then one table.
+  - Opening a bakery puts it in the tree under Opened bakeries, with its own pages below it: summary, plan, shops, daily sales, WhatsApp, logins, invoices, billing details, export. The last five stay there until closed.
+  - Menu numbers and lists come from the server, which does the searching. A list gives at most 500 rows and says when there are more. R76 paging and export work on what is shown.
+  - Status: Closed; Setting up (no shop has reported yet); Attention (a shop silent for a day, an overdue invoice or an ended subscription); otherwise Working.
+  - Invoices, subscriptions, money and settings are for the cloud's admin. Other staff get the lists without them.
+  - This replaces the Company screen's layout (R128) and the one long Sites screen on the cloud. A shop computer's own Sites & cloud copy screen is unchanged.
+
 ### Tables on every screen
 - R76 **(you said, 4 Nov 2026)** Every table shows at most ten rows, then pages inside the table, with "Showing 11–20 of 50" and page numbers 1 2 3 4 5 beside it. Above each table are Print, Export PDF and Export CSV, which take every row the filters allow, not only the page on screen. Each column heading has a filter. This is automatic, so new tables get it too.
   - Left alone: printed documents such as bills, KOTs and order sheets, and tables people type into on each row, such as stock counts, because a row on a hidden page could be missed.

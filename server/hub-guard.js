@@ -1,7 +1,7 @@
 // R127: the BakeWise cloud on the internet (SYNC_ROLE=hub and HUB_PUBLIC=1) answers only what the cloud needs.
 // Everything else the app can do (the till, PIN sign-in, devices, shop, portal, payments, finance) is refused before it runs.
 // This is a list of what is allowed, so a new route stays closed on the cloud until it is added here.
-const STATIC = /^\/(app\.js|tables\.js|app\.css|pwa\.js|cloud\.js|site\.css|offline\.html|manifest-dashboard\.webmanifest|favicon\.ico|(icons|brand|brand\/fonts)\/[\w-][\w.-]*)$/;
+const STATIC = /^\/(app\.js|operator\.js|tables\.js|app\.css|pwa\.js|cloud\.js|site\.css|offline\.html|manifest-dashboard\.webmanifest|favicon\.ico|(icons|brand|brand\/fonts)\/[\w-][\w.-]*)$/;
 const get = re => (m, p) => (m === 'GET' || m === 'HEAD') && re.test(p);
 const post = re => (m, p) => m === 'POST' && re.test(p);
 const OWNERS = [get(/^\/cloud$/), (m, p) => (m === 'GET' || m === 'POST') && /^\/api\/cloud\/[\w/-]+$/.test(p), post(/^\/sync\/v1\/(hello|push)$/)];

@@ -63,7 +63,7 @@ test('R127 the till, shop, portal, payments, finance, PIN and devices do not exi
       assert.equal((await call(m, p, m === 'GET' ? undefined : {}, { host })).status, 404, `${host} ${m} ${p}`);
     }
     assert.equal((await call('GET', '/healthz', undefined, { host })).status, 200);
-    for (const p of ['/app.js', '/app.css', '/cloud.js', '/brand/bakewise-mark.svg', '/icons/staff-192.png', '/brand/fonts/bricolage-grotesque.woff2']) assert.equal((await call('GET', p, undefined, { host })).status, 200, p);
+    for (const p of ['/app.js', '/operator.js', '/app.css', '/cloud.js', '/brand/bakewise-mark.svg', '/icons/staff-192.png', '/brand/fonts/bricolage-grotesque.woff2']) assert.equal((await call('GET', p, undefined, { host })).status, 200, p);
   }
 });
 

@@ -623,7 +623,7 @@ const loyalty = () => ({
 // ---------- Navigation: what each app shows ----------
 // app: which app the screen belongs to ('both' = either). at: POS screens for a shop or a kitchen only.
 const NAV = [
-  { view: 'company', icon: '📈', label: 'Company', perm: 'admin', app: 'dash', hub: true },
+  { view: 'bw', icon: '🏠', label: 'BakeWise', perm: 'oversee', app: 'dash', hub: true },
   { view: 'home', icon: '📊', label: 'Home', perm: 'oversee', app: 'dash' },
   { view: 'financeworkspace', icon: '₹', label: 'Finance workspace', perm: ['oversee', 'purchase'], app: 'dash', href: '/finance', module: 'finance' },
   { view: 'today', icon: '🏠', label: 'Today', perm: 'sell', app: 'pos', at: 'shop' },
@@ -658,8 +658,8 @@ const NAV = [
   { view: 'sod', perm: 'sell', app: 'pos', menu: 'none' },
 ];
 const atKitchen = () => S.outlets?.find(o => o.id === S.outletId)?.kind === 'kitchen';
-// R127: the BakeWise cloud's operator has the Company, Sites and Staff screens only.
-const onCloud = n => (S.settings.hub_server ? n.hub || n.view === 'sites' || n.view === 'staff' : !n.hub);
+// R127: the BakeWise cloud's operator has BakeWise's own screens and Staff only.
+const onCloud = n => (S.settings.hub_server ? n.hub || n.view === 'staff' : !n.hub);
 const viewAllowed = name => { const n = NAV.find(x => x.view === name); return !n ? !S.settings.hub_server : onCloud(n) && ((n.app === 'both' || n.app === APP) && (!n.module || moduleShown(n.module)) && can(n.perm) && (!n.right || has(n.right)) && !(n.notCashier && cashierOnly())); };
 function navItems() {
   return NAV.filter(n => (n.menu || n.app) === APP || (n.menu || n.app) === 'both')
@@ -683,6 +683,7 @@ const DASH_NAV_GROUPS = [
   { id: 'settings', icon: '⚙️', label: 'Settings', views: ['settings'] },
 ];
 function paintNav() {
+  if (S.settings.hub_server) return void loadOperator().then(o => o.paintMenu($('#nav')), fail);
   const other = DASH ? (can('sell') && !S.settings.hub_server ? '<a href="/" class="nav-switch">🛒 <span>Open the POS</span></a>' : '')
     : (S.user?.can_dashboard ? '<a href="/dashboard" class="nav-switch">📊 <span>Dashboard</span></a>' : '');
   const items = navItems(), link = n => `<a href="${n.href || `#/${n.view}`}" data-view="${n.view}">${n.icon} <span>${esc(n.label)}</span></a>`;
@@ -702,6 +703,7 @@ function openNavGroup(group, open) {
   $$('#nav .nav-group').forEach(g => { const on = open && g === group; g.classList.toggle('open', on); g.querySelector('.nav-head').setAttribute('aria-expanded', on); });
 }
 function syncNav() {
+  if (S.settings.hub_server) return void loadOperator().then(o => o.syncMenu(), fail);
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.view === currentView));
   const active = $('#nav .nav-group a.active');
   if (active) openNavGroup(active.closest('.nav-group'), true);
@@ -724,6 +726,7 @@ async function route() {
   currentView = name;
   syncNav();
   const main = $('#view');
+  main.onsubmit = null;
   // Each view installs its own handlers; drop the previous view's.
   main.onclick = main.oninput = main.onchange = null;
   main.innerHTML = '<div class="empty">Loading…</div>';
@@ -6500,241 +6503,13 @@ views.rush = async main => {
 
 // ---------- View: Sites and the cloud copy (R70, sites plan Stage 1) ----------
 // On a site server: whether its work has reached the cloud copy. On the cloud copy: every site's figures and when each last reported.
-const agoText = m => m == null ? 'Never' : m < 1 ? 'Just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min ago` : `${Math.floor(m / 1440)} days ago`;
-let sitesDate = '', sitesBakery = '';
-// ---------- BakeWise's own performance, on the BakeWise cloud (R128) ----------
-views.company = async main => {
-  const d = await api('/hub/company'), t = d.totals;
-  const kpi = (v, l, bad) => `<div class="card kpi"><div class="v" ${bad ? 'style="color:var(--bad)"' : ''}>${v}</div><div class="l">${l}</div></div>`;
-  const top = Math.max(1, ...d.months.flatMap(m => [m.billed, m.received]));
-  const bar = (v, colour) => `<div style="height:8px;border-radius:4px;background:${colour};width:${v ? Math.max(1, v / top * 100) : 0}%"></div>`;
-  const label = m => new Date(`${m}-15T12:00:00`).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
-  main.innerHTML = `<div class="toolbar"><h1>📈 Company</h1><span class="grow"></span><a class="btn primary" href="#/sites">+ Add a bakery</a></div>
-    <p class="muted">BakeWise's own business. It does not use any bakery's sales, bills or customers. Money billed and received includes GST unless it says otherwise.</p>
-    <div class="grid g4">
-      ${kpi(t.bakeries, `Bakeries${t.joined_month ? ` · ${t.joined_month} joined this month` : ''}`)}
-      ${kpi(t.subscribed, 'With a running subscription')}
-      ${kpi(`${t.paid_outlets} / ${t.outlets}`, 'Outlets paid for / reporting')}
-      ${kpi(money(t.yearly), 'Subscriptions running, a year, before GST')}
-      ${kpi(money(t.billed_fy), `Billed since ${fmtDate(d.fy_start)} · ${money(t.billed_month)} this month`)}
-      ${kpi(money(t.received_fy), `Received since ${fmtDate(d.fy_start)} · ${money(t.received_month)} this month`)}
-      ${kpi(money(t.owed), 'Waiting to be paid')}
-      ${kpi(money(t.overdue), 'Overdue', t.overdue > 0)}
-    </div><div class="spacer"></div>
-    <div class="card"><h2>Needs attention</h2>${d.attention.length ? `<ul class="alert-list">${d.attention.map(a => `<li class="${a.level === 'bad' ? 'due' : 'low'}">
-      <a href="#/sites" data-open="${a.bakery}"><strong>${esc(a.name)}</strong></a> · ${esc(a.what)}${a.amount ? ` · ${money(a.amount)}` : ''}</li>`).join('')}</ul>` : '<p class="muted">Nothing needs attention.</p>'}</div>
-    <div class="spacer"></div>
-    <div class="card"><h2>Last 12 months</h2><p class="small muted"><span style="color:var(--brand)">■</span> Billed &nbsp; <span style="color:var(--warn)">■</span> Received</p>
-      ${d.months.map(m => `<div style="display:grid;grid-template-columns:60px 1fr minmax(150px,auto);gap:10px;align-items:center;margin-bottom:8px">
-        <span class="small">${esc(label(m.month))}</span><div style="display:grid;gap:3px">${bar(m.billed, 'var(--brand)')}${bar(m.received, 'var(--warn)')}</div>
-        <span class="small" style="text-align:right">${money(m.billed)} · ${money(m.received)}${m.joined ? `<br>${m.joined} joined` : ''}</span></div>`).join('')}</div>
-    <div class="spacer"></div>
-    <div class="card"><h2>Bakeries</h2><div class="table-wrap"><table class="table"><thead><tr><th>Bakery ID</th><th>Bakery</th><th>Status</th><th>Package</th><th class="num">Outlets paid</th><th class="num">Reporting</th><th class="num">A year</th><th>Paid until</th><th>Last report</th><th class="num">Owed</th><th></th></tr></thead><tbody>
-      ${d.bakeries.map(b => `<tr><td>${esc(b.code)}</td><td><strong>${esc(b.name)}</strong></td><td>${esc(b.state)}</td><td>${esc(b.package)}</td><td class="num">${b.paid_outlets}</td><td class="num">${b.outlets}</td>
-        <td class="num">${money(b.yearly)}</td><td>${b.ends ? esc(fmtDate(b.ends)) : '—'}</td><td>${esc(agoText(b.minutes_ago))}</td><td class="num">${money(b.owed)}</td><td class="right"><button class="btn sm" data-open="${b.id}">Open</button></td></tr>`).join('') || '<tr><td colspan="11" class="muted">No bakeries yet.</td></tr>'}
-    </tbody></table></div></div>`;
-  main.onclick = e => {
-    const x = e.target.closest('[data-open]');
-    if (!x) return;
-    sitesBakery = x.dataset.open; location.hash = '#/sites';
-  };
-};
+// R129: the BakeWise cloud's own screens are in operator.js, loaded on the cloud only. They draw the menu too.
+let operator = null;
+const loadOperator = () => operator || (operator = import('./operator.js').then(m => m.createOperator({ S, $, $$, esc, api, APP, can, money, modal, toast, fail, confirmBox, downloadApi, todayStr })));
+views.bw = async (main, params) => (await loadOperator()).show(main, params);
 views.sites = async main => {
   const go = () => views.sites(main);
-  const q = new URLSearchParams(Object.entries({ date: sitesDate, bakery: sitesBakery }).filter(([, v]) => v));
-  const st = await api(`/sync/status${String(q) ? `?${q}` : ''}`);
-  if (st.role === 'hub') {
-    // R120: invoicing. The chosen bakery's billing details and invoices; BakeWise's own details and prices for the admin.
-    const bill = st.bakery ? await api(`/hub/bakeries/${st.bakery.id}/billing`) : null;
-    const bset = can('admin') ? await api('/hub/billing/settings') : null;
-    const stateOpts = (states, v) => `<option value="">Choose…</option>${Object.entries(states).map(([c, n]) => `<option value="${c}" ${c === v ? 'selected' : ''}>${c} ${esc(n)}</option>`).join('')}`;
-    const invState = i => (i.status === 'cancelled' ? 'Cancelled' : i.status === 'paid' ? `Paid ${esc(i.paid_at)}` : i.overdue ? '⚠️ Overdue' : 'Waiting for payment');
-    // R126: a package fills in the ticks; the ticks can then be changed.
-    const planForm = (id, mods, limit) => `<label class="field">Package<select data-pkg="${id}"><option value="">${mods ? 'Custom' : 'Choose…'}</option>${Object.entries(st.packages).map(([k, p]) => `<option value="${k}" ${mods && p.modules.length === mods.length && p.modules.every(m => mods.includes(m)) ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></label>
-      <label class="field">Outlets in the plan<input type="number" min="1" max="9999" data-limit="${id}" value="${limit || ''}" placeholder="No limit"></label>
-      <div class="field full">Modules<div class="chips">${Object.entries(st.modules).map(([k, m]) => `<label class="check chip" title="${esc(m.about)}"><input type="checkbox" data-mod="${id}" value="${k}" ${mods?.includes(k) ? 'checked' : ''}> ${esc(m.label)}</label>`).join('')}</div></div>`;
-    const ticks = id => $$(`[data-mod="${id}"]`, main);
-    const planBody = id => {
-      const modules = ticks(id).filter(i => i.checked).map(i => i.value);
-      if (!modules.length && $(`[data-pkg="${id}"]`, main).value !== 'pos') throw new Error('Choose a package');
-      return { modules, outlet_limit: $(`[data-limit="${id}"]`, main).value };
-    };
-    const fig = st.figures, b = st.bakery, name = n => st.sites.find(x => x.site_no === n)?.name || `Site ${n}`;
-    main.innerHTML = `<div class="toolbar"><h1>🌐 Sites & cloud copy</h1></div>
-      <p class="muted">This is the BakeWise cloud. It holds every bakery in one database and keeps each bakery's records apart (R116). Figures are only as new as each site's last report.</p>
-      ${st.backup?.error ? `<p class="small warn-text">⚠️ Backup problem: ${esc(st.backup.error)}</p>` : `<p class="small muted">${st.backup?.at ? `Last backup: ${esc(new Date(st.backup.at).toLocaleString('en-IN'))}` : 'No backup yet'}</p>`}
-      <div class="card"><h2>Bakeries</h2><div class="table-wrap"><table class="table"><thead><tr><th>Bakery ID</th><th>Bakery</th><th class="num">Sites</th><th>Last updated</th><th></th></tr></thead><tbody>
-        ${st.bakeries.map(x => `<tr><td>${esc(x.code)}</td><td><strong>${esc(x.name)}</strong></td><td class="num">${x.sites}</td><td>${esc(agoText(x.minutes_ago))}</td>
-          <td class="right">${b && x.id === b.id ? '<span class="small muted">Showing</span>' : `<button class="btn sm" data-bakery="${x.id}">Show</button>`}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No bakeries yet.</td></tr>'}
-      </tbody></table></div>
-      ${can('admin') ? `<div class="form"><label class="field">New bakery<input id="si-bname" maxlength="80" placeholder="Bakery name"></label>${planForm('nb', null, null)}</div><button class="btn" id="si-badd">Add bakery</button>
-        <div class="spacer"></div><p class="small muted">One bakery's export file holds everything the cloud has for that bakery and nothing of any other (R118). Keep export files as safely as a backup: they hold the bakery's sales.</p>
-        ${b ? `<button class="btn" id="si-export">⬇ Export ${esc(b.name)}</button> ` : ''}<label class="btn">⬆ Restore a bakery from a file<input type="file" id="si-restore" accept=".gz,application/gzip" hidden></label>` : ''}</div>
-      ${b ? `<div class="spacer"></div>
-      <div class="card"><h2>${esc(b.name)}: plan</h2><p class="small muted">Bakery ID <strong>${esc(b.plan.code)}</strong>. It identifies the bakery and is not a password. Billing, cashier, day close, menu, staff, reports and the dashboard are always on. A change reaches each site the next time it reports, usually within a minute. Taking a module out deletes nothing: old records stay readable and started work can be finished.</p>
-        ${can('admin') ? `<div class="form">${planForm('pl', b.plan.modules || Object.keys(st.modules), b.plan.outlet_limit)}</div><button class="btn primary" id="pl-save">Save plan</button>`
-          : `<p>${esc((b.plan.modules || Object.keys(st.modules)).map(k => st.modules[k].label).join(', ') || 'POS & dashboard only')}</p>`}</div><div class="spacer"></div>
-      <div class="card"><h2>${esc(b.name)}: sites</h2><div class="table-wrap"><table class="table"><thead><tr><th>Site</th><th>Name</th><th>Last updated</th><th class="num">Still waiting at the site</th><th>Clock</th><th>Version</th></tr></thead><tbody>
-        ${st.sites.map(x => `<tr><td>${x.site_no}</td><td><strong>${esc(x.name)}</strong></td><td>${x.minutes_ago != null && x.minutes_ago > 15 ? '⚠️ ' : ''}${esc(agoText(x.minutes_ago))}</td>
-          <td class="num">${x.pending || 0}</td><td>${x.clock_skew_s != null && Math.abs(x.clock_skew_s) > 300 ? `⚠️ ${Math.round(x.clock_skew_s / 60)} min out` : 'OK'}</td><td>${esc(x.app_version || '')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No sites yet.</td></tr>'}
-      </tbody></table></div></div><div class="spacer"></div>
-      <div class="card"><div class="form"><label class="field">Business day<input type="date" id="si-date" value="${esc(st.date)}"></label></div>
-        <h2>${esc(b.name)}: figures for ${esc(fmtDate(st.date))}</h2><div class="table-wrap"><table class="table"><thead><tr><th>Site</th><th>Outlet</th><th class="num">Bills</th><th class="num">Sales</th><th class="num">Money taken</th><th class="num">Refunded</th><th>Last bill no.</th></tr></thead><tbody>
-        ${fig.map(r => `<tr><td>${esc(name(r.site_no))}</td><td>${esc(r.outlet || `Outlet ${r.outlet_id}`)}</td><td class="num">${r.bills}</td><td class="num">${money(r.sales)}</td><td class="num">${money(r.taken)}</td><td class="num">${money(r.refunded)}</td><td>${esc(r.last_bill || '')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Nothing received for this day.</td></tr>'}
-      </tbody></table></div></div>
-      <div class="spacer"></div><div class="card"><h2>${esc(b.name)}: WhatsApp messages in ${esc(new Date(`${st.date.slice(0, 7)}-15T12:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }))}</h2>
-        <p class="small muted">Messages WhatsApp accepted, per outlet, for the calendar month of the business day above. The plan includes ${(st.whatsapp?.[0]?.included || 1000).toLocaleString('en-IN')} per outlet a month; above that goes on the bakery's invoice at cost (R119).</p>
-        <div class="table-wrap"><table class="table"><thead><tr><th>Site</th><th>Outlet</th><th class="num">Sent</th><th class="num">Included</th><th class="num">Above the plan</th></tr></thead><tbody>
-        ${(st.whatsapp || []).map(r => `<tr><td>${esc(name(r.site_no))}</td><td>${esc(r.outlet || `Outlet ${r.outlet_id}`)}</td><td class="num">${r.sent}</td><td class="num">${r.included}</td><td class="num">${r.extra ? `<strong>${r.extra}</strong>` : 0}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No WhatsApp messages this month.</td></tr>'}
-        </tbody></table></div></div>
-      ${can('admin') ? `<div class="spacer"></div><div class="card"><h2>Add a site to ${esc(b.name)}</h2><p class="small muted">Each outlet or production unit's server is a site (R74). You get a site key once, to type into that server's own Sites screen. The key only ever sends records into ${esc(b.name)}.</p>
-        <div class="form"><label class="field">Site number<input type="number" id="si-no" min="1" max="99999" value="${Math.max(0, ...st.sites.map(x => x.site_no)) + 1}"></label>
-        <label class="field">Name<input id="si-name" maxlength="80" placeholder="e.g. Indiranagar outlet"></label></div>
-        <button class="btn primary" id="si-add">Add site</button></div>` : ''}
-      <div class="spacer"></div><div class="card"><h2>${esc(b.name)}: head-office logins</h2><p class="small muted">The bakery's owner and head office sign in at <strong>/cloud</strong> on this server and see this bakery only (R117). Add the owner's first login here; after that the owner adds the rest.</p>
-        <div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Email or mobile</th><th>Role</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>
-        ${(st.logins || []).map(u => `<tr><td><strong>${esc(u.name)}</strong></td><td>${esc(u.login)}</td><td>${u.role === 'owner' ? 'Owner' : 'Head office'}</td>
-          <td>${!u.active ? 'Off' : u.has_password ? 'Active' : u.setup_waiting ? 'Code given' : 'Needs a new code'}</td><td>${esc(u.last_login || '')}</td>
-          <td class="right">${can('admin') ? `<button class="btn sm" data-lreset="${u.id}">New code</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No head-office logins yet.</td></tr>'}
-        </tbody></table></div>
-        ${can('admin') ? `<div class="form"><label class="field">Name<input id="si-lname" maxlength="80"></label><label class="field">Email or mobile number<input id="si-llogin"></label>
-          <label class="field">Role<select id="si-lrole"><option value="owner">Owner</option><option value="viewer">Head office</option></select></label></div>
-          <button class="btn" id="si-ladd">Add login</button>` : ''}</div>
-      ${bill ? `<div class="spacer"></div><div class="card"><h2>${esc(b.name)}: invoices</h2>
-        <p class="small muted">BakeWise's invoices to this bakery (R120): the yearly subscription per outlet, the one-time set-up, and WhatsApp messages above the plan, all plus GST. An issued invoice never changes; a mistake is cancelled and stays in the number series.</p>
-        <div class="table-wrap"><table class="table"><thead><tr><th>Invoice</th><th>Date</th><th>Due</th><th class="num">Total</th><th>Status</th><th></th></tr></thead><tbody>
-        ${bill.invoices.map(i => `<tr><td><strong>${esc(i.invoice_no)}</strong></td><td>${esc(fmtDate(i.invoice_date))}</td><td>${esc(fmtDate(i.due_date))}</td><td class="num">${money(i.total)}</td><td>${invState(i)}</td>
-          <td class="right"><button class="btn sm" data-iprint="${i.id}">Print</button>${can('admin') && i.status === 'issued' ? ` <button class="btn sm" data-ipaid="${i.id}">Mark paid</button> <button class="btn sm danger" data-icancel="${i.id}">Cancel</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">No invoices yet.</td></tr>'}
-        </tbody></table></div>
-        ${can('admin') ? `<h3>Billing details of ${esc(b.name)}</h3><div class="form">
-          <label class="field">Legal name<input id="bb-name" maxlength="120" value="${esc(bill.profile?.legal_name || '')}"></label>
-          <label class="field">GSTIN (if registered)<input id="bb-gstin" maxlength="15" value="${esc(bill.profile?.gstin || '')}"></label>
-          <label class="field">State<select id="bb-state">${stateOpts(bill.states, bill.profile?.state_code)}</select></label>
-          <label class="field">Billing email<input id="bb-email" maxlength="120" value="${esc(bill.profile?.email || '')}"></label>
-          <label class="field full">Billing address<input id="bb-addr" maxlength="300" value="${esc(bill.profile?.address || '')}"></label></div>
-          <button class="btn" id="bb-save">Save billing details</button> <button class="btn primary" id="bb-new">New invoice</button>` : ''}</div>` : ''}` : ''}
-      ${bset ? `<div class="spacer"></div><div class="card"><h2>BakeWise billing details and prices</h2><p class="small muted">Shown on every new invoice. Issued invoices keep the details and prices they were made with. Confirm the SAC code with BakeWise's accountant.</p>
-        <div class="form">${[['seller_name', 'BakeWise legal name'], ['seller_gstin', 'BakeWise GSTIN'], ['seller_pan', 'PAN'], ['seller_email', 'Email'], ['seller_phone', 'Phone'],
-          ['bank_name', 'Bank'], ['bank_account', 'Account number'], ['bank_ifsc', 'IFSC'], ['upi_id', 'UPI ID'], ['sac', 'SAC code'], ['gst_rate', 'GST %'],
-          ['subscription_price', 'Subscription per outlet a year (₹)'], ['setup_price', 'Set-up fee (₹)'], ['free_setups', 'Free set-ups (first bakeries)'], ['wa_rate', 'WhatsApp per message above the plan (₹)'], ['due_days', 'Days to pay']]
-          .map(([k, l]) => `<label class="field">${l}<input data-bset="${k}" value="${esc(bset.settings[k])}"></label>`).join('')}
-          <label class="field full">BakeWise address<input data-bset="seller_address" maxlength="300" value="${esc(bset.settings.seller_address)}"></label></div>
-        <button class="btn" id="bs-save">Save BakeWise details</button></div>` : ''}`;
-    $('#si-date')?.addEventListener('change', e => { sitesDate = e.target.value; go(); });
-    $$('[data-pkg]', main).forEach(sel => {
-      const id = sel.dataset.pkg;
-      sel.onchange = () => { const p = st.packages[sel.value]; if (p) ticks(id).forEach(i => { i.checked = p.modules.includes(i.value); }); };
-      ticks(id).forEach(i => i.onchange = () => {
-        // A module brings the ones it needs, and takes away the ones that need it.
-        if (i.checked) (st.modules[i.value].needs || []).forEach(n => { ticks(id).find(t => t.value === n).checked = true; });
-        else ticks(id).filter(t => st.modules[t.value].needs?.includes(i.value)).forEach(t => { t.checked = false; });
-        const now = ticks(id).filter(t => t.checked).map(t => t.value);
-        sel.value = Object.keys(st.packages).find(k => st.packages[k].modules.length === now.length && now.every(m => st.packages[k].modules.includes(m))) || '';
-      });
-    });
-    $('#pl-save')?.addEventListener('click', async () => {
-      try { await api(`/hub/bakeries/${b.id}/plan`, { method: 'POST', body: planBody('pl') }); toast('Plan saved'); go(); } catch (e) { fail(e); }
-    });
-    $$('[data-bakery]', main).forEach(x => x.onclick = () => { sitesBakery = x.dataset.bakery; go(); });
-    $('#si-badd')?.addEventListener('click', async () => {
-      try { const nb = await api('/hub/bakeries', { method: 'POST', body: { name: $('#si-bname').value.trim(), ...planBody('nb') } }); sitesBakery = String(nb.id); toast(`${nb.name} added`); go(); } catch (e) { fail(e); }
-    });
-    const showCode = r => modal({ title: `${r.user.bakery} · ${r.user.name}`, body: `<p>Give this setup code to <strong>${esc(r.user.name)}</strong> in person or on a call. They open <strong>/cloud</strong>, choose <strong>First time or new code</strong>, and set their own password. It works once, for ${r.expires_hours} hours, and is not shown again. Do not send it by message or photo.</p>
-      <p><code style="user-select:all;font-size:1.3rem">${esc(r.code)}</code></p>`, foot: '<button class="btn primary" data-close>Done</button>', onClose: go });
-    const printInvoice = async id => {
-      const inv = await api(`/hub/invoices/${id}`);
-      const w = window.open(URL.createObjectURL(new Blob([inv.html], { type: 'text/html' })));
-      if (!w) return toast('Allow pop-ups to print the invoice', true);
-      w.addEventListener('load', () => w.print());
-    };
-    $$('[data-iprint]', main).forEach(x => x.onclick = () => printInvoice(x.dataset.iprint).catch(fail));
-    $$('[data-ipaid]', main).forEach(x => x.onclick = () => {
-      const m = modal({ title: 'Mark the invoice paid', body: `<div class="form"><label class="field">Date the money arrived<input type="date" id="ip-date" value="${todayStr()}"></label>
-        <label class="field">Payment reference (UTR, cheque or UPI number)<input id="ip-ref" maxlength="80"></label></div>`, foot: '<button class="btn" data-close>Cancel</button> <button class="btn primary" id="ip-go">Mark paid</button>' });
-      $('#ip-go', m.el).onclick = async () => { try { await api(`/hub/invoices/${x.dataset.ipaid}/paid`, { method: 'POST', body: { date: $('#ip-date', m.el).value, ref: $('#ip-ref', m.el).value } }); m.close(); toast('Marked paid'); go(); } catch (e) { fail(e); } };
-    });
-    $$('[data-icancel]', main).forEach(x => x.onclick = () => {
-      const m = modal({ title: 'Cancel the invoice', body: `<p>The invoice stays in the number series, marked cancelled. Issue a new one if something was wrong.</p><div class="form"><label class="field full">Reason<input id="ic-why" maxlength="200"></label></div>`,
-        foot: '<button class="btn" data-close>Keep it</button> <button class="btn danger" id="ic-go">Cancel invoice</button>' });
-      $('#ic-go', m.el).onclick = async () => { try { await api(`/hub/invoices/${x.dataset.icancel}/cancel`, { method: 'POST', body: { reason: $('#ic-why', m.el).value } }); m.close(); toast('Invoice cancelled'); go(); } catch (e) { fail(e); } };
-    });
-    $('#bb-save')?.addEventListener('click', async () => {
-      try { await api(`/hub/bakeries/${b.id}/billing`, { method: 'POST', body: { legal_name: $('#bb-name').value, gstin: $('#bb-gstin').value, state_code: $('#bb-state').value, email: $('#bb-email').value, address: $('#bb-addr').value } }); toast('Billing details saved'); go(); } catch (e) { fail(e); }
-    });
-    $('#bs-save')?.addEventListener('click', async () => {
-      try { await api('/hub/billing/settings', { method: 'POST', body: Object.fromEntries($$('[data-bset]', main).map(i => [i.dataset.bset, i.value])) }); toast('BakeWise details saved'); go(); } catch (e) { fail(e); }
-    });
-    $('#bb-new')?.addEventListener('click', () => {
-      const sg = bill.suggest, lastMonth = (() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; })();
-      const m = modal({ title: `New invoice: ${b.name}`, wide: true, body: `<div class="form"><label class="field">Invoice date<input type="date" id="ni-date" value="${todayStr()}"></label></div>
-        <label class="check"><input type="checkbox" id="ni-sub" checked> Yearly subscription</label>
-        <div class="form"><label class="field">Year starts<input type="date" id="ni-from" value="${esc(sg.next_sub_from)}"></label><label class="field">Outlets (central kitchen counts as one)<input type="number" id="ni-out" min="1" value="${sg.outlets || 1}"></label></div>
-        <div class="form"><label class="field">Set-up fee<select id="ni-setup">${sg.setup_done ? '<option value="none">Already invoiced</option>' : `<option value="auto">${sg.setup_waive ? 'Free (one of the first bakeries)' : 'Charge'}</option><option value="charge">Charge</option><option value="waive">Free</option><option value="none">Not on this invoice</option>`}</select></label></div>
-        <label class="check"><input type="checkbox" id="ni-wa"> WhatsApp messages above the plan</label>
-        <div class="form"><label class="field">From month<input type="month" id="ni-wf" value="${esc(sg.next_wa_from || lastMonth)}"></label><label class="field">To month<input type="month" id="ni-wt" value="${lastMonth}"></label></div>
-        <div id="ni-prev"></div>`, foot: '<button class="btn" data-close>Close</button> <button class="btn" id="ni-preview">Preview</button> <button class="btn primary" id="ni-issue">Issue invoice</button>' });
-      const body = () => ({ date: $('#ni-date', m.el).value, setup: $('#ni-setup', m.el).value,
-        subscription: $('#ni-sub', m.el).checked ? { from: $('#ni-from', m.el).value, outlets: Number($('#ni-out', m.el).value) } : null,
-        whatsapp: $('#ni-wa', m.el).checked ? { from: $('#ni-wf', m.el).value, to: $('#ni-wt', m.el).value } : null });
-      $('#ni-preview', m.el).onclick = async () => {
-        try {
-          const d = await api(`/hub/bakeries/${b.id}/invoices/preview`, { method: 'POST', body: body() });
-          $('#ni-prev', m.el).innerHTML = `${d.problems.length ? `<div class="rules-warn"><strong>Can't issue yet:</strong><ul>${d.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul></div>` : ''}
-            <table class="table"><tbody>${d.lines.map(l => `<tr><td>${esc(l.description)}</td><td class="num">${l.qty} × ${money(l.rate)}</td><td class="num">${money(l.amount)}</td></tr>`).join('')}
-            <tr><td colspan="2">Taxable value</td><td class="num">${money(d.taxable)}</td></tr>
-            ${d.igst ? `<tr><td colspan="2">IGST ${d.gst_rate}%</td><td class="num">${money(d.igst)}</td></tr>` : `<tr><td colspan="2">CGST + SGST ${d.gst_rate}%</td><td class="num">${money(d.cgst + d.sgst)}</td></tr>`}
-            <tr><td colspan="2"><strong>Total</strong></td><td class="num"><strong>${money(d.total)}</strong></td></tr></tbody></table><p class="small muted">${esc(d.words)}. Due ${esc(fmtDate(d.due_date))}.</p>`;
-        } catch (e) { fail(e); }
-      };
-      $('#ni-issue', m.el).onclick = async () => {
-        if (!(await confirmBox('Issue this invoice? It gets the next number and cannot be changed afterwards.', 'Issue invoice'))) return;
-        try { const inv = await api(`/hub/bakeries/${b.id}/invoices`, { method: 'POST', body: body() }); m.close(); toast(`${inv.invoice_no} issued`); go(); } catch (e) { fail(e); }
-      };
-    });
-    $('#si-export')?.addEventListener('click', async () => {
-      try { await downloadApi(`/hub/bakeries/${b.id}/export`, `bakewise-${b.id}.json.gz`); toast(`${b.name} exported`); } catch (e) { fail(e); }
-    });
-    $('#si-restore')?.addEventListener('change', async e => {
-      const file = e.target.files[0];
-      e.target.value = '';
-      if (!file) return;
-      const send = async (path, confirmName) => {
-        const res = await fetch(`/api${path}`, { method: 'POST', body: file, headers: { 'x-cg-app': APP, 'content-type': 'application/octet-stream', ...(confirmName ? { 'x-confirm-bakery': encodeURIComponent(confirmName) } : {}) } });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'Restore failed');
-        return data;
-      };
-      try {
-        const c = await send('/hub/restore/check');
-        const m = modal({ title: `Restore ${c.bakery}`, body: `<p>This file is <strong>${esc(c.bakery)}</strong> (bakery ${c.bakery_id}) as it was on <strong>${esc(new Date(c.exported_at).toLocaleString('en-IN'))}</strong>: ${c.sites} sites, ${c.users} head-office logins, ${c.records} records.</p>
-          ${c.replaces ? `<div class="rules-warn">Everything the cloud holds for ${esc(c.bakery)} now is replaced by the file. Other bakeries are not touched. What the cloud holds now is saved first, so this can be undone. Its sites then send everything again by themselves, so work done after the export comes back.</div>
-          <div class="form"><label class="field full">Type the bakery's name to confirm<input id="rs-name" autocomplete="off"></label></div>` : `<p>${esc(c.bakery)} is not in this cloud yet. It is added with the same number, its sites and its logins.</p>`}`,
-          foot: '<button class="btn" data-close>Cancel</button> <button class="btn danger" id="rs-go">Restore</button>' });
-        $('#rs-go', m.el).onclick = async () => {
-          try {
-            const r = await send('/hub/restore', c.replaces ? $('#rs-name', m.el).value : '');
-            m.close(); sitesBakery = String(r.bakery_id);
-            toast(`${r.bakery} restored${r.saved_before ? `; the previous state is saved as ${r.saved_before}` : ''}`); go();
-          } catch (err) { fail(err); }
-        };
-      } catch (err) { fail(err); }
-    });
-    $('#si-ladd')?.addEventListener('click', async () => {
-      try { showCode(await api(`/hub/bakeries/${b.id}/logins`, { method: 'POST', body: { name: $('#si-lname').value.trim(), login: $('#si-llogin').value.trim(), role: $('#si-lrole').value } })); } catch (e) { fail(e); }
-    });
-    $$('[data-lreset]', main).forEach(x => x.onclick = async () => {
-      if (!(await confirmBox('Give a new setup code? Their current password stops working at once.', 'Give new code', true))) return;
-      try { showCode(await api(`/hub/bakeries/${b.id}/logins/${x.dataset.lreset}/reset`, { method: 'POST' })); } catch (e) { fail(e); }
-    });
-    $('#si-add')?.addEventListener('click', async () => {
-      try {
-        const r = await api('/hub/sites', { method: 'POST', body: { bakery_id: b.id, site_no: Number($('#si-no').value), name: $('#si-name').value.trim() } });
-        modal({ title: `${r.bakery} · site ${r.site_no} · ${r.name}`, body: `<p>Type this key into the site server's <strong>Sites & cloud copy</strong> screen. It is shown only now and is not kept here, so do not close this until it is entered. Do not send it by message or photo.</p>
-          <p><code style="user-select:all;word-break:break-all">${esc(r.token)}</code></p>`, foot: '<button class="btn primary" data-close>Done</button>', onClose: go });
-      } catch (e) { fail(e); }
-    });
-    return;
-  }
+  const st = await api('/sync/status');
   if (st.role === 'site') {
     const behind = st.pending > 0;
     main.innerHTML = `<div class="toolbar"><h1>🌐 Sites & cloud copy</h1></div>

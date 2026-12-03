@@ -20,6 +20,7 @@ import { openHubDb } from './hub-db.js';
 import { createHubAccounts } from './hub-accounts.js';
 import { exportBakery, readExport, restoreBakery } from './hub-export.js';
 import { companyView } from './hub-company.js';
+import { createHubLists } from './hub-lists.js';
 import { createHubGuard } from './hub-guard.js';
 import { backupCloudIfDue, cloudBackup, listCloudBackups } from './hub-backup.js';
 import { createHubBilling, invoiceHtml, STATES } from './hub-billing.js';
@@ -8932,6 +8933,22 @@ const invoiceOpts = b => ({ date: b.date, setup: b.setup || 'none',
 app.get('/api/hub/company', billing(req => {
   if (!can(req.user, 'admin')) throw new HttpError(403, 'Only the cloud operator can see this');
   return companyView(hubDb, hubStore, today());
+}));
+// R129: the operator portal's menu counts, tables and one bakery's pages.
+const hubLists = HUB ? createHubLists(hubDb, hubStore) : null;
+const forOperator = req => ({ today: today(), admin: can(req.user, 'admin') });
+app.get('/api/hub/counts', billing(async req => ({ counts: await hubLists.counts(today(), can(req.user, 'admin')), modules: MODULES, packages: PACKAGES, store: hubStore.kind, backup: hubBackupState() })));
+app.get('/api/hub/list/:name', billing(req => hubLists.list(req.params.name, req.query, forOperator(req))));
+app.get('/api/hub/bakeries/:id/summary', billing(req => hubLists.bakery(req.params.id, forOperator(req))));
+app.get('/api/hub/bakeries/:id/shops', billing(async req => ({ sites: (await (await hubStore.forBakery(req.params.id)).sites()).map(x => ({ ...x, minutes_ago: minutesSince(x.last_batch_at) })) })));
+app.get('/api/hub/bakeries/:id/logins', billing(async req => ({ logins: await hubAccounts.logins((await hubStore.forBakery(req.params.id)).bakery.id) })));
+app.get('/api/hub/bakeries/:id/day', billing(async req => {
+  const date = isDate(req.query.date) ? req.query.date : today(), view = await hubStore.forBakery(req.params.id);
+  return { date, sites: await view.sites(), figures: await view.figures(date) };
+}));
+app.get('/api/hub/bakeries/:id/whatsapp', billing(async req => {
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(req.query.month) ? req.query.month : today().slice(0, 7), view = await hubStore.forBakery(req.params.id);
+  return { month, sites: await view.sites(), rows: await view.whatsapp(month) };
 }));
 app.get('/api/hub/billing/settings', billing(async () => ({ settings: await hubBilling.settings(), states: STATES })));
 app.post('/api/hub/billing/settings', billing(req => hubBilling.saveSettings(req.body, req.user.name)));

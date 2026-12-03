@@ -730,3 +730,31 @@ tr.stats-row td { color: var(--muted); font-style: italic; }
 @media print { .tt-bar, .tt-f, .tt-pop { display: none !important; } }
 
 .tt-sort{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;margin-left:3px;padding:0 3px;border:0;border-radius:5px;background:transparent;color:inherit;font:inherit;font-weight:600;cursor:pointer;opacity:.65}.tt-sort:hover,th[aria-sort=ascending]>.tt-sort,th[aria-sort=descending]>.tt-sort{opacity:1;background:rgba(100,120,100,.12)}.tt-sort:focus-visible{outline:2px solid currentColor;outline-offset:2px}@media print{.tt-sort{display:none!important}}
+
+/* R129: BakeWise's own portal. The whole menu is a tree; the branch in use is open. */
+.operator .sidebar { width: 264px; }
+.tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+.tree ul { margin-left: 18px; border-left: 1px solid var(--line); }
+.tree-row { display: flex; align-items: center; margin: 1px 8px; }
+.tree-row button { font: inherit; color: var(--ink); background: none; border: 0; border-radius: 10px; cursor: pointer; text-align: left; }
+.tree-row [data-node] { flex: 1; min-width: 0; display: flex; gap: 10px; padding: 7px 10px; }
+.tree-row [data-node] span, .tree a span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tree-row [data-node]::after { content: '›'; color: var(--muted); transition: transform .15s; }
+.tree .open > .tree-row > [data-node]::after { transform: rotate(90deg); }
+.tree .holds > .tree-row > [data-node] { color: var(--brand); font-weight: 600; }
+.tree-row button:hover { background: var(--bg); }
+.tree-x { padding: 4px 9px !important; color: var(--muted) !important; }
+#nav .tree a { padding: 6px 10px; margin: 1px 8px; gap: 10px; }
+#nav .tree ul a, .tree ul .tree-row { font-size: .93rem; }
+.tree em { font-style: normal; font-size: .8rem; color: var(--muted); }
+.tree-toggle { display: none; }
+.bw-in { width: 100%; max-width: 460px; }
+.operator #bw-q { max-width: 260px; }
+@media (max-width: 900px) {
+  .operator .sidebar { width: 100%; flex-direction: column; overflow: visible; }
+  .operator #nav { display: block; overflow: visible; }
+  .operator .tree-toggle { display: block; width: calc(100% - 16px); margin: 8px; padding: 10px; font: inherit; text-align: left; background: none; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); }
+  .operator .tree { display: none; }
+  .operator.tree-shown .tree { display: block; }
+  .operator #nav .tree a span { display: block; white-space: normal; }
+}

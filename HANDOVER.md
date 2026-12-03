@@ -198,7 +198,7 @@ The full table is in `docs/business-rules.md` Part 1. In short:
 
 **The menu format:** `server/assets/menu-upload-format.xlsx` is saved by real Excel so that it keeps its drop-downs and Check column. The upload reads the first sheet by its column headings (`MENU_SHEET` in `server/index.js`). Change both together.
 
-**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v118-company` now, so use `cg-v119-short-name` next.
+**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v119-operator-menu` now, so use `cg-v120-short-name` next.
 
 ## 8. How a change gets finished
 
@@ -280,6 +280,8 @@ Do not rename these unless asked. Renaming database values would break existing 
 - The demo server once exited on its own with code 4 and no logged reason. **Cause unknown.** It restarted with data intact. If it happens again, capture the log.
 
 ## 12. Open items
+
+3 Dec 2026, R129 operator menu (no commit): `public/operator.js` (menu tree and pages, loaded on the cloud only, one view `bw`), `server/hub-lists.js`, routes `/api/hub/counts`, `/api/hub/list/:name` and `/api/hub/bakeries/:id/{summary,shops,logins,day,whatsapp}`. `companyView` now reads outlets for every bakery in one query. A new page is a branch in `tree()` and a function in `pages`. Not run on PostgreSQL yet.
 
 3 Dec 2026, R128 Company screen (no commit): `server/hub-company.js`, `GET /api/hub/company`, `views.company`. A nav item with `hub: true` shows only on the BakeWise cloud. Invoices only: payments are whole-invoice (R120), so part payments do not show.
 
