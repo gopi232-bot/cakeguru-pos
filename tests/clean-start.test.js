@@ -58,7 +58,7 @@ test('R122 only the server computer can create the first owner, with a PIN that 
   assert.equal(await postWithHost('/api/auth/first-owner', owner, 'bakery.example.test'), 403);
   assert.equal((await post('/api/auth/first-owner', owner, { 'x-forwarded-for': '203.0.113.9' })).status, 403);
   assert.equal((await post('/api/auth/first-owner', owner, { origin: 'https://elsewhere.example.test' })).status, 403);
-  for (const bad of [{ pin: '1234' }, { pin: '0000' }, { pin: '654321' }, { pin: '12' }, { password: 'short' }, { bakery_name: '' }, { name: '' }, { login: 'nobody' }]) {
+  for (const bad of [{ pin: '1234' }, { pin: '0000' }, { pin: '654321' }, { pin: '12' }, { password: 'short' }, { bakery_name: '' }, { name: '' }, { login: 'nobody' }, { gstin: '29ABC' }, { fssai: '123' }, { tax_rate: '7' }]) {
     assert.equal((await post('/api/auth/first-owner', { ...owner, ...bad })).status, 400, JSON.stringify(Object.keys(bad)));
   }
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM users').get().n, 0, 'a refused set-up saves nothing');
@@ -66,8 +66,13 @@ test('R122 only the server computer can create the first owner, with a PIN that 
 });
 
 test('R122 the first owner signs in with their own PIN and password, and set-up cannot run twice', async () => {
-  assert.equal((await post('/api/auth/first-owner', owner)).status, 200);
-  assert.equal(getSettings().bakery_name, 'Hill Road Bakery');
+  // With the optional part left blank nothing else changes. Undone, so the full form can be tried on the same database.
+  assert.equal((await post('/api/auth/first-owner', { ...owner, address: '', gstin: '', fssai: '', tax_rate: '' })).status, 200);
+  for (const [k, v] of Object.entries({ address: '', gstin: '', state_code: '', tax_rate: '5' })) assert.equal(getSettings()[k], v, k);
+  db.exec('DELETE FROM staff_audit; DELETE FROM users');
+  const details = { address: '4 Hill Road', gstin: '27abcde1234f1z5', fssai: '12345678901234', tax_rate: '0', prices_include_tax: true };
+  assert.equal((await post('/api/auth/first-owner', { ...owner, ...details })).status, 200);
+  for (const [k, v] of Object.entries({ bakery_name: 'Hill Road Bakery', address: '4 Hill Road', phone: '', gstin: '27ABCDE1234F1Z5', state_code: '27', fssai: '12345678901234', tax_rate: '0', prices_include_tax: '1' })) assert.equal(getSettings()[k], v, k);
   assert.equal(db.prepare('SELECT roles FROM users').get().roles, 'admin');
   assert.equal((await post('/api/auth/pin', { pin })).status, 200);
   assert.equal((await post('/api/auth/dash/login', { login: owner.login, password })).status, 200);

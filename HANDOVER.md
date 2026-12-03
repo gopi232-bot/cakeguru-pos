@@ -130,6 +130,7 @@ In PowerShell, set the variables first: `$env:DB_PATH='tmp/trial/demo-copy.sqlit
 | `server/sync-site.js`, `server/sync-hub.js`, `server/hub-db.js`, `server/hub-accounts.js`, `server/hub-export.js`, `server/hub-billing.js` | Sites plan Stage 1: a site's outbox and sender; the cloud copy's receiver (R115); head-office logins on the cloud (R117); one-bakery export and restore (R118); BakeWise's invoices to bakeries (R120); the cloud's database, SQLite or PostgreSQL (R121) |
 | `public/tables.js` | R76: paging, filters, Print, Export PDF and Export CSV on every table, automatically. Do not build these per screen. Add `data-plain` to a table to leave it out |
 | `server/modules.js` | R126: which modules a bakery has, and the check that refuses the rest |
+| `server/hub-guard.js`, `server/hub-backup.js` | R127: what a cloud on the internet answers, and the whole-cloud backup |
 | `server/platform/context.js` | Per-request context (outlet, approver, request ID) |
 | `public/app.js` | The whole staff client, vanilla JavaScript with no build step (about 6,700 lines), used by both POS and dashboard |
 | `public/app.css` | Staff client styles |
@@ -197,7 +198,7 @@ The full table is in `docs/business-rules.md` Part 1. In short:
 
 **The menu format:** `server/assets/menu-upload-format.xlsx` is saved by real Excel so that it keeps its drop-downs and Check column. The upload reads the first sheet by its column headings (`MENU_SHEET` in `server/index.js`). Change both together.
 
-**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v115-modules` now, so use `cg-v116-short-name` next.
+**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v118-company` now, so use `cg-v119-short-name` next.
 
 ## 8. How a change gets finished
 
@@ -280,7 +281,17 @@ Do not rename these unless asked. Renaming database values would break existing 
 
 ## 12. Open items
 
-2 Dec 2026, R126 module plans (no commit, not deployed): `server/modules.js` holds the modules, packages, dependencies and what each stops; `modules.guard` runs before every `/api` route, and a new route that starts work in a module needs a line in `STOPS`. The plan lives in `hub_bakeries` (`modules`, `outlet_limit`) on the cloud, travels in the `hello` and `push` answers, and is kept in `sync_site.plan`. The owner's own switches are settings `module_<key>`. A screen belongs to a module through `module:` in `NAV`. Service worker `cg-v115-modules`. Tests: `tests/modules.test.js`. Not run on PostgreSQL yet. The manuals do not cover it yet.
+3 Dec 2026, R128 Company screen (no commit): `server/hub-company.js`, `GET /api/hub/company`, `views.company`. A nav item with `hub: true` shows only on the BakeWise cloud. Invoices only: payments are whole-invoice (R120), so part payments do not show.
+
+2 Dec 2026, cloud UAT package (no commit, nothing deployed): `deploy/cloud-uat` (compose override, set-up scripts, staff guide and 16 tests) goes over `deploy/cloud`, with its own volumes and Supabase schema `bakewise_uat` in project `bakewise-cloud`. `output/install/BakeWise-Cloud-UAT.zip` is built from the working tree, so it includes the uncommitted R127. Made-up data only (free plan). Checked: compose config, script syntax, refusal without the database certificate, address separation, 262 tests (261 pass, 1 skipped). Not run: the Docker set-up, the scripts on Linux, a connection to Supabase.
+
+2 Dec 2026, shop install package (no commit): `deploy/windows/package` builds `output/install/BakeWise-Setup.zip` (program, Node, modules, installer, manuals; data in `C:\BakeWise\data`). BakeWise supplies it and the owner's staff install and configure. The first build is commit 22c6757 plus the R122 address and tax fields, without the uncommitted R127 work (255 tests, 254 pass, 1 skipped). Tried in a scratch folder: copy, start, restart after a crash, backup, update, busy-port refusal. Not tried: the administrator steps (startup task, firewall, folder permissions, desktop links) on a real shop PC. Not digitally signed.
+
+2 Dec 2026, R122 first-run set-up (no commit, not deployed): optional address, phone, GSTIN, FSSAI, GST rate and prices-include-GST. Only filled-in values are saved. Service worker `cg-v117-first-run-tax`. Tests: `tests/clean-start.test.js`.
+
+2 Dec 2026, R127 cloud on the internet (not deployed): `server/hub-guard.js` is the list of what a public cloud answers. **A new cloud or operator route must be added there**, or it is a 404 on the real cloud while tests with a desk cloud still pass. `server/hub-backup.js` is the whole-cloud copy (a new `hub_` table must be added to its `TABLES`). Files for the server are in `deploy/cloud`, guide `docs/CLOUD-TRIAL.md`. Service worker `cg-v116-cloud-lock` (the public cloud does not serve `/sw.js`, on purpose). Tests: `tests/cloud-public.test.js`. Run on this computer in Docker (2 Dec 2026): the image on Intel and Arm, both web addresses through Caddy, backup, restore, restart, a site's hello, the certificate check, the hub tests (R126 included) and a whole-cloud move on a throwaway PostgreSQL 17. To run the hub tests inside the image set `TRUST_LOCAL_NETWORK=1`. Not run: a real Oracle server, public certificates, the Linux folder permissions in the guide, and Supabase.
+
+2 Dec 2026, R126 module plans (not deployed): `server/modules.js` holds the modules, packages, dependencies and what each stops; `modules.guard` runs before every `/api` route, and a new route that starts work in a module needs a line in `STOPS`. The plan lives in `hub_bakeries` (`modules`, `outlet_limit`) on the cloud, travels in the `hello` and `push` answers, and is kept in `sync_site.plan`. The owner's own switches are settings `module_<key>`. A screen belongs to a module through `module:` in `NAV`. Service worker `cg-v115-modules`. Tests: `tests/modules.test.js`. The manuals do not cover it yet.
 
 1 Dec 2026: manuals revision 2.2 and the four PDFs rebuilt (`python docs/manuals/build.py`) for R122, R123 and R125, with current limits stated and document references renamed from CG- to BW-. This replaces the "PDFs were not rebuilt" note below. Sample pages were checked as images; the rest of each manual was not proofread again.
 
@@ -309,6 +320,7 @@ Same day, R120 bakery invoicing, on the cloud only: `server/hub-billing.js` (pri
 20 Nov 2026: R110 changes `/finance` salary settlement to running employee balances. Historical payroll rows remain for cost-month reporting. New payments use employeeId and can create advances even without dues. Legacy payment links and dated Owner corrections remain in the calculation. Salary opening rows group each employee; negative values are advances. Salary uploads no longer refuse dues below payments. Browser QA uses `tmp/running-salary-qa.mjs` with an in-memory example database. R111 replaces the collection form with POS/Cashier/Difference rows, removes Mix and treats positive cancellation values as reference only; staff enter net sales and receipts so cancellation is never deducted twice. Cash-movement fields are collapsed; a missing cash count stays unconfirmed. Source fields are validated and totals derived server-side before entering the existing Finance approval queue. `tmp/simple-collection-qa.mjs` checks the form, pending queue, acceptance and details without touching live records. These changes and the compact historical-record details were deployed on 23 Nov 2026 as f3ac088d-505d-4163-9d44-bdaeceaa7ede (v103); nine live public files, health and sign-in protection were verified. No Git commit was made.
 
 **Waiting on the owner**
+- Cake Guru starts clean on a separate shop computer (owner, 2 Dec 2026). Never delete or overwrite `data/cakeguru.db`. The shop computer and its go-live date are still to be named.
 - Green Infra Enterprises LLP (the company selling BakeWise, decided 30 Nov 2026): its address, GSTIN, PAN and bank or UPI details, entered on the cloud's billing settings, not in code; (the CA confirmed SAC 997331 on 30 Nov 2026).
 - Supabase: free-plan project `bakewise-cloud` created 30 Nov 2026 in Mumbai with the owner's yes, empty, for building the PostgreSQL store only (no real data; Pro plan, about $25 a month, before go-live). Its database password and keys are never written into code or docs: they go in the server's environment. Still to choose: a server for the cloud program. Decisions on operators, support, payment and non-payment are in `docs/national-plan.md` Part 7 item 7.
 - Terms of service and privacy policy (DPDP Act) before any outside bakery joins.

@@ -1,0 +1,22 @@
+# Caddy gets and renews both HTTPS certificates by itself.
+# BakeWise's operator. A bakery's restore file can be large, so this name takes bigger uploads.
+{$ADMIN_DOMAIN} {
+	encode zstd gzip
+	request_body /api/hub/restore* {
+		max_size 512MB
+	}
+	@small not path /api/hub/restore*
+	request_body @small {
+		max_size 15MB
+	}
+	reverse_proxy app:3000
+}
+
+# Owners' head office (/cloud) and the address the sites report to.
+{$APP_DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 15MB
+	}
+	reverse_proxy app:3000
+}

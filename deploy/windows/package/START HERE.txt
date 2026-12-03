@@ -1,0 +1,40 @@
+BakeWise set-up for a shop
+
+You need: Windows 10 or 11 (64-bit), an administrator sign-in, and a computer that
+stays on while the shop is open. Nothing else has to be installed. The internet is
+not needed to install.
+
+ON THE SERVER COMPUTER (once per shop)
+1. Sign in to Windows as the administrator who will look after this computer.
+2. Set the shop network as "Private" in Windows. Give the computer a fixed address
+   in the router. Turn off sleep.
+3. Right-click the ZIP file and choose Extract All.
+4. Double-click "1 Install BakeWise" and say Yes to Windows.
+   Windows may warn that the publisher is unknown, because the package is not
+   digitally signed. Continue only if BakeWise gave you this ZIP file.
+5. A browser opens on "Set up your bakery". The bakery's OWNER types the bakery name,
+   their own name, sign-in, password and PIN, and the address and tax details.
+6. Write down the counter address shown in the install window.
+7. In the dashboard, set the backup time and an outside backup folder, then press
+   Back up now. (Settings > Security & backups)
+8. Restart the computer. Check that BakeWise opens again by itself.
+
+ON EACH WINDOWS COUNTER
+9. Run "2 Counter shortcut" and type the counter address.
+
+ON EACH PHONE OR TABLET
+10. Open the counter address in Chrome and add it to the home screen.
+
+THEN CONFIGURE
+Follow the checklist in manuals-admin-guide.pdf, chapter 2.
+Train and test with manuals-go-live-and-handover.pdf.
+Where the admin guide says "node" or "npm", the program is already set up here.
+
+TO UPDATE
+Extract the new ZIP and run "1 Install BakeWise" again. It backs up first, replaces
+the program and keeps the data.
+
+NEVER
+- delete or copy over C:\BakeWise\data
+- write a password or PIN down, photograph it or send it in a message
+- install it on a computer that already runs another BakeWise

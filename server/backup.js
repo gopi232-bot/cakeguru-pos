@@ -103,6 +103,8 @@ export function restoreFrom(file) {
       }
       db.exec(`DROP TABLE ${FILES_TABLE}; VACUUM;`);
     }
+    // R127: on a BakeWise cloud the sites may have reported since this copy, so each is asked to send everything again.
+    if (db.prepare("SELECT 1 FROM pragma_table_info('hub_sites') WHERE name = 'resend'").get()) db.exec('UPDATE hub_sites SET resend = 1');
   } finally { db.close(); }
   // Keep the database being replaced, just in case.
   const saved = `${dbPath}.before-restore-${stamp(new Date())}`;

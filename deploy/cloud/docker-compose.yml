@@ -1,0 +1,50 @@
+# The BakeWise cloud: operator portal, owners' head office (/cloud) and the address sites report to (R127).
+# Guide: docs/CLOUD-TRIAL.md. Run from the project folder:
+#   docker compose --env-file deploy/cloud/.env -f deploy/cloud/docker-compose.yml up -d --build
+# Never use "down -v": -v deletes the cloud's data.
+name: bakewise-cloud
+services:
+  app:
+    build: ../..
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - cloud-data:/data
+      - ${BACKUP_FOLDER:-/opt/bakewise-backups}:/backups
+      - ./certs:/certs:ro
+    environment:
+      DB_PATH: /data/cloud.db
+      SYNC_ROLE: hub
+      HUB_PUBLIC: "1"
+      HUB_ADMIN_HOST: ${ADMIN_DOMAIN:?Set ADMIN_DOMAIN in deploy/cloud/.env}
+      BACKUP_DIR: /backups
+      TZ: ${TZ:-Asia/Kolkata}
+      # Left empty, the cloud's data is in a file on this server. Fill in both for hosted PostgreSQL.
+      HUB_DATABASE_URL: ${HUB_DATABASE_URL:-}
+      HUB_DATABASE_CA: ${HUB_DATABASE_CA:-}
+    logging: &logs
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN}
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in deploy/cloud/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging: *logs
+
+volumes:
+  cloud-data:
+  caddy-data:
+  caddy-config:

@@ -20,6 +20,8 @@ Before going live:
 3. Under **Staff → Devices**, set up the phones and laptops that staff use away from the shop.
 4. In **Settings → Payments & links**, set **Public web address** to your new `https://…` address. Payment links and QR codes use it.
 
+This guide is for one bakery's own server. For the BakeWise cloud that serves many bakeries, use `CLOUD-TRIAL.md`.
+
 ## Choosing a route
 
 | | A. Shop PC + Cloudflare Tunnel | B. Cloud server (VPS) + Caddy | C. Platform with a disk (Render, Railway, Fly.io) |

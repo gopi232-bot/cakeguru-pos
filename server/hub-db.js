@@ -4,6 +4,7 @@
 // The cloud's modules (sync-hub, hub-accounts, hub-export, hub-billing) write their SQL once, with ? placeholders and the
 // small dialect helpers below, and run on either. Times are local-time text made here, so both stores hold the same values.
 import { readFileSync } from 'node:fs';
+import { databaseProblem } from './hub-guard.js';
 import { fileURLToPath } from 'node:url';
 
 export const nowLocal = () => {
@@ -121,6 +122,8 @@ export async function postgresHubDb({ url, schema = 'bakewise', ca } = {}) {
 // The cloud's database as configured: PostgreSQL when HUB_DATABASE_URL is set, otherwise the server's own SQLite file.
 export async function openHubDb(sqliteDb, env = process.env) {
   if (!env.HUB_DATABASE_URL) return sqliteHubDb(sqliteDb);
+  const problem = databaseProblem(env);   // R127
+  if (problem) throw new Error(problem);
   const q = await postgresHubDb({ url: env.HUB_DATABASE_URL, schema: env.HUB_DATABASE_SCHEMA || 'bakewise', ca: env.HUB_DATABASE_CA || null });
   console.log(`[hub] BakeWise cloud data in PostgreSQL (schema ${q.schema})`);
   return q;

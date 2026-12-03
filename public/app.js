@@ -249,7 +249,13 @@ async function startSession() {
   paintNav();
   lastActivity = Date.now();
   route();
-  if (DASH && S.user.must_change_password) forcePasswordChange();
+  askSecurity();
+}
+// R127: on the BakeWise cloud one-time codes come straight after the operator's own password.
+function askSecurity() {
+  if (!DASH || !S.user) return;
+  if (S.user.must_change_password) forcePasswordChange();
+  else if (S.user.codes_needed) { toast('Turn on one-time codes to use the BakeWise cloud'); accountSecurity(); }
 }
 
 // A password someone else set is temporary: nothing else can be used until the owner picks their own.
@@ -268,7 +274,7 @@ function forcePasswordChange() {
     if ($('#fp-new', m.el).value !== $('#fp-new2', m.el).value) return toast("The new passwords don't match", true);
     try {
       await api('/auth/account/password', { method: 'POST', approve: false, body: { current: $('#fp-cur', m.el).value, password: $('#fp-new', m.el).value } });
-      S.user = await api('/auth/me'); m.close(); toast('Password saved');
+      S.user = await api('/auth/me'); m.close(); toast('Password saved'); askSecurity();
     } catch (e) { fail(e); }
   };
 }
@@ -377,18 +383,30 @@ function firstRun(el) {
       <label class="field full">Repeat the password<input id="fr-pass2" type="password" autocomplete="new-password" required></label>
       <label class="field full">Your PIN, 4 to 8 digits<input id="fr-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" required></label>
       <label class="field full">Repeat the PIN<input id="fr-pin2" type="password" inputmode="numeric" autocomplete="off" maxlength="8" required></label>
+      <details class="full"><summary>Address and tax details (optional)</summary>
+        <p class="small muted">You can leave these blank and add them later under Settings.</p>
+        <div class="form">
+        <label class="field full">Address<input id="fr-address" maxlength="200" autocomplete="street-address"></label>
+        <label class="field full">Bakery phone<input id="fr-phone" type="tel" maxlength="20"></label>
+        <label class="field full">GSTIN<input id="fr-gstin" autocapitalize="characters" spellcheck="false"></label>
+        <label class="field full">FSSAI licence number<input id="fr-fssai" inputmode="numeric"></label>
+        <label class="field full">Default GST rate<select id="fr-rate"><option value="">Choose later (starts at 5%)</option>${[0, 5, 12, 18, 28, 40].map(r => `<option value="${r}">${r}%</option>`).join('')}</select></label>
+        <label class="check full"><input type="checkbox" id="fr-incl"> Prices include GST</label>
+        </div></details>
       <div class="lock-actions full"><button class="btn primary big" type="submit">Set up</button></div>
     </form>
     <p class="small muted">The owner sets things up and checks the work. After signing in to the dashboard, add your staff under Staff and your menu under Products.</p>
   </div>`;
-  const msg = t => { const m = $('#fr-msg'); m.textContent = t; m.classList.add('bad'); };
+  const msg = t => { const m = $('#fr-msg'); m.textContent = t; m.classList.add('bad'); m.scrollIntoView({ block: 'center' }); };
   $('#fr-form').onsubmit = async e => {
     e.preventDefault();
     if ($('#fr-pass').value !== $('#fr-pass2').value) return msg("The passwords don't match");
     if ($('#fr-pin').value !== $('#fr-pin2').value) return msg("The PINs don't match");
     try {
       await api('/auth/first-owner', { method: 'POST', approve: false, body: { bakery_name: $('#fr-bakery').value, name: $('#fr-name').value,
-        login: $('#fr-login').value, password: $('#fr-pass').value, pin: $('#fr-pin').value } });
+        login: $('#fr-login').value, password: $('#fr-pass').value, pin: $('#fr-pin').value,
+        address: $('#fr-address').value, phone: $('#fr-phone').value, gstin: $('#fr-gstin').value, fssai: $('#fr-fssai').value,
+        tax_rate: $('#fr-rate').value, prices_include_tax: $('#fr-incl').checked } });
       await showLock('Set up. Sign in to begin.');
     } catch (err) { msg(err.message); }
   };
@@ -508,7 +526,7 @@ function accountSecurity() {
       <div class="row" style="margin-top:8px"><button class="btn" id="as-pw">Change password</button></div>
       <h3 style="margin-top:20px">One-time codes ${u.totp_on ? '<span class="badge paid">On</span>' : '<span class="badge">Off</span>'}</h3>
       <p class="small muted">With codes on, signing in also needs the 6-digit code from an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, Authy…). Recommended for owners.</p>
-      <div id="as-2fa">${u.totp_on
+      <div id="as-2fa">${u.totp_on && S.settings.cloud_server ? '<p class="small muted">Codes stay on for everyone on the BakeWise cloud.</p>' : u.totp_on
         ? '<div class="row"><input id="as-offpw" type="password" placeholder="Your password" autocomplete="current-password"><button class="btn danger" id="as-off">Turn off</button></div>'
         : '<button class="btn primary" id="as-on">Turn on</button>'}</div>`,
     foot: '<button class="btn" data-close>Close</button>' });
@@ -530,7 +548,7 @@ function accountSecurity() {
         $('#as-code', m.el).focus();
       } else if (b.id === 'as-confirm') {
         await api('/auth/account/2fa/enable', { method: 'POST', approve: false, body: { code: $('#as-code', m.el).value } });
-        await refresh(); m.close(); toast('One-time codes are on');
+        await refresh(); m.close(); toast('One-time codes are on'); if (S.settings.cloud_server) route();
       } else if (b.id === 'as-off') {
         await api('/auth/account/2fa/disable', { method: 'POST', approve: false, body: { password: $('#as-offpw', m.el).value } });
         await refresh(); m.close(); toast('One-time codes are off');
@@ -605,6 +623,7 @@ const loyalty = () => ({
 // ---------- Navigation: what each app shows ----------
 // app: which app the screen belongs to ('both' = either). at: POS screens for a shop or a kitchen only.
 const NAV = [
+  { view: 'company', icon: '📈', label: 'Company', perm: 'admin', app: 'dash', hub: true },
   { view: 'home', icon: '📊', label: 'Home', perm: 'oversee', app: 'dash' },
   { view: 'financeworkspace', icon: '₹', label: 'Finance workspace', perm: ['oversee', 'purchase'], app: 'dash', href: '/finance', module: 'finance' },
   { view: 'today', icon: '🏠', label: 'Today', perm: 'sell', app: 'pos', at: 'shop' },
@@ -639,10 +658,12 @@ const NAV = [
   { view: 'sod', perm: 'sell', app: 'pos', menu: 'none' },
 ];
 const atKitchen = () => S.outlets?.find(o => o.id === S.outletId)?.kind === 'kitchen';
-const viewAllowed = name => { const n = NAV.find(x => x.view === name); return !n || ((n.app === 'both' || n.app === APP) && (!n.module || moduleShown(n.module)) && can(n.perm) && (!n.right || has(n.right)) && !(n.notCashier && cashierOnly())); };
+// R127: the BakeWise cloud's operator has the Company, Sites and Staff screens only.
+const onCloud = n => (S.settings.hub_server ? n.hub || n.view === 'sites' || n.view === 'staff' : !n.hub);
+const viewAllowed = name => { const n = NAV.find(x => x.view === name); return !n ? !S.settings.hub_server : onCloud(n) && ((n.app === 'both' || n.app === APP) && (!n.module || moduleShown(n.module)) && can(n.perm) && (!n.right || has(n.right)) && !(n.notCashier && cashierOnly())); };
 function navItems() {
   return NAV.filter(n => (n.menu || n.app) === APP || (n.menu || n.app) === 'both')
-    .filter(n => can(n.perm) && (!n.module || moduleShown(n.module)) && (DASH || !n.at || (n.at === 'kitchen') === atKitchen())
+    .filter(n => onCloud(n) && can(n.perm) && (!n.module || moduleShown(n.module)) && (DASH || !n.at || (n.at === 'kitchen') === atKitchen())
       && (!n.multi || S.multi) && (!n.multiOrAdmin || S.multi || can('admin'))
       && (!n.billing || has('bill.sale') || has('bill.tables') || has('bill.orders')) && (!n.right || has(n.right)) && !(n.notCashier && cashierOnly()));
 }
@@ -662,7 +683,7 @@ const DASH_NAV_GROUPS = [
   { id: 'settings', icon: '⚙️', label: 'Settings', views: ['settings'] },
 ];
 function paintNav() {
-  const other = DASH ? (can('sell') ? '<a href="/" class="nav-switch">🛒 <span>Open the POS</span></a>' : '')
+  const other = DASH ? (can('sell') && !S.settings.hub_server ? '<a href="/" class="nav-switch">🛒 <span>Open the POS</span></a>' : '')
     : (S.user?.can_dashboard ? '<a href="/dashboard" class="nav-switch">📊 <span>Dashboard</span></a>' : '');
   const items = navItems(), link = n => `<a href="${n.href || `#/${n.view}`}" data-view="${n.view}">${n.icon} <span>${esc(n.label)}</span></a>`;
   const NAV_GROUPS = DASH ? DASH_NAV_GROUPS : POS_NAV_GROUPS;
@@ -4508,8 +4529,8 @@ let tsRange = null;
 
 views.staff = async (main, [sub = can('admin') ? 'team' : 'time'] = []) => {
   const head = `<div class="toolbar"><h1>Staff</h1><div class="tabs">
-    <a class="tab ${sub === 'team' ? 'active' : ''}" href="#/staff/team">Team</a>${featureOn('timeclock') ? `<a class="tab ${sub === 'time' ? 'active' : ''}" href="#/staff/time">Time sheets</a>` : ''}
-    ${can('admin') ? `<a class="tab ${sub === 'devices' ? 'active' : ''}" href="#/staff/devices">Devices</a>` : ''}</div></div>`;
+    <a class="tab ${sub === 'team' ? 'active' : ''}" href="#/staff/team">Team</a>${featureOn('timeclock') && !S.settings.cloud_server ? `<a class="tab ${sub === 'time' ? 'active' : ''}" href="#/staff/time">Time sheets</a>` : ''}
+    ${can('admin') && !S.settings.cloud_server ? `<a class="tab ${sub === 'devices' ? 'active' : ''}" href="#/staff/devices">Devices</a>` : ''}</div></div>`;
   return sub === 'time' ? timesheets(main, head) : sub === 'devices' && can('admin') ? devices(main, head) : team(main, head);
 };
 
@@ -6481,6 +6502,43 @@ views.rush = async main => {
 // On a site server: whether its work has reached the cloud copy. On the cloud copy: every site's figures and when each last reported.
 const agoText = m => m == null ? 'Never' : m < 1 ? 'Just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min ago` : `${Math.floor(m / 1440)} days ago`;
 let sitesDate = '', sitesBakery = '';
+// ---------- BakeWise's own performance, on the BakeWise cloud (R128) ----------
+views.company = async main => {
+  const d = await api('/hub/company'), t = d.totals;
+  const kpi = (v, l, bad) => `<div class="card kpi"><div class="v" ${bad ? 'style="color:var(--bad)"' : ''}>${v}</div><div class="l">${l}</div></div>`;
+  const top = Math.max(1, ...d.months.flatMap(m => [m.billed, m.received]));
+  const bar = (v, colour) => `<div style="height:8px;border-radius:4px;background:${colour};width:${v ? Math.max(1, v / top * 100) : 0}%"></div>`;
+  const label = m => new Date(`${m}-15T12:00:00`).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
+  main.innerHTML = `<div class="toolbar"><h1>📈 Company</h1><span class="grow"></span><a class="btn primary" href="#/sites">+ Add a bakery</a></div>
+    <p class="muted">BakeWise's own business. It does not use any bakery's sales, bills or customers. Money billed and received includes GST unless it says otherwise.</p>
+    <div class="grid g4">
+      ${kpi(t.bakeries, `Bakeries${t.joined_month ? ` · ${t.joined_month} joined this month` : ''}`)}
+      ${kpi(t.subscribed, 'With a running subscription')}
+      ${kpi(`${t.paid_outlets} / ${t.outlets}`, 'Outlets paid for / reporting')}
+      ${kpi(money(t.yearly), 'Subscriptions running, a year, before GST')}
+      ${kpi(money(t.billed_fy), `Billed since ${fmtDate(d.fy_start)} · ${money(t.billed_month)} this month`)}
+      ${kpi(money(t.received_fy), `Received since ${fmtDate(d.fy_start)} · ${money(t.received_month)} this month`)}
+      ${kpi(money(t.owed), 'Waiting to be paid')}
+      ${kpi(money(t.overdue), 'Overdue', t.overdue > 0)}
+    </div><div class="spacer"></div>
+    <div class="card"><h2>Needs attention</h2>${d.attention.length ? `<ul class="alert-list">${d.attention.map(a => `<li class="${a.level === 'bad' ? 'due' : 'low'}">
+      <a href="#/sites" data-open="${a.bakery}"><strong>${esc(a.name)}</strong></a> · ${esc(a.what)}${a.amount ? ` · ${money(a.amount)}` : ''}</li>`).join('')}</ul>` : '<p class="muted">Nothing needs attention.</p>'}</div>
+    <div class="spacer"></div>
+    <div class="card"><h2>Last 12 months</h2><p class="small muted"><span style="color:var(--brand)">■</span> Billed &nbsp; <span style="color:var(--warn)">■</span> Received</p>
+      ${d.months.map(m => `<div style="display:grid;grid-template-columns:60px 1fr minmax(150px,auto);gap:10px;align-items:center;margin-bottom:8px">
+        <span class="small">${esc(label(m.month))}</span><div style="display:grid;gap:3px">${bar(m.billed, 'var(--brand)')}${bar(m.received, 'var(--warn)')}</div>
+        <span class="small" style="text-align:right">${money(m.billed)} · ${money(m.received)}${m.joined ? `<br>${m.joined} joined` : ''}</span></div>`).join('')}</div>
+    <div class="spacer"></div>
+    <div class="card"><h2>Bakeries</h2><div class="table-wrap"><table class="table"><thead><tr><th>Bakery ID</th><th>Bakery</th><th>Status</th><th>Package</th><th class="num">Outlets paid</th><th class="num">Reporting</th><th class="num">A year</th><th>Paid until</th><th>Last report</th><th class="num">Owed</th><th></th></tr></thead><tbody>
+      ${d.bakeries.map(b => `<tr><td>${esc(b.code)}</td><td><strong>${esc(b.name)}</strong></td><td>${esc(b.state)}</td><td>${esc(b.package)}</td><td class="num">${b.paid_outlets}</td><td class="num">${b.outlets}</td>
+        <td class="num">${money(b.yearly)}</td><td>${b.ends ? esc(fmtDate(b.ends)) : '—'}</td><td>${esc(agoText(b.minutes_ago))}</td><td class="num">${money(b.owed)}</td><td class="right"><button class="btn sm" data-open="${b.id}">Open</button></td></tr>`).join('') || '<tr><td colspan="11" class="muted">No bakeries yet.</td></tr>'}
+    </tbody></table></div></div>`;
+  main.onclick = e => {
+    const x = e.target.closest('[data-open]');
+    if (!x) return;
+    sitesBakery = x.dataset.open; location.hash = '#/sites';
+  };
+};
 views.sites = async main => {
   const go = () => views.sites(main);
   const q = new URLSearchParams(Object.entries({ date: sitesDate, bakery: sitesBakery }).filter(([, v]) => v));
@@ -6504,6 +6562,7 @@ views.sites = async main => {
     const fig = st.figures, b = st.bakery, name = n => st.sites.find(x => x.site_no === n)?.name || `Site ${n}`;
     main.innerHTML = `<div class="toolbar"><h1>🌐 Sites & cloud copy</h1></div>
       <p class="muted">This is the BakeWise cloud. It holds every bakery in one database and keeps each bakery's records apart (R116). Figures are only as new as each site's last report.</p>
+      ${st.backup?.error ? `<p class="small warn-text">⚠️ Backup problem: ${esc(st.backup.error)}</p>` : `<p class="small muted">${st.backup?.at ? `Last backup: ${esc(new Date(st.backup.at).toLocaleString('en-IN'))}` : 'No backup yet'}</p>`}
       <div class="card"><h2>Bakeries</h2><div class="table-wrap"><table class="table"><thead><tr><th>Bakery ID</th><th>Bakery</th><th class="num">Sites</th><th>Last updated</th><th></th></tr></thead><tbody>
         ${st.bakeries.map(x => `<tr><td>${esc(x.code)}</td><td><strong>${esc(x.name)}</strong></td><td class="num">${x.sites}</td><td>${esc(agoText(x.minutes_ago))}</td>
           <td class="right">${b && x.id === b.id ? '<span class="small muted">Showing</span>' : `<button class="btn sm" data-bakery="${x.id}">Show</button>`}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">No bakeries yet.</td></tr>'}

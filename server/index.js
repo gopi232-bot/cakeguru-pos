@@ -19,6 +19,9 @@ import { createHubStore, minutesSince, registerHubRoutes, WA_INCLUDED } from './
 import { openHubDb } from './hub-db.js';
 import { createHubAccounts } from './hub-accounts.js';
 import { exportBakery, readExport, restoreBakery } from './hub-export.js';
+import { companyView } from './hub-company.js';
+import { createHubGuard } from './hub-guard.js';
+import { backupCloudIfDue, cloudBackup, listCloudBackups } from './hub-backup.js';
 import { createHubBilling, invoiceHtml, STATES } from './hub-billing.js';
 
 export const app = express();
@@ -42,6 +45,9 @@ app.use((req, res, next) => {
   if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   next();
 });
+// R127: the BakeWise cloud on the internet answers only what the cloud needs.
+const hubGuard = createHubGuard();
+if (hubGuard.on) app.use(hubGuard.guard);
 // Digital Asset Links: proves to Android that the Play Store apps belong to this site, so they open full-screen.
 app.get('/.well-known/assetlinks.json', (req, res) => {
   const s = getSettings();
@@ -483,6 +489,7 @@ app.use('/api', (req, res, next) => {
   requestContext().outletId = activeOutlet(u.session_outlet) || activeOutlet(u.home_outlet) || 1;
   requestContext().counter = appName === 'dash' ? 'Dashboard' : deviceOf(req)?.name || 'Till';
   requestContext().ownShop = !can(u, 'back_view');
+  if (hubGuard.on) { let open = false; hubGuard.codes(req, res, () => { open = true; }); if (!open) return; }
   // Everything is recorded under whoever is signed in; the client can't claim someone else.
   if (req.body && typeof req.body === 'object' && !Array.isArray(req.body) && req.method !== 'GET') req.body.taken_by = u.name;
   if (rolesOf(u).join() === 'admin' && recordsData(req)) return res.status(403).json({ error: `${u.name} sets things up and checks the work. Staff record it.`, code: 'NO_ENTRY' });
@@ -571,7 +578,7 @@ const userView = u => {
   const o = outletById(requestContext().outletId);
   return { id: u.id, name: u.name, roles: rolesOf(u), perms: [...permsOf(u)], rights: [...rightsOf(u)], clock: clockStatus(u.id), home_outlet: u.home_outlet,
     outlet: o && { id: o.id, name: o.name, kind: o.kind }, can_switch_outlet: !u.home_outlet || can(u, 'manage'),
-    login: u.login || null, has_password: !!u.password_hash, must_change_password: !!u.must_change_password, totp_on: !!u.totp_on, can_dashboard: canDash(u) };
+    login: u.login || null, has_password: !!u.password_hash, must_change_password: !!u.must_change_password, totp_on: !!u.totp_on, codes_needed: hubGuard.on && !u.totp_on, can_dashboard: canDash(u) };
 };
 
 // R122: a new installation has no staff and no PIN. Its first owner is created once, from the server computer itself
@@ -595,12 +602,21 @@ app.post('/api/auth/first-owner', h(req => {
   need(/^\d{4,8}$/.test(pin), 'PIN must be 4–8 digits');
   need(!easyPin(pin), 'That PIN is too easy to guess. Choose another');
   need(login, 'Enter an email address or a 10-digit mobile number to sign in to the dashboard');
+  // Address and tax details are optional here. Only what is filled in is saved; the rest stays in Settings.
+  const gstin = String(b.gstin || '').replace(/\s/g, '').toUpperCase(), fssai = String(b.fssai || '').replace(/\s/g, '');
+  const rate = String(b.tax_rate ?? '').trim();
+  need(!gstin || /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin), "That GSTIN doesn't look right (15 characters, e.g. 29ABCDE1234F1Z5)");
+  need(!fssai || /^\d{14}$/.test(fssai), 'The FSSAI licence number has 14 digits');
+  if (rate) gstRateOrNull(rate);
+  const details = { bakery_name: bakery, address: cleanText(b.address, 200), phone: cleanText(b.phone, 20), gstin, state_code: gstin.slice(0, 2), fssai,
+    tax_rate: rate, prices_include_tax: b.prices_include_tax === true ? '1' : '' };
   return tx(() => {
     const id = Number(db.prepare("INSERT INTO users (name, roles) VALUES (?, 'admin')").run(name).lastInsertRowid);
     setPin(id, pin);
     setPasswordOr400(id, b.password);
     db.prepare('UPDATE users SET login = ? WHERE id = ?').run(login, id);
-    db.prepare("INSERT INTO settings (key, value) VALUES ('bakery_name', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(bakery);
+    const save = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    for (const [k, v] of Object.entries(details)) if (v) save.run(k, v);
     db.prepare('INSERT INTO staff_audit (user_id, by, what) VALUES (?, ?, ?)').run(id, name, 'First owner set up');
     return { ok: true };
   });
@@ -752,6 +768,7 @@ app.post('/api/auth/account/2fa/enable', h(req => {
   return { ok: true };
 }));
 app.post('/api/auth/account/2fa/disable', h(req => {
+  need(!hubGuard.on, 'One-time codes stay on for everyone on the BakeWise cloud');
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
   need(u.password_hash && checkPin(String(req.body.password ?? ''), u.password_hash), 'Your password is wrong');
   db.prepare('UPDATE users SET totp_on = 0, totp_secret = NULL, totp_last = NULL WHERE id = ?').run(u.id);
@@ -1273,11 +1290,11 @@ app.put('/api/staff/:id', h(req => {
 // The manager PIN hash never leaves the server.
 const publicSettings = () => {
   const { manager_pin_hash, pin_secret, smtp_pass, razorpay_key_secret, razorpay_webhook_secret, whatsapp_token, ...rest } = getSettings();
-  return { ...rest, modules: modules.view(), role_modules: ROLE_MODULES, smtp_pass_set: !!smtp_pass, razorpay_secret_set: !!razorpay_key_secret, razorpay_webhook_set: !!razorpay_webhook_secret, whatsapp_token_set: !!whatsapp_token };
+  return { ...rest, cloud_server: hubGuard.on, hub_server: process.env.SYNC_ROLE === 'hub', modules: modules.view(), role_modules: ROLE_MODULES, smtp_pass_set: !!smtp_pass, razorpay_secret_set: !!razorpay_key_secret, razorpay_webhook_set: !!razorpay_webhook_secret, whatsapp_token_set: !!whatsapp_token };
 };
 app.get('/api/settings', h(() => publicSettings()));
 app.put('/api/settings', h(req => {
-  const { manager_pin, current_pin, manager_pin_hash, pin_secret, taken_by, smtp_pass_set, razorpay_secret_set, razorpay_webhook_set, whatsapp_token_set, wa_reminder_last, modules: _m, role_modules: _r, ...rest } = req.body || {};
+  const { manager_pin, current_pin, manager_pin_hash, pin_secret, taken_by, smtp_pass_set, razorpay_secret_set, razorpay_webhook_set, whatsapp_token_set, wa_reminder_last, modules: _m, role_modules: _r, cloud_server: _c, hub_server: _h, ...rest } = req.body || {};
   // Secrets are write-only: an empty box keeps the saved value.
   for (const k of ['smtp_pass', 'razorpay_key_secret', 'razorpay_webhook_secret', 'whatsapp_token']) if (rest[k] === '' || rest[k] == null) delete rest[k];
   if (rest.razorpay_key_id != null) rest.razorpay_key_id = String(rest.razorpay_key_id).trim();
@@ -8770,10 +8787,10 @@ app.get('/api/sync/status', h(async req => {
   const date = isDate(req.query.date) ? req.query.date : today();
   const bakeries = (await hubStore.bakeries()).map(b => ({ ...b, code: bakeryCode(b.id), minutes_ago: minutesSince(b.last_batch_at) }));
   const chosen = bakeries.find(b => b.id === Number(req.query.bakery)) || bakeries[0];
-  if (!chosen) return { role: 'hub', store: hubStore.kind, date, bakeries, bakery: null, modules: MODULES, packages: PACKAGES, sites: [], figures: [] };
+  if (!chosen) return { role: 'hub', store: hubStore.kind, date, bakeries, bakery: null, modules: MODULES, packages: PACKAGES, backup: hubBackupState(), sites: [], figures: [] };
   const view = await hubStore.forBakery(chosen.id);
   const [sites, figures, logins, whatsapp] = [await view.sites(), await view.figures(date), await hubAccounts.logins(chosen.id), await view.whatsapp(date.slice(0, 7))];
-  return { role: 'hub', store: hubStore.kind, date, bakeries, bakery: view.bakery, modules: MODULES, packages: PACKAGES, sites: sites.map(x => ({ ...x, minutes_ago: minutesSince(x.last_batch_at) })), figures, logins, whatsapp };
+  return { role: 'hub', store: hubStore.kind, date, bakeries, bakery: view.bakery, modules: MODULES, packages: PACKAGES, backup: hubBackupState(), sites: sites.map(x => ({ ...x, minutes_ago: minutesSince(x.last_batch_at) })), figures, logins, whatsapp };
 }));
 app.post('/api/sync/enrol', h(async req => {
   need(!HUB, 'This computer is the BakeWise cloud. Sites are added in the list below.');
@@ -8784,6 +8801,11 @@ app.post('/api/sync/send', h(async () => {
   const r = await siteSync.sendNow();
   return { ...siteSync.status(), result: r };
 }));
+// The latest nightly backup and anything wrong with it, for the operator.
+function hubBackupState() {
+  const server = listBackups()[0]?.created || null, cloud = hubStore.kind === 'pg' ? listCloudBackups(backupsDir)[0]?.created || null : server;
+  return { at: server && cloud ? [server, cloud].sort()[0] : null, error: [backupStatus.last_error, backupStatus.extra_error, cloudBackup.last_error].filter(Boolean).join(' · ') || null };
+}
 // The site key is shown once, here, to be typed into the site's own enrolment form. Only its hash is kept.
 app.post('/api/hub/sites', h(req => {
   need(HUB, 'Sites are added on the cloud copy');
@@ -8906,6 +8928,11 @@ const billing = fn => h(async req => { need(HUB, 'Invoicing is on the BakeWise c
 const invoiceOpts = b => ({ date: b.date, setup: b.setup || 'none',
   subscription: b.subscription ? { from: b.subscription.from, outlets: Number(b.subscription.outlets) } : null,
   whatsapp: b.whatsapp ? { from: b.whatsapp.from, to: b.whatsapp.to } : null });
+// R128: BakeWise's own performance. Admin only, because it holds what every bakery pays.
+app.get('/api/hub/company', billing(req => {
+  if (!can(req.user, 'admin')) throw new HttpError(403, 'Only the cloud operator can see this');
+  return companyView(hubDb, hubStore, today());
+}));
 app.get('/api/hub/billing/settings', billing(async () => ({ settings: await hubBilling.settings(), states: STATES })));
 app.post('/api/hub/billing/settings', billing(req => hubBilling.saveSettings(req.body, req.user.name)));
 app.get('/api/hub/bakeries/:id/billing', billing(async req => ({ profile: await hubBilling.profile(req.params.id), suggest: await hubBilling.suggest(req.params.id), invoices: await hubBilling.list(req.params.id), states: STATES })));
@@ -8933,13 +8960,21 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 export function startServer() {
   return app.listen(PORT, HOST, () => runContext({}, () => {
   console.log(`BakeWise POS running at http://localhost:${PORT}`);
-  if (!HUB) siteSync.start();
+  backupIfDue(db, getSettings());
+  setInterval(() => runContext({},() => backupIfDue(db, getSettings())), 60 * 1000);
+  // The cloud is not a till: no standing orders, report emails or reminders of its own (R127).
+  if (HUB) {
+    if (hubDb.kind !== 'pg') return;
+    const nightly = () => backupCloudIfDue(hubDb, [backupsDir, process.env.BACKUP_DIR].filter(Boolean), getSettings());
+    nightly();
+    setInterval(() => runContext({}, nightly), 60 * 1000);
+    return;
+  }
+  siteSync.start();
   autoGenerate();
   setInterval(() => runContext({},autoGenerate), 30 * 60 * 1000);
   runDueReports();
   setInterval(() => runContext({},runDueReports), 60 * 1000);
-  backupIfDue(db, getSettings());
-  setInterval(() => runContext({},() => backupIfDue(db, getSettings())), 60 * 1000);
   setInterval(() => runContext({},() => { try { waReminders(); } catch (e) { console.error(`[whatsapp] reminders: ${e.message}`); } waFlush(); }), 60 * 1000);
 }));
 }

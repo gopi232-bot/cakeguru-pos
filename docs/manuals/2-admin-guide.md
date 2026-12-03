@@ -64,7 +64,8 @@ A new installation starts **blank**: no bakery name, menu, customers, staff or d
 
 1. On the **server computer itself**, open `http://localhost:3000`. The screen says **Set up your bakery**.
 2. Enter the bakery's name, your name, your email or 10-digit mobile number, a dashboard password of 8 or more characters, and your own PIN of 4 to 8 digits. A PIN that is one digit repeated, or digits in a row, is refused.
-3. Press **Set up**, then sign in. This screen works only once, while there is nobody on the staff. Another device sees only a message to use the server computer.
+3. If you like, open **Address and tax details (optional)** and enter the address, phone, GSTIN, FSSAI number, default GST rate and whether prices include GST. Anything left blank can be added later under **Settings**. The GST state code is taken from the GSTIN.
+4. Press **Set up**, then sign in. This screen works only once, while there is nobody on the staff. Another device sees only a message to use the server computer.
 
 On a server with no screen (a cloud server), run this on the server instead:
 
@@ -72,7 +73,7 @@ On a server with no screen (a cloud server), run this on the server instead:
 npm run first-owner -- "<your name>" <email or mobile> <temporary password>
 ```
 
-You choose your own password at the first dashboard sign-in. Then set your PIN under **Staff**, and enter the bakery's name under **Settings**.
+You choose your own password at the first dashboard sign-in. Then set your PIN under **Staff**, and enter the bakery's name, address and tax details under **Settings**.
 
 What a new installation already has: one outlet called **Main shop**, an empty wholesale price list, a **Local market** supplier for market buying, and ordinary starting settings (for example 5% GST, pickup times, expense headings and waste reasons). Check them and change what doesn't fit.
 

@@ -363,6 +363,39 @@ test('R120 invoices: price list, GST by state, one number series, nothing billed
 });
 
 // ---------- R121 on PostgreSQL, the database itself keeps bakeries apart ----------
+test('R128 the Company screen shows BakeWise its own business, and no bakery\'s sales', async () => {
+  const op = await as(OWNER);
+  assert.equal((await (await as(KAVYA)).call('GET', '/api/hub/company')).status, 403);
+  const { companyView } = await import('../server/hub-company.js');
+  const invoices = await hubDb.all("SELECT * FROM hub_invoices WHERE status != 'cancelled'");
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 0.005, `${a} is not ${b}`);
+  const sum = (rows, k) => rows.reduce((t, r) => t + r[k], 0);
+  const d = await companyView(hubDb, hubStore, '2026-12-10');
+  const fy = invoices.filter(i => i.invoice_date >= '2026-04-01' && i.invoice_date <= '2026-12-10');
+  near(d.totals.billed_fy, sum(fy, 'total'));
+  near(d.totals.billed_fy_net, sum(fy, 'taxable'));
+  near(d.totals.received_fy, sum(invoices.filter(i => i.status === 'paid'), 'total'));
+  near(d.totals.owed, sum(invoices.filter(i => i.status === 'issued'), 'total'));
+  assert.equal(d.totals.overdue, 0, 'due dates: 15 days');
+  assert.equal(d.months.length, 12);
+  assert.equal(d.months.at(-1).month, '2026-12');
+  const a = d.bakeries.find(b => b.name === 'Bakery A'), b = d.bakeries.find(x => x.name === 'Bakery B');
+  assert.deepEqual([a.state, a.paid_outlets, a.yearly, a.ends], ['Subscribed', 2, 20000, '2027-11-30']);
+  assert.deepEqual([b.state, b.paid_outlets, b.yearly], ['Subscribed', 2, 20000], 'the cancelled invoice does not count');
+  assert.equal(d.totals.yearly, 40000);
+  // Later: the unpaid invoice is overdue, then the renewal is near, then over.
+  const jan = await companyView(hubDb, hubStore, '2027-01-10');
+  near(jan.totals.overdue, b.owed);
+  assert.ok(jan.attention.some(x => x.bakery === b.id && x.level === 'bad' && /overdue/.test(x.what)));
+  assert.ok((await companyView(hubDb, hubStore, '2027-10-15')).attention.some(x => x.bakery === a.id && /Subscription ends on 2027-11-30/.test(x.what)));
+  const after = await companyView(hubDb, hubStore, '2027-12-01');
+  assert.equal(after.bakeries.find(x => x.id === a.id).state, 'Subscription ended');
+  assert.equal(after.totals.yearly, 0);
+  // Bakeries' bills, customers and money are not in it.
+  const text = JSON.stringify(await op.ok('GET', '/api/hub/company'));
+  for (const word of ['"bills"', '"sales"', '"taken"', 'customer', 'INV-']) assert.ok(!text.includes(word), word);
+});
+
 test('R121 on PostgreSQL, the restricted role sees only the bakery it is working for', { skip: !PG && 'runs only with HUB_DATABASE_URL (npm run test:cloud)' }, async () => {
   assert.equal(hubStore.kind, 'pg');
   const op = await as(OWNER);

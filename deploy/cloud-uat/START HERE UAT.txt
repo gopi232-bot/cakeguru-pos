@@ -1,0 +1,67 @@
+BakeWise cloud UAT (staff testing)
+
+Made-up bakeries and made-up people only. The free Supabase plan keeps no backups
+and pauses when unused for a week.
+Never put a password, key or database address in chat, email or a photo.
+
+WHAT YOU NEED
+- An Ubuntu 24.04 server on the internet (docs/CLOUD-TRIAL.md, Part 1, shows Oracle).
+  The server's cost, if any, is approved by the BakeWise owner first.
+- A domain, with two A records to the server: uat-admin and uat-app.
+- Ports 80 and 443 open on the server.
+- Supabase sign-in, with access to the project "bakewise-cloud".
+
+A. SUPABASE (the owner, about 10 minutes)
+1. Open the project bakewise-cloud. If it is paused, press Restore.
+2. Database settings: reset the database password. Choose a long one made of letters
+   and numbers, and keep it in a password manager.
+3. Database settings, SSL configuration: download the certificate.
+4. Press Connect and copy the "Session pooler" address (port 5432).
+   Do not use the Transaction pooler (port 6543).
+   BakeWise makes its own tables, in a part called bakewise_uat. Make none by hand.
+
+B. SERVER (staff)
+5. Install Docker (docs/CLOUD-TRIAL.md, Part 1).
+6. Copy this ZIP to the server and extract it in /opt, so that
+   /opt/bakewise-uat/Dockerfile exists.
+7. Copy the Supabase certificate into /opt/bakewise-uat/deploy/cloud/certs
+8. cd /opt/bakewise-uat
+   sudo bash deploy/cloud-uat/setup-uat.sh
+   Type the two web addresses and paste the database address, with the password.
+9. sudo bash deploy/cloud-uat/operator.sh "<name>" <email>
+   A temporary password is shown once.
+10. Open https://uat-admin.<domain>. Sign in, choose your own password, turn on
+    one-time codes. Add a second operator under Staff.
+
+C. A TEST SHOP (staff)
+11. Install BakeWise-Setup.zip on a spare Windows computer. Use a made-up bakery.
+12. Admin site, Sites screen: add the bakery, choose its package, Add site.
+13. Shop: Dashboard > Outlets & staff > Sites & cloud copy > Link this computer as a
+    site. Cloud copy address: https://uat-app.<domain>
+
+UAT TESTS (write Pass or Fail, date, name)
+ 1  Operator cannot do anything until own password and one-time codes are set
+ 2  The admin screens do not open on the uat-app address; /dashboard there says
+    "Not available"
+ 3  Add two bakeries with different packages
+ 4  Link a shop to bakery 1. Make a bill. It shows at /cloud in about a minute
+ 5  Head-office total for the day matches the shop's Z report
+ 6  Pull out the shop's internet, make 5 bills, plug in. All 5 arrive once
+ 7  Bakery 2's owner login cannot see anything of bakery 1
+ 8  Switch a module off in bakery 1's plan. The shop refuses new work in it; billing
+    continues; old records can still be read
+ 9  Owner uses a setup code; the same code is refused a second time
+10  Five wrong passwords make that login wait
+11  Enter made-up billing details, preview and issue an invoice, print it, mark paid
+12  Issue to a bakery in another state: IGST, not CGST + SGST
+13  Export bakery 1 to a file, then Restore from it. Figures are the same again
+14  Restart the server. Sign-in and figures are still there; the shop catches up
+15  Next morning the admin site shows a backup. Files are in
+    /opt/bakewise-uat-backups
+16  Stop the cloud for 10 minutes. The shop keeps billing, then catches up
+
+STOP AND REPORT AT ONCE: a lost or doubled bill, a shop that stops billing when the
+cloud is down, or one bakery seeing another's data.
+
+TO UPDATE: extract the new ZIP over the folder and run setup-uat.sh again.
+NEVER run "docker compose down -v". The -v deletes data.

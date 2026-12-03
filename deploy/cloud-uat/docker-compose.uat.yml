@@ -1,0 +1,9 @@
+# UAT on top of deploy/cloud/docker-compose.yml: its own containers and volumes, its own Supabase schema, made-up data only.
+name: bakewise-uat
+services:
+  app:
+    environment:
+      HUB_DATABASE_URL: ${HUB_DATABASE_URL:?Set HUB_DATABASE_URL}
+      HUB_DATABASE_CA: ${HUB_DATABASE_CA:?Set HUB_DATABASE_CA}
+      HUB_DATABASE_SCHEMA: bakewise_uat
+      HUB_DATABASE_POOL: "4"

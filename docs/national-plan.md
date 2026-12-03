@@ -135,6 +135,7 @@ Each step ends with the owner deciding whether to go on to the next.
 
 7. **Running BakeWise. Decided 30 Nov 2026:**
    - **Cloud database:** Supabase (R112). On 30 Nov 2026, with the owner's yes, a free-plan project `bakewise-cloud` was created in Mumbai (ap-south-1, ₹0 a month), empty, for building and testing the PostgreSQL store. On 1 Dec 2026 the cloud's code was made to run on it (R121): set `HUB_DATABASE_URL` on the cloud server. The free plan pauses after a week without use and has no automatic backups, so no real sales data goes there; move to the Pro plan (about $25 a month) before Cake Guru's outlets go live on it. The old paused project `cake-guru` (Seoul) is not used. Supabase holds the database only: the BakeWise cloud program also needs a small server, still to choose and cost. The PostgreSQL store was built on 1 Dec 2026 (R121; `server/hub-db.js`, `server/sync-hub-postgres.sql`).
+   - **First client set-up (owner, 2 Dec 2026):** Cake Guru starts clean, on a separate shop computer. Its existing BakeWise data is kept and not deleted, and is not carried over.
    - **First on the cloud:** Cake Guru's own outlets, before any other bakery.
    - **Operators:** the owner and one staff member, each with their own login, never shared.
    - **Support:** the owner's staff answer bakeries' calls.
