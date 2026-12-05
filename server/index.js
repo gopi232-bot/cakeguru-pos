@@ -1,16 +1,16 @@
 import express from 'express';
 import { contextMiddleware,requestContext,runContext } from './platform/context.js';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 import nodemailer from 'nodemailer';
 import QRCode from 'qrcode';
-import { backupFile, backupIfDue, backupNow, listBackups, status as backupStatus } from './backup.js';
+import { backupFile, backupIfDue, backupNow, drills, hooks as backupHooks, lastDrill, listBackups, restoreDrill, status as backupStatus } from './backup.js';
 import { checkPin, createDeviceCode, db, getSettings, hashPin, normLogin, pinKey, setPassword, sha256, tx, uploadsDir } from './db.js';
-import { backupsDir } from './paths.js';
+import { backupsDir, dataDir } from './paths.js';
 import { registerFinanceWorkspace } from './finance-workspace.js';
 import { proxyTrust } from './platform/proxy.js';
 import { bakeryCode, createModules, MODULES, PACKAGES, packageLabel, packageOf, ROLE_MODULES } from './modules.js';
@@ -24,9 +24,15 @@ import { createHubLists } from './hub-lists.js';
 import { createHubGuard } from './hub-guard.js';
 import { backupCloudIfDue, cloudBackup, listCloudBackups } from './hub-backup.js';
 import { createHubBilling, invoiceHtml, STATES } from './hub-billing.js';
+import { errorsSince, log, pruneLogs, useContext } from './log.js';
+import { createHubHealth, telegramSender } from './hub-health.js';
+import { createLockouts } from './lockouts.js';
 
 export const app = express();
 app.use(contextMiddleware);
+// R130: every log line carries the request ID, the signed-in person and the route.
+useContext(() => { const c = requestContext(); return { requestId: c.requestId, user: c.user, route: c.route }; });
+app.use((req, res, next) => { requestContext().route = `${req.method} ${req.path}`; next(); });
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -106,7 +112,7 @@ const need = (cond, msg) => { if (!cond) throw new HttpError(400, msg); };
 // Wraps handlers (plain or async) so thrown errors become JSON responses.
 const h = fn => (req, res) => {
   const fail = err => {
-    if (!(err instanceof HttpError)) console.error(err);
+    if (!(err instanceof HttpError) || err.status >= 500) log.error('server', err);
     if (!res.headersSent) res.status(err.status || 500).json({ error: err.message || 'Server error', ...(err.extra || {}) });
   };
   const send = out => { if (out !== undefined && !res.headersSent) res.json(out); };
@@ -277,23 +283,20 @@ function findUserByPin(pin) {
 
 // Five wrong PINs from one device locks PIN entry for a minute; 30 wrong PINs across all devices
 // in 15 minutes locks PIN entry everywhere for 15 minutes (someone is guessing).
-const pinFails = new Map();
-const globalFails = { times: [], until: 0 };
+// R133: the counts live in the database, so a restart does not clear them.
+export const lockouts = createLockouts(db);
+setInterval(() => lockouts.sweep(), 600_000).unref();
 function pinGuard(req) {
-  if (globalFails.until > Date.now()) throw new HttpError(429, `PIN sign-in is paused after many wrong PINs — try again in ${Math.ceil((globalFails.until - Date.now()) / 60000)} min`);
-  const f = pinFails.get(req.ip);
-  if (f?.until > Date.now()) throw new HttpError(429, `Too many wrong PINs — try again in ${Math.ceil((f.until - Date.now()) / 1000)}s`);
+  const all = lockouts.waitMs('pin-all', '*');
+  if (all) throw new HttpError(429, `PIN sign-in is paused after many wrong PINs — try again in ${Math.ceil(all / 60000)} min`);
+  const mine = lockouts.waitMs('pin-ip', req.ip);
+  if (mine) throw new HttpError(429, `Too many wrong PINs — try again in ${Math.ceil(mine / 1000)}s`);
 }
 function pinResult(req, ok) {
-  if (ok) return pinFails.delete(req.ip);
-  const f = pinFails.get(req.ip) || { n: 0, until: 0 };
-  if (++f.n >= 5) { f.until = Date.now() + 60_000; f.n = 0; }
-  pinFails.set(req.ip, f);
-  const now = Date.now();
-  globalFails.times = globalFails.times.filter(t => now - t < 15 * 60_000).concat(now);
-  if (globalFails.times.length >= 30) {
-    globalFails.until = now + 15 * 60_000; globalFails.times = [];
-    console.warn(`[security] 30 wrong PINs in 15 minutes (last from ${req.ip}) — PIN sign-in paused for 15 minutes`);
+  if (ok) return lockouts.clear('pin-ip', req.ip);
+  lockouts.fail('pin-ip', req.ip, { max: 5, windowMs: 15 * 60_000, lockMs: 60_000 });
+  if (lockouts.fail('pin-all', '*', { max: 30, windowMs: 15 * 60_000, lockMs: 15 * 60_000 })) {
+    log.warn('security', `30 wrong PINs in 15 minutes (last from ${req.ip}) — PIN sign-in paused for 15 minutes`);
   }
 }
 
@@ -487,6 +490,7 @@ app.use('/api', (req, res, next) => {
   if (!u) return res.status(401).json({ error: 'Please sign in', code: 'AUTH' });
   if (appName === 'dash' && !canDash(u)) return res.status(401).json({ error: `${u.name} uses the POS only`, code: 'AUTH' });
   req.user = u;
+  requestContext().user = u.name;
   requestContext().outletId = activeOutlet(u.session_outlet) || activeOutlet(u.home_outlet) || 1;
   requestContext().counter = appName === 'dash' ? 'Dashboard' : deviceOf(req)?.name || 'Till';
   requestContext().ownShop = !can(u, 'back_view');
@@ -532,7 +536,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS request_keys (
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_request_keys_at ON request_keys(created_at);`);
-const ONCE = /^\/(orders|cake-orders|orders\/\d+\/(payments|fulfill|refund-out|return|waive)|cake-orders\/\d+\/settle|estimates\/\d+\/convert|due-bills\/\d+\/settle|wholesale\/\d+\/payments|payment-requests\/\d+\/paid|expenses|drawer\/(move|close)|gift-cards|customers\/\d+\/wallet)$/;
+const ONCE = /^\/(orders|cake-orders|orders\/\d+\/(payments|fulfill|refund-out|return|waive)|cake-orders\/\d+\/settle|estimates\/\d+\/convert|due-bills\/\d+\/settle|wholesale\/\d+\/payments|payment-requests\/\d+\/paid|expenses|drawer\/(move|close)|day\/eod\/(prepare|approve)|gift-cards|customers\/\d+\/wallet)$/;
 app.use('/api', (req, res, next) => {
   const raw = req.get('idempotency-key');
   if (!raw || req.method !== 'POST' || !ONCE.test(req.path)) return next();
@@ -696,11 +700,8 @@ function totpStep(secret, code, lastStep) {
   return null;
 }
 // Five wrong passwords or codes for one sign-in name pause it for 15 minutes.
-const loginFails = new Map();
 function loginFailed(login) {
-  const f = loginFails.get(login) || { n: 0, until: 0 };
-  if (++f.n >= 5) { f.until = Date.now() + 15 * 60_000; f.n = 0; console.warn(`[security] dashboard sign-in for ${login} paused after 5 failures`); }
-  loginFails.set(login, f);
+  if (lockouts.fail('dash-login', login, { max: 5, windowMs: 60 * 60_000, lockMs: 15 * 60_000 })) log.warn('security', `dashboard sign-in for ${login} paused after 5 failures`);
 }
 const endDashSessions = (userId, keepToken = null) => db.prepare("DELETE FROM sessions WHERE user_id = ? AND app = 'dash' AND token IS NOT ?").run(userId, keepToken);
 function setPasswordOr400(userId, password) {
@@ -711,8 +712,8 @@ app.post('/api/auth/dash/login', h((req, res) => {
   rateLimit(req, 'dash-login', 30, 600_000);
   const login = normLogin(req.body?.login);
   if (!login) throw new HttpError(400, 'Enter your email address or 10-digit mobile number');
-  const f = loginFails.get(login);
-  if (f?.until > Date.now()) throw new HttpError(429, `Too many wrong tries — try again in ${Math.ceil((f.until - Date.now()) / 60000)} min`);
+  const wait = lockouts.waitMs('dash-login', login);
+  if (wait) throw new HttpError(429, `Too many wrong tries — try again in ${Math.ceil(wait / 60000)} min`);
   const u = db.prepare('SELECT * FROM users WHERE login = ? AND active = 1').get(login);
   // Hash even when nobody matches, so the answer takes as long either way.
   const ok = checkPin(String(req.body.password ?? ''), u?.password_hash || 'a0a0a0a0a0a0a0a0:' + '0'.repeat(64)) && !!u?.password_hash;
@@ -724,7 +725,7 @@ app.post('/api/auth/dash/login', h((req, res) => {
     if (step == null) { loginFailed(login); throw new HttpError(401, 'That code is wrong or has expired', { code: 'OTP' }); }
     db.prepare('UPDATE users SET totp_last = ? WHERE id = ?').run(step, u.id);
   }
-  loginFails.delete(login);
+  lockouts.clear('dash-login', login);
   const token = randomBytes(24).toString('base64url');
   requestContext().outletId = activeOutlet(u.home_outlet) || 1;
   db.prepare("INSERT INTO sessions (token, user_id, outlet_id, app) VALUES (?, ?, ?, 'dash')").run(token, u.id, requestContext().outletId);
@@ -4894,7 +4895,7 @@ function notify(orderId, event, extra = {}) {
     const r = db.prepare('INSERT OR IGNORE INTO whatsapp_messages (order_id, customer_id, event, ref, to_number, template, params) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(o.id, c.id, event, extra.ref || '', to, WA_TEMPLATES[event], JSON.stringify(params));
     if (r.changes) setImmediate(waFlush);
-  } catch (e) { console.error(`[whatsapp] could not queue ${event} for order ${orderId}: ${e.message}`); }
+  } catch (e) { log.error('whatsapp', `could not queue ${event} for order ${orderId}: ${e.message}`); }
 }
 const waQueued = (orderId, event, ref) => !!db.prepare('SELECT 1 FROM whatsapp_messages WHERE order_id = ? AND event = ? AND ref = ?').get(orderId, event, ref);
 async function waPost(to, template) {
@@ -4920,7 +4921,7 @@ async function waFlush() {
         db.prepare("UPDATE whatsapp_messages SET status = 'sent', wamid = ?, error = NULL, attempts = attempts + 1, sent_at = datetime('now','localtime') WHERE id = ?").run(wamid, m.id);
       } catch (e) {
         db.prepare("UPDATE whatsapp_messages SET status = 'failed', error = ?, attempts = attempts + 1 WHERE id = ?").run(String(e.message).slice(0, 300), m.id);
-        console.error(`[whatsapp] message ${m.id} (${m.event}) failed: ${e.message}`);
+        log.error('whatsapp', `message ${m.id} (${m.event}) failed: ${e.message}`);
       }
     }
   } finally { waBusy = false; }
@@ -4971,7 +4972,7 @@ async function rzpReconcile(pr) {
       const pid = link.payments?.[0]?.payment_id || null;
       markRequestPaid(pr.id, { method: 'online', note: `Razorpay ${pid || link.id}`, gatewayPaymentId: pid });
     }
-  } catch (e) { console.error(`[razorpay] status check for request ${pr.id} failed: ${e.message}`); }
+  } catch (e) { log.error('razorpay', `status check for request ${pr.id} failed: ${e.message}`); }
 }
 
 app.get('/pay/:token/go', async (req, res) => {
@@ -5001,7 +5002,7 @@ app.get('/pay/:token/go', async (req, res) => {
     db.prepare('UPDATE payment_requests SET gateway_link_id = ?, gateway_url = ? WHERE id = ?').run(link.id, link.short_url, pr.id);
     res.redirect(303, link.short_url);
   } catch (e) {
-    console.error(`[razorpay] could not start payment: ${e.message}`);
+    log.error('razorpay', `could not start payment: ${e.message}`);
     back('gateway');
   }
 });
@@ -5016,9 +5017,9 @@ app.get('/pay/:token/done', (req, res) => {
         `${q.razorpay_payment_link_id}|${q.razorpay_payment_link_reference_id}|${q.razorpay_payment_link_status}|${q.razorpay_payment_id}`);
       if (sameHex(String(q.razorpay_signature || ''), expected)) {
         markRequestPaid(pr.id, { method: 'online', note: `Razorpay ${q.razorpay_payment_id}`, gatewayPaymentId: String(q.razorpay_payment_id) });
-      } else console.warn(`[razorpay] bad callback signature for request ${pr.id}`);
+      } else log.warn('razorpay', `bad callback signature for request ${pr.id}`);
     }
-  } catch (e) { console.error(`[razorpay] callback: ${e.message}`); }
+  } catch (e) { log.error('razorpay', `callback: ${e.message}`); }
   res.redirect(303, `/pay/${encodeURIComponent(req.params.token)}`);
 });
 
@@ -5033,7 +5034,7 @@ app.post('/razorpay/webhook', (req, res) => {
       const pr = linkId && db.prepare('SELECT * FROM payment_requests WHERE gateway_link_id = ?').get(linkId);
       if (pr) markRequestPaid(pr.id, { method: 'online', note: `Razorpay ${pid || linkId}`, gatewayPaymentId: pid });
     }
-  } catch (e) { console.error(`[razorpay] webhook: ${e.message}`); }
+  } catch (e) { log.error('razorpay', `webhook: ${e.message}`); }
   res.json({ ok: true });
 });
 
@@ -5334,7 +5335,7 @@ function autoGenerate() {
   if (s.wholesale_auto_generate !== '1' || !modules.on('wholesale')) return;
   const lead = Math.max(0, Math.min(14, Number(s.wholesale_lead_days) || 0));
   for (let i = 0; i <= lead; i++) {
-    try { generateStanding(addDaysStr(today(), i)); } catch (err) { console.error('Standing order generation failed:', err.message); }
+    try { generateStanding(addDaysStr(today(), i)); } catch (err) { log.error('standing-orders', `generation failed: ${err.message}`); }
   }
 }
 
@@ -5549,16 +5550,9 @@ app.get('/api/layer-report', h(req => {
 
 // ---------- Public endpoints: rate limiting ----------
 // Simple per-IP sliding window; the shop and portal are open to the internet.
-const hits = new Map();
 function rateLimit(req, bucket, max, windowMs) {
-  const key = `${bucket}|${req.ip}`;
-  const now = Date.now();
-  const list = (hits.get(key) || []).filter(t => now - t < windowMs);
-  if (list.length >= max) throw new HttpError(429, 'Too many requests — please wait a little and try again');
-  list.push(now);
-  hits.set(key, list);
+  if (!lockouts.hit(`rate:${bucket}`, req.ip, { max, windowMs })) throw new HttpError(429, 'Too many requests — please wait a little and try again');
 }
-setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (!v.some(t => now - t < 3_600_000)) hits.delete(k); }, 600_000).unref();
 
 const cleanText = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
 const phoneDigits = v => String(v || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
@@ -8398,7 +8392,7 @@ async function runDueReports() {
   schedulerBusy = true;
   try {
     for (const r of db.prepare('SELECT id FROM saved_reports WHERE schedule IS NOT NULL AND next_run IS NOT NULL AND next_run <= ?').all(nowLocal())) {
-      try { await runSaved(r.id); } catch (err) { console.error('Scheduled report failed:', err.message); }
+      try { await runSaved(r.id); } catch (err) { log.error('reports', `scheduled report failed: ${err.message}`); }
     }
   } finally { schedulerBusy = false; }
 }
@@ -8760,10 +8754,14 @@ function eodReport(date) {
 // ---------- Backups (admin) ----------
 app.get('/api/backups', h(() => {
   const s = getSettings();
+  const site = HUB ? null : siteSync.status();
   return { backups: listBackups(), dir: backupsDir, extra_dir: process.env.BACKUP_DIR || s.backup_dir || '',
-    extra_dir_from_env: !!process.env.BACKUP_DIR, ...backupStatus };
+    extra_dir_from_env: !!process.env.BACKUP_DIR, ...backupStatus, drills: drills(db, 6),   // R135
+    offsite: site?.enrolled ? { on: true, at: site.offsite_at, name: site.offsite_name, error: site.offsite_error } : { on: false } };   // R134
 }));
 app.post('/api/backups', h(() => backupNow(db, getSettings(), 'manual')));
+// R135: try putting the newest backup back, on a copy, and log the result.
+app.post('/api/backups/drill', h(req => restoreDrill(db, { by: req.user.name })));
 app.get('/api/backups/:name', (req, res) => {
   const file = backupFile(req.params.name);
   if (!file) return res.status(404).json({ error: 'No such backup' });
@@ -8778,8 +8776,22 @@ const APP_VERSION = (() => { try { return JSON.parse(readFileSync(join(root, 'pa
 // The cloud's own data: the server's SQLite file, or hosted PostgreSQL when HUB_DATABASE_URL is set (R121).
 export const hubDb = HUB ? await openHubDb(db) : null;
 export const hubStore = HUB ? createHubStore(hubDb) : null;
-if (hubStore) registerHubRoutes(app, hubStore);
-export const siteSync = createSiteSync(db, { appVersion: APP_VERSION });
+// R131, R132, R134: the cloud keeps each site's latest report and its backups, and sends alerts by Telegram.
+export const hubHealth = HUB ? createHubHealth(hubDb, { dir: join(dataDir, 'site-backups'), send: telegramSender() }) : null;
+if (hubStore) registerHubRoutes(app, hubStore, hubHealth);
+// R131: what this site reports every minute. Counts and times only.
+const localMs = t => (t ? Date.parse(String(t).replace(' ', 'T')) || null : null);
+function siteHealth() {
+  const lastBill = db.prepare('SELECT created_at FROM orders ORDER BY id DESC LIMIT 1').get()?.created_at;
+  const backup = listBackups()[0], drill = lastDrill(db, true);
+  let disk = null;
+  try { const f = statfsSync(dataDir); disk = f.blocks ? Math.round((1 - f.bavail / f.blocks) * 1000) / 10 : null; } catch { /* not every system says */ }
+  return { last_bill_ms: localMs(lastBill), last_backup_ms: backup ? Date.parse(backup.created) : null, last_drill_ms: localMs(drill?.at),
+    errors_hour: errorsSince(), disk_used_pct: disk, trading: !!db.prepare("SELECT 1 AS x FROM business_days WHERE status != 'closed' LIMIT 1").get() };
+}
+export const siteSync = createSiteSync(db, { appVersion: APP_VERSION, log, health: siteHealth });
+// R134: every nightly and End of Day backup also goes to the BakeWise cloud, once this computer is a site. Nothing to switch on.
+backupHooks.afterBackup = (file, name, kind) => { if (!HUB && kind !== 'manual' && siteSync.site()) siteSync.uploadBackup(file, name); };
 // The sync modules report a refusal as an error with a status; it becomes a normal refusal here, not a logged crash.
 const refusal = e => { throw e?.status ? new HttpError(e.status, e.message, e.extra) : e; };
 // R116: the hub holds every bakery. Its Sites screen is for the cloud's operator; every figure is read for one named bakery.
@@ -8827,17 +8839,14 @@ app.post('/api/hub/bakeries/:id/plan', h(req => {
 // from the signed-in login; any bakery named in the request is ignored. The cloud's operator adds the first login.
 export const hubAccounts = HUB ? createHubAccounts(hubDb) : null;
 const CLOUD_COOKIE = 'bw_cloud';
-const cloudFails = new Map();   // per address: many wrong passwords or codes pause sign-in from there for 15 minutes
+// Per address: many wrong passwords or codes pause sign-in from there for 15 minutes (kept in the database, R133).
 function cloudGuard(req) {
-  const f = cloudFails.get(req.ip);
-  if (f?.until > Date.now()) throw new HttpError(429, `Too many wrong tries from here. Try again in ${Math.ceil((f.until - Date.now()) / 60000)} min.`);
+  const wait = lockouts.waitMs('cloud-ip', req.ip);
+  if (wait) throw new HttpError(429, `Too many wrong tries from here. Try again in ${Math.ceil(wait / 60000)} min.`);
 }
 function cloudResult(req, ok) {
   if (ok) return;
-  const now = Date.now(), f = cloudFails.get(req.ip) || { times: [], until: 0 };
-  f.times = f.times.filter(t => now - t < 15 * 60_000).concat(now);
-  if (f.times.length >= 20) { f.until = now + 15 * 60_000; f.times = []; console.warn(`[security] 20 wrong cloud sign-ins in 15 minutes from ${req.ip}; paused for 15 minutes`); }
-  cloudFails.set(req.ip, f);
+  if (lockouts.fail('cloud-ip', req.ip, { max: 20, windowMs: 15 * 60_000, lockMs: 15 * 60_000 })) { log.warn('security', `20 wrong cloud sign-ins in 15 minutes from ${req.ip}; paused for 15 minutes`); }
 }
 const cloudUser = req => hubAccounts.session(readCookie(req, CLOUD_COOKIE));
 const cloudOnly = fn => h(async (req, res) => {
@@ -8897,7 +8906,7 @@ app.get('/api/hub/bakeries/:id/export', h(async (req, res) => {
   cloudAdmin(req);
   let x;
   try { x = await exportBakery(hubDb, req.params.id, { appVersion: APP_VERSION, by: req.user.name }); } catch (e) { return refusal(e); }
-  console.log(`[hub] ${req.user.name} exported bakery ${x.bakery.id} (${x.bakery.name}): ${x.counts.records} records`);
+  log.info('hub', `${req.user.name} exported bakery ${x.bakery.id} (${x.bakery.name}): ${x.counts.records} records`);
   res.set({ 'Content-Type': 'application/gzip', 'Content-Disposition': `attachment; filename="${x.name}"` }).send(x.bytes);
 }));
 app.post('/api/hub/restore/check', restoreBody, h(async req => {
@@ -8917,7 +8926,7 @@ app.post('/api/hub/restore', restoreBody, h(async req => {
   }
   try {
     const r = await restoreBakery(hubDb, req.body, { confirm: req.get('x-confirm-bakery') ? decodeURIComponent(req.get('x-confirm-bakery')) : '' });
-    console.log(`[hub] ${req.user.name} restored bakery ${r.bakery_id} (${r.bakery}) from the export of ${r.exported_at}`);
+    log.info('hub', `${req.user.name} restored bakery ${r.bakery_id} (${r.bakery}) from the export of ${r.exported_at}`);
     return { ...r, saved_before: saved };
   } catch (e) { return refusal(e); }
 }));
@@ -8937,6 +8946,8 @@ app.get('/api/hub/company', billing(req => {
 // R129: the operator portal's menu counts, tables and one bakery's pages.
 const hubLists = HUB ? createHubLists(hubDb, hubStore) : null;
 const forOperator = req => ({ today: today(), admin: can(req.user, 'admin') });
+// R131: every shop computer the cloud watches, worst first.
+app.get('/api/hub/installations', h(async () => { need(HUB, 'Installations are watched from the BakeWise cloud'); return { sites: await hubHealth.installations(), telegram: !!process.env.TELEGRAM_BOT_TOKEN && !!process.env.TELEGRAM_CHAT_ID }; }));
 app.get('/api/hub/counts', billing(async req => ({ counts: await hubLists.counts(today(), can(req.user, 'admin')), modules: MODULES, packages: PACKAGES, store: hubStore.kind, backup: hubBackupState() })));
 app.get('/api/hub/list/:name', billing(req => hubLists.list(req.params.name, req.query, forOperator(req))));
 app.get('/api/hub/bakeries/:id/summary', billing(req => hubLists.bakery(req.params.id, forOperator(req))));
@@ -8957,7 +8968,7 @@ app.post('/api/hub/bakeries/:id/billing', billing(req => hubBilling.saveProfile(
 app.post('/api/hub/bakeries/:id/invoices/preview', billing(async req => { const { marks, ...d } = await hubBilling.draft(req.params.id, invoiceOpts(req.body)); return d; }));
 app.post('/api/hub/bakeries/:id/invoices', billing(async req => {
   const inv = await hubBilling.issue(req.params.id, invoiceOpts(req.body), req.user.name);
-  console.log(`[hub] ${req.user.name} issued ${inv.invoice_no} to bakery ${inv.bakery_id} for ${inv.total}`);
+  log.info('hub', `${req.user.name} issued ${inv.invoice_no} to bakery ${inv.bakery_id} for ${inv.total}`);
   return inv;
 }));
 app.get('/api/hub/invoices/:id', billing(async req => { const inv = await hubBilling.get(req.params.id); return { ...inv, html: invoiceHtml(inv) }; }));
@@ -8976,11 +8987,14 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
 export function startServer() {
   return app.listen(PORT, HOST, () => runContext({}, () => {
-  console.log(`BakeWise POS running at http://localhost:${PORT}`);
+  log.info('server', `BakeWise POS running at http://localhost:${PORT}`);
+  pruneLogs();
+  setInterval(() => pruneLogs(), 86_400_000).unref();
   backupIfDue(db, getSettings());
   setInterval(() => runContext({},() => backupIfDue(db, getSettings())), 60 * 1000);
   // The cloud is not a till: no standing orders, report emails or reminders of its own (R127).
   if (HUB) {
+    setInterval(() => runContext({}, () => hubHealth.check().catch(e => log.error('alerts', e.message))), 30_000).unref();   // R132
     if (hubDb.kind !== 'pg') return;
     const nightly = () => backupCloudIfDue(hubDb, [backupsDir, process.env.BACKUP_DIR].filter(Boolean), getSettings());
     nightly();
@@ -8992,7 +9006,12 @@ export function startServer() {
   setInterval(() => runContext({},autoGenerate), 30 * 60 * 1000);
   runDueReports();
   setInterval(() => runContext({},runDueReports), 60 * 1000);
-  setInterval(() => runContext({},() => { try { waReminders(); } catch (e) { console.error(`[whatsapp] reminders: ${e.message}`); } waFlush(); }), 60 * 1000);
+  setInterval(() => runContext({},() => { try { waReminders(); } catch (e) { log.error('whatsapp', `reminders: ${e.message}`); } waFlush(); }), 60 * 1000);
 }));
 }
-if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1])startServer();
+if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
+  // A crash is written down before the app stops; the startup task (or start.cmd) starts it again.
+  process.on('uncaughtException', e => { log.error('server', e); process.exit(1); });
+  process.on('unhandledRejection', e => log.error('server', e instanceof Error ? e : String(e)));
+  startServer();
+}

@@ -11,11 +11,7 @@ Each item says what is wrong, why it matters, and which sprint of the plan fixes
 | # | What is wrong | Why it matters | Parameter | Blocks 7 | Fixed in |
 |---|---|---|---|---|---|
 | D1 | `server/index.js` is 8,998 lines and `public/app.js` 7,364. Routes, rules and SQL sit together | Hard to change one feature without risk to another; AI tools cannot read a whole feature at once | Modularity, separation of concerns, coupling, maintainability, context | Yes | Sprints 4 to 6 |
-| D2 | Wrong-PIN and wrong-password counts (`pinFails`, `loginFails` in `server/index.js`) are kept in memory. A restart clears them, and an address is tidied only when it comes back | Someone guessing PINs gets a fresh start after a restart; the maps can grow | Rate limiting (to 8), memory leaks | Yes | Sprint 1 |
-| D3 | Errors go to `console.error` (21 calls in `server/`). The shop package appends everything to one `data/server.log` that is never trimmed | No time, user or request ID on a line; the file grows for ever; nothing checks it never holds a phone number | Logging | Yes | Sprint 1 |
-| D4 | Nothing reports a stopped till, a failed backup or a full disk. Sites report sales only once linked, and none is linked | A problem at a shop is found when staff phone | Observability, monitoring | Yes | Sprint 1 |
-| D5 | The off-site backup copy is optional (`server/backup.js`), and no restore has ever been practised and written down | A dead shop PC could take the only copy with it | Disaster recovery (to 8) | Yes | Sprint 1 |
-| D6 | Only one doubled money request is tested (a part payment). Bill save, cake advance, pickup settlement, refund and day close are not tested twice | The request key may not cover them all | Idempotency | Yes | Sprint 1 |
+| D3 | The shop package's `start.cmd` still appends the app's screen output to one `data/server.log` that is never trimmed. (The app's own log is now structured, masked and kept 30 days, R130.) | The file grows for ever on a shop computer | Logging | No | Any week |
 | D7 | Outside calls (WhatsApp, Razorpay) wait 15 seconds; only WhatsApp retries; there is no circuit breaker; the cloud sender has its own back-off | A slow outside service can keep a till waiting, and failures are handled three different ways | Retries, circuit breakers, graceful degradation | Yes | Sprint 2 |
 | D8 | Reminders, scheduled reports and messages run on timers inside the app (8 timers) with no jobs table | A restart forgets where they were; failures are not listed | Async / background jobs | Yes | Sprint 2 |
 | D9 | One 12 MB JSON limit for every route; photos are stored at full size; import files are not cleaned up on purpose | Memory and disk use are not bounded | Resource management | Yes | Sprint 2 |
@@ -38,13 +34,19 @@ Each item says what is wrong, why it matters, and which sprint of the plan fixes
 | D26 | `HANDOVER.md` section 12 is a long dated log, newest mixed with oldest (the stale test count in section 4 was fixed on 5 Dec 2026) | A new developer reads stale numbers first | Context of the codebase | No | Any week |
 | D27 | `README.md` and `docs/manuals/*` are partly out of date on roles and flows (HANDOVER section 12 says so) | Misleads new staff and developers | Documentation | No | When the owner asks |
 | D28 | Old names stay in internal places: `data/cakeguru.db`, package name `cake-guru-pos`, `cg_` WhatsApp templates, `cg-` service worker versions | Confusing for a second bakery's support; renaming must be add-then-remove so nothing breaks | Backward compatibility | No | Any week, one name at a time |
-| D29 | The demo server once stopped with exit code 4 and no logged reason (HANDOVER section 11) | Unknown cause | Error handling | No | Sprint 1 (logging will catch it) |
+| D29 | The demo server once stopped with exit code 4 and no logged reason (HANDOVER section 11) | Unknown cause | Error handling | No | Watch the new log (R130): a crash is now written down before the app stops |
 | D30 | The 3-year test database leaves out estimates, returns, cancelled and due bills, tables, KOTs, purchases and finance records, and closed days carry no stored summary | Reports on those areas are not timed on 3 years of data yet | Performance | No | Sprint 7 (add before timing those reports) |
 | D31 | The **Cash drawer (Z reports)** report takes about 10 minutes for one outlet's year on the 3-year test database (19 seconds on a small one). It grows with every trading day | An owner or finance person opening a year's drawers waits minutes and may think the till has hung | Performance, query optimisation | Yes | Early: a weekly fix from Sprint 1, before Sprint 7 |
+| D32 | Shop backups sent to the cloud (R134) are kept on the cloud server's own disk. If that disk is lost, the cloud's copies go with it (each shop still has its own) | One failure can lose the off-site copies of every bakery | Disaster recovery | No | Sprint 2 or 3 (a separate storage space, with the owner's approval and cost) |
 
 ## Fixed
 
 | # | What was fixed | Date | Commit |
 |---|---|---|---|
+| D2 | Wrong-PIN and wrong-password counts and request limits are kept in the database and swept every 10 minutes (R133) | 5 Dec 2026 | Sprint 1 commit |
+| D3 (part) | Every `console.error` goes through `server/log.js`: daily file, request ID, user, route, PINs and phone numbers masked, 30 days kept (R130) | 5 Dec 2026 | Sprint 1 commit |
+| D4 | Shop computers report every minute; the cloud sends Telegram alerts and lists Installations (R131, R132). Needs the owner's Telegram bot to send | 5 Dec 2026 | Sprint 1 commit |
+| D5 | Backups go to the BakeWise cloud by themselves once a shop is linked (R134); a restore drill runs monthly and is logged (R135). The live till is not linked yet | 5 Dec 2026 | Sprint 1 commit |
+| D6 | Bill save, cake advance, pickup settlement, refund and day close are each tested twice (`tests/idempotency.test.js`); day close is now covered by the request key | 5 Dec 2026 | Sprint 1 commit |
 | D26 (part) | `HANDOVER.md` section 4 now gives the current test count | 5 Dec 2026 | Sprint 0 commit |
 | — | Cake Guru's one-off finance scripts left the product (the review's technical-debt task, R124) | 1 Dec 2026 | before 8748cb3 |

@@ -4734,6 +4734,14 @@ views.settings = async main => {
   const [s, closures, bk, codes, counters, prods] = await Promise.all([api('/settings'), api('/closures'), api('/backups').catch(() => null), api('/discount-codes?all=1'),
     api('/kitchen-counters'), api('/products?all=1')]);
   const mb = n => `${(n / 1048576).toFixed(1)} MB`;
+  const shortWhen = t => new Date(String(t).replace(' ', 'T')).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  // R134: the copy in the BakeWise cloud is on by itself once this computer is linked to the cloud.
+  const backupWhere = b => (!b.offsite?.on ? '<span class="warn-text">No copy outside this computer yet: link it to the BakeWise cloud (Sites) and every nightly backup goes there by itself.</span>'
+    : b.offsite.error ? `<span class="bad">⚠ ${esc(b.offsite.error)}</span>`
+    : b.offsite.at ? `Copy in the BakeWise cloud: ${esc(shortWhen(b.offsite.at))}` : 'Copy in the BakeWise cloud: after the next nightly backup');
+  // R135: when a backup was last proved to restore.
+  const lastDrillLine = b => { const d = b.drills?.[0]; return !d ? '<span class="warn-text">No restore drill yet. One runs by itself each month, or press Try a restore.</span>'
+    : d.ok ? `Last restore drill: ${esc(shortWhen(d.at))}, passed` : `<span class="bad">⚠ Last restore drill ${esc(shortWhen(d.at))} failed: ${esc(d.detail)}</span>`; };
   const f = (k, label, type = 'text', extra = '') => `<label class="field">${label}<input name="${k}" type="${type}" value="${esc(s[k])}" ${extra}></label>`;
   const ta = (k, label, hint) => `<label class="field">${label}<textarea name="${k}" rows="6">${esc(s[k])}</textarea><span class="small muted">${hint}</span></label>`;
   const closedDays = String(s.closed_weekdays || '').split(',').filter(x => x !== '').map(Number);
@@ -4869,8 +4877,9 @@ views.settings = async main => {
         ${f('backup_time', 'Nightly backup at', 'time')}${f('backup_keep', 'Keep this many backups', 'number', 'min="1" max="365"')}
         <label class="field full">Also copy each backup to<input name="backup_dir" value="${esc(s.backup_dir)}" ${bk?.extra_dir_from_env ? 'disabled' : ''} placeholder="Full path of a OneDrive / Google Drive folder or another drive"><span class="small muted">${bk?.extra_dir_from_env ? `Set on the server (BACKUP_DIR): ${esc(bk.extra_dir)}` : 'A folder that syncs offsite (OneDrive, Google Drive, Dropbox) or another drive, so a dead PC doesn’t take your data with it.'}</span></label></div>
         ${bk ? `<div class="toolbar" style="margin-top:12px"><span class="grow small">${bk.backups[0] ? `Last backup ${esc(new Date(bk.backups[0].created).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}` : 'No backups yet'}
-            ${bk.last_error ? `<br><span class="bad">⚠ ${esc(bk.last_error)}</span>` : ''}${bk.extra_error ? `<br><span class="bad">⚠ ${esc(bk.extra_error)}</span>` : ''}</span>
-            <button class="btn" id="bk-now">Back up now</button></div>
+            ${bk.last_error ? `<br><span class="bad">⚠ ${esc(bk.last_error)}</span>` : ''}${bk.extra_error ? `<br><span class="bad">⚠ ${esc(bk.extra_error)}</span>` : ''}
+            <br>${backupWhere(bk)}<br>${lastDrillLine(bk)}</span>
+            <button class="btn" id="bk-drill">Try a restore</button> <button class="btn" id="bk-now">Back up now</button></div>
           <table class="small"><tbody>${bk.backups.slice(0, 5).map(b => `<tr><td>${esc(b.name)}</td><td class="num">${mb(b.size)}</td><td class="right"><a class="btn sm" href="/api/backups/${encodeURIComponent(b.name)}" download>Download</a></td></tr>`).join('')}</tbody></table>
           <p class="small muted">Saved in ${esc(bk.dir)}. Each file holds the whole database and the cake photos. To restore, stop the app and run <code>npm run restore -- &lt;file&gt;</code>.</p>` : ''}</div>
     </div>`;
@@ -4967,6 +4976,12 @@ views.settings = async main => {
     e.target.disabled = true;
     try { const r = await api('/settings/razorpay-test', { method: 'POST' }); toast(`Razorpay connected (${r.mode} mode)`); } catch (er) { fail(er); }
     e.target.disabled = false;
+  });
+  // R135: opens a copy of the newest backup on its own and checks it; the live data is not touched.
+  $('#bk-drill')?.addEventListener('click', async e => {
+    e.target.disabled = true;
+    try { const r = await api('/backups/drill', { method: 'POST' }); toast(r.ok ? 'Restore drill passed' : `Restore drill failed: ${r.detail}`, !r.ok); go(); }
+    catch (er) { fail(er); e.target.disabled = false; }
   });
   $('#bk-now')?.addEventListener('click', async e => {
     e.target.disabled = true;
