@@ -9,9 +9,12 @@
 // bakery's work runs as a restricted role that row-level security locks to that bakery (server/sync-hub-postgres.sql).
 // Sites never run PostgreSQL.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import express from 'express';
 import { SYNC_PROTOCOL, SYNC_TABLES } from './sync-site.js';
+import { log } from './log.js';
 import { insertMany, nowLocal, sqliteHubDb } from './hub-db.js';
 import { bakeryCode, checkModules, cleanPlan } from './modules.js';
+import { healthTablesSqlite } from './hub-health.js';
 
 const sha = v => createHash('sha256').update(String(v)).digest('hex');
 // R119: WhatsApp messages included per outlet each calendar month in the BakeWise plan (docs/national-plan.md).
@@ -79,6 +82,7 @@ function prepareSqlite(db) {
     if (!hasColumn(db, 'hub_bakeries', c)) db.exec(`ALTER TABLE hub_bakeries ADD COLUMN ${c} ${t}`);
   }
   if (!hasColumn(db, 'hub_sites', 'resend')) db.exec('ALTER TABLE hub_sites ADD COLUMN resend INTEGER NOT NULL DEFAULT 0');
+  healthTablesSqlite(db);   // R131: every cloud has it, so the whole-cloud backup always finds it
 }
 
 // The cloud's store on either database (server/hub-db.js). Every method is async.
@@ -232,11 +236,11 @@ export const createSqliteHubStore = db => createHubStore(sqliteHubDb(db));
 const bearer = req => (/^Bearer\s+(\S+)$/i.exec(req.get('authorization') || '') || [])[1];
 
 // The endpoints a site calls. They sit outside /api: a site signs in with its own key, not a staff session.
-export function registerHubRoutes(app, store) {
+export function registerHubRoutes(app, store, health = null) {
   const site = async (req, res) => {
     let s;
     try { s = await store.siteByToken(bearer(req)); } catch (e) {
-      console.error(`[hub] ${e.message}`);
+      log.error('hub', e.message);
       res.status(503).json({ error: 'The cloud copy cannot reach its database. Try again shortly.' });
       return null;
     }
@@ -253,7 +257,22 @@ export function registerHubRoutes(app, store) {
     const s = await site(req, res);
     if (!s) return;
     try { res.json({ ...await store.apply(s, req.body || {}), plan: store.planOf(s) }); }
-    catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'The cloud copy could not store this batch', ...(e.extra || {}) }); if (!e.status) console.error(`[hub] ${e.message}`); }
+    catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'The cloud copy could not store this batch', ...(e.extra || {}) }); if (!e.status) log.error('hub', e.message); }
+  });
+  if (!health) return;
+  // R131: the site's report, every minute. Counts and times only.
+  app.post('/sync/v1/heartbeat', async (req, res) => {
+    const s = await site(req, res);
+    if (!s) return;
+    try { res.json({ ...await health.beat(s, req.body || {}), hub_time: new Date().toISOString() }); }
+    catch (e) { log.error('hub', e.message); res.status(500).json({ error: 'The cloud copy could not store this report' }); }
+  });
+  // R134: a backup from the site, as gzip bytes, with its name and fingerprint in the headers.
+  app.post('/sync/v1/backup', express.raw({ type: 'application/octet-stream', limit: '1gb' }), async (req, res) => {
+    const s = await site(req, res);
+    if (!s) return;
+    try { res.json(health.storeBackup(s, { name: req.get('x-backup-name'), sha256: req.get('x-backup-sha256'), bytes: req.body })); }
+    catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'The cloud copy could not keep this backup' }); if (!e.status) log.error('hub', e.message); }
   });
 }
 

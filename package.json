@@ -18,7 +18,8 @@
     "demo": "node scripts/demo-start.mjs",
     "finance:trial": "node scripts/finance-trial.mjs",
     "finance:hosted": "node scripts/finance-hosted.mjs",
-    "demo:reset": "node scripts/demo-build.mjs"
+    "demo:reset": "node scripts/demo-build.mjs",
+    "testdata:3y": "node scripts/test-data-3years.mjs"
   },
   "engines": {
     "node": ">=22.13"
