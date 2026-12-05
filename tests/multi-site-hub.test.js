@@ -411,6 +411,7 @@ test('R129 the operator lists are searched on the server, and money is for the a
   for (const name of ['shops', 'logins', 'invoices', 'subscriptions']) for (const [s, n] of Object.entries(c[name])) {
     assert.equal((await op.ok('GET', `/api/hub/list/${name}${s === 'all' ? '' : `?state=${s}`}`)).total, n, `${name} ${s}`);
   }
+  assert.equal((await op.ok('GET', '/api/auth/info')).hub, true, 'the sign-in page shows the company, not the POS');
   assert.equal((await op.call('GET', '/api/hub/list/constructor')).status, 404);
   assert.equal((await op.call('GET', '/api/hub/bakeries/99999/summary')).status, 404);
   assert.equal((await op.call('GET', '/api/hub/bakeries/99999/day')).status, 404);
