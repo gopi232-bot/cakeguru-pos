@@ -187,6 +187,7 @@ These come from the owner's instruction that BakeWise must not be defined by any
   - Menu numbers and lists come from the server, which does the searching. A list gives at most 500 rows and says when there are more. R76 paging and export work on what is shown.
   - Status: Closed; Setting up (no shop has reported yet); Attention (a shop silent for a day, an overdue invoice or an ended subscription); otherwise Working.
   - Invoices, subscriptions, money and settings are for the cloud's admin. Other staff get the lists without them.
+  - The portal's sign-in page and menu say BakeWise, without the word POS: it is the company's page **(you asked, 3 Dec 2026)**.
   - This replaces the Company screen's layout (R128) and the one long Sites screen on the cloud. A shop computer's own Sites & cloud copy screen is unchanged.
 
 ### Tables on every screen

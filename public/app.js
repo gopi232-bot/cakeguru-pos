@@ -287,6 +287,7 @@ async function showLock(message = '') {
   $('#user-box').innerHTML = '';
   document.body.classList.add('locked');
   lockInfo = await api('/auth/info', { approve: false }).catch(() => ({}));
+  if (lockInfo.hub) document.body.classList.add('operator');   // BakeWise's own pages do not carry the POS name (R129)
   const el = $('#lock');
   el.hidden = false;
   if (lockInfo.needs_setup) return firstRun(el);
@@ -454,7 +455,7 @@ function dashLogin(el, message = '') {
       <label class="field full" id="dl-codewrap" hidden>6-digit code from your authenticator app<input id="dl-code" inputmode="numeric" autocomplete="one-time-code" maxlength="32"></label>
       <div class="lock-actions full"><button class="btn primary big" type="submit">Sign in</button></div>
     </form>
-    <p class="small muted">No password yet, or forgotten it? An admin sets it under Staff → Edit. Counter staff use the <a href="/">POS</a>.</p>
+    <p class="small muted">No password yet, or forgotten it? An admin sets it under Staff → Edit.${lockInfo?.hub ? '' : ' Counter staff use the <a href="/">POS</a>.'}</p>
   </div>`;
   const msg = (t, bad = false) => { const m = $('#dl-msg'); m.textContent = t; m.classList.toggle('bad', bad); };
   $('#dl-form').onsubmit = async e => {

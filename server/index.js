@@ -627,7 +627,7 @@ app.get('/api/auth/info', h(req => {
   const s = getSettings();
   const withDefault = findUserByPinNoUpgrade('1234');
   const trusted = deviceTrusted(req);
-  return { bakery_name: s.bakery_name, auto_lock_minutes: Number(s.auto_lock_minutes) || 0, device_trusted: trusted, time_clock: s.feature_timeclock !== '0',
+  return { hub: HUB, bakery_name: s.bakery_name, auto_lock_minutes: Number(s.auto_lock_minutes) || 0, device_trusted: trusted, time_clock: s.feature_timeclock !== '0',
     default_admin_pin: trusted && rolesOf(withDefault).includes('admin'),
     needs_setup: noStaffYet(), setup_here: onThisComputer(req) };
 }));
