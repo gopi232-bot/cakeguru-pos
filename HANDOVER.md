@@ -83,7 +83,7 @@ npm run check
 npm test
 ```
 
-Last result, 3 Nov 2026: 22 modules checked, **105 tests, 105 pass, 0 todo**. CI (`.github/workflows/verify.yml`) runs check, test and `npm audit --audit-level=high`.
+Last result, 5 Dec 2026: 79 modules checked, **271 tests, 270 pass, 1 skipped** (it needs PostgreSQL), 0 fail. CI (`.github/workflows/verify.yml`) runs check, test and `npm audit --audit-level=high`.
 
 20 Nov 2026 training check: 63 modules checked and 210 tests passed. Silent `/finance` role recordings use isolated in-memory example workspaces, never the live or owner demo database. Purchase training is in `outputs/purchase-training/`; Finance, Cashier and Owner recordings are in `outputs/role-training/`. Recording exposed a browser form-field collision: an input named `id` shadows `form.id`. The submit handler now reads the actual HTML id attribute; `tests/finance-form-submit.test.js` covers cashier decisions and outstanding-expense payments. This local correction has not been deployed or committed by the training task.
 
@@ -142,6 +142,8 @@ In PowerShell, set the variables first: `$env:DB_PATH='tmp/trial/demo-copy.sqlit
 | `scripts/demo-build.mjs`, `scripts/demo-start.mjs` | Build and run the demo |
 | `scripts/sample-bakery.mjs` | Made-up sample data for the demo and tests only. A real installation starts blank (R122) |
 | `scripts/first-owner.js` | First owner on a server with no screen (R122) |
+| `scripts/test-data-3years.mjs` | `npm run testdata:3y`: a made-up 3-year test database (about 3 lakh bills, 3 outlets) for speed tests and migration tries. Writes only a new file named by `DB_PATH`, refuses real databases and any `data` folder |
+| `docs/quality-scores.md`, `docs/debt-list.md` | Sprint plan to 7/10: the scores of every engineering parameter, and the technical debt list (one item fixed each week) |
 | `scripts/check-source.mjs` | `npm run check`, a syntax check of every JavaScript file |
 | `docs/business-rules.md` | The rules |
 | `docs/national-plan.md` | The owner's goal: sell to bakeries across India. A draft, not approved; changes no rule |
