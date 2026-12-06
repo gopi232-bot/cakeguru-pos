@@ -12,5 +12,6 @@ Short version of what matters most:
 - Never write passwords, PINs or keys into code, documents, logs or chat, and do not open the sign-in files in `data/`.
 - Commit or push only when the owner asks.
 - Every change to a table is a new numbered file in `server/migrations/` (read its README). Never edit or delete a migration that was merged, and never change the old `addColumn` and `CREATE TABLE IF NOT EXISTS` setup code. A column or an API field is never removed or renamed in one step: add the new one, move over, and remove the old one a release later.
-- Before finishing: run `npm run check`, `npm run lint` and `npm test`, bump `VERSION` in `public/sw.js` if client files changed, and update the rules and tests for any behaviour change.
+- New server code goes in a feature folder in `server/features/` (routes, service, data; read its README), shared helpers in `server/lib/`. A feature never reads another feature's tables (R145).
+- Before finishing: run `npm run check`, `npm run lint`, `npm run structure` and `npm test`, bump `VERSION` in `public/sw.js` if client files changed, and update the rules and tests for any behaviour change.
 - The owner is a bakery owner, not a programmer. Explain things in plain words.

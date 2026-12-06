@@ -14,5 +14,6 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run lint
+      - run: npm run structure
       - run: npm test
       - run: npm audit --audit-level=high

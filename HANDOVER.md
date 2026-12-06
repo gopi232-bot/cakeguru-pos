@@ -83,9 +83,9 @@ npm run check
 npm test
 ```
 
-Also run `npm run lint` (ESLint, bugs only, R144).
+Also run `npm run lint` (ESLint, bugs only, R144) and `npm run structure` (file sizes and feature boundaries, R145).
 
-Last result, 6 Dec 2026 (Sprint 3): 91 modules checked, lint clean, **302 tests, 301 pass, 1 skipped** (it needs PostgreSQL), 0 fail. CI (`.github/workflows/verify.yml`) runs check, lint, test and `npm audit --audit-level=high`.
+Last result, 6 Dec 2026 (Sprint 4): 136 modules checked, lint clean, structure check passed, **307 tests, 306 pass, 1 skipped** (it needs PostgreSQL), 0 fail. CI (`.github/workflows/verify.yml`) runs check, lint, structure, test and `npm audit --audit-level=high`.
 
 **Test coverage, starting figure** (`npm run coverage`, c8, 6 Dec 2026, of the server and shared code the tests load): lines 75.7%, branches 79.4%, functions 81.3%. The report goes to `tmp/coverage/`. The screens in `public/` run only in a browser and are not counted (D16).
 
@@ -127,7 +127,9 @@ In PowerShell, set the variables first: `$env:DB_PATH='tmp/trial/demo-copy.sqlit
 
 | Path | What it holds |
 |---|---|
-| `server/index.js` | The whole API (about 7,900 lines): permissions, sales, cakes, kitchen, reports, wholesale, shop |
+| `server/features/` | R145: one folder per feature, each with a README: `settings`, `outlets`, `staff` (sign-in, rights, time clock), `reports`. Routes, service and data are separate files |
+| `server/lib/` | R145: helpers every feature shares: money rounding, dates, HTTP errors, text, report filters, Excel |
+| `server/index.js` | The rest of the API (about 5,900 lines, being split in Sprints 5 and 6): sales, cakes, kitchen, stock, purchases, cash, wholesale, shop |
 | `server/db.js` | SQLite setup, tables, seed data. Its `addColumn` lines are frozen as migration 0001 (R142) |
 | `server/migrate.js`, `server/migrations/` | R142, R143: numbered migrations for the shop and the cloud, `schema_version`, `checksums.json`. Read `server/migrations/README.md` before changing a table |
 | `server/paths.js` | Picks the database from `DB_PATH`. Uploads and backups sit beside the database |
@@ -292,6 +294,8 @@ Do not rename these unless asked. Renaming database values would break existing 
 - The demo server once exited on its own with code 4 and no logged reason. **Cause unknown.** It restarted with data intact. If it happens again, capture the log.
 
 ## 12. Open items
+
+6 Dec 2026, Sprint 4 "Split the big files, part 1" (R145, R146), branch `claude/sprint-4-split-part-1` (on top of Sprint 3): `server/lib/`, `server/features/settings`, `outlets`, `staff`, `reports`; `scripts/check-structure.mjs` (`npm run structure`, in CI); `scripts/money-snapshot.mjs` compares every report figure before and after a move; Prettier (`.prettierrc.json`) formats moved files. `server/index.js` went from 9,130 to 5,943 lines. Sprint 5 moves sales, cakes and the kitchen next.
 
 6 Dec 2026, Sprint 3 "Numbered migrations and code tools" (R142 to R144), branch `claude/sprint-3-migrations` (on top of Sprint 2): `server/migrate.js`, `server/migrations/` (0001-baseline for the shop and the cloud), `scripts/schema-check.mjs` (`npm run schema:check`), `scripts/migrations-lock.mjs`, `eslint.config.js` (`npm run lint`, in CI), c8 (`npm run coverage`). The schema check passed on the 3-year database, the demo copy and a copy of Cake Guru's database: all at version 1 with the same 90 tables as a new database. ESLint found and fixed one bug in `server/sync-site.js`. Tests: `tests/migrate.test.js`.
 
