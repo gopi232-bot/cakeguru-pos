@@ -1,0 +1,7 @@
+{
+  "printWidth": 160,
+  "singleQuote": true,
+  "arrowParens": "avoid",
+  "trailingComma": "all",
+  "endOfLine": "auto"
+}
