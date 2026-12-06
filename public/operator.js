@@ -262,7 +262,7 @@ export function createOperator({ S, $, $$, esc, api, APP, can, money, modal, toa
         + (d.telegram ? '' : '<div class="card"><p class="warn-text">Alerts are not being sent: the Telegram bot is not set up on this server (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID).</p></div>')
         + table(['Bakery', 'Shop', 'State', 'Last report', 'Day', 'Last bill', 'Last backup', 'Copy in the cloud', 'Last restore drill', '#Errors (hour)', '#Disk used', '#Waiting to send', 'Version'],
           d.sites.map(s => `<tr><td>${openLink(s.bakery_id, s.bakery, 'shops')}</td><td>${s.site_no} · ${esc(s.name)}</td><td>${state(s)}</td><td>${esc(ago(s.minutes_ago))}</td>
-            <td>${s.received_ms == null ? '—' : s.trading ? 'Open' : 'Closed'}</td><td>${when(s.last_bill_ms)}</td><td>${when(s.last_backup_ms)}</td><td>${when(s.offsite_ms)}</td><td>${when(s.last_drill_ms)}</td>
+            <td>${s.received_ms == null ? '—' : s.trading ? 'Open' : 'Closed'}</td><td>${when(s.last_bill_ms)}</td><td>${when(s.last_backup_ms)}</td><td>${when(s.offsite_ms)}${s.offsite_ms && admin() ? ` <a class="btn sm" href="/api/hub/site-backup/${s.bakery_id}/${s.site_no}/latest" download>Download</a>` : ''}</td><td>${when(s.last_drill_ms)}</td>
             ${num(s.errors_hour ?? '—')}${num(s.disk_used_pct == null ? '—' : `${Math.round(s.disk_used_pct)}%`)}${num(s.pending ?? '—')}<td>${esc(s.app_version || '')}</td></tr>`), 'No shops yet.')
         + '<p class="small muted">Each shop computer reports every minute. A message goes to Telegram when a shop stops reporting while its day is open, has no backup for 26 hours, logs more than 10 errors in an hour, or its disk is over 85% full.</p>';
     },

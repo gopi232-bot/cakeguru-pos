@@ -83,7 +83,7 @@ npm run check
 npm test
 ```
 
-Last result, 5 Dec 2026 (Sprint 1): 85 modules checked, **291 tests, 290 pass, 1 skipped** (it needs PostgreSQL), 0 fail. CI (`.github/workflows/verify.yml`) runs check, test and `npm audit --audit-level=high`.
+Last result, 6 Dec 2026 (Sprint 2): 87 modules checked, **297 tests, 296 pass, 1 skipped** (it needs PostgreSQL), 0 fail. CI (`.github/workflows/verify.yml`) runs check, test and `npm audit --audit-level=high`.
 
 20 Nov 2026 training check: 63 modules checked and 210 tests passed. Silent `/finance` role recordings use isolated in-memory example workspaces, never the live or owner demo database. Purchase training is in `outputs/purchase-training/`; Finance, Cashier and Owner recordings are in `outputs/role-training/`. Recording exposed a browser form-field collision: an input named `id` shadows `form.id`. The submit handler now reads the actual HTML id attribute; `tests/finance-form-submit.test.js` covers cashier decisions and outstanding-expense payments. This local correction has not been deployed or committed by the training task.
 
@@ -146,6 +146,7 @@ In PowerShell, set the variables first: `$env:DB_PATH='tmp/trial/demo-copy.sqlit
 | `server/log.js` | R130 structured log: `log.info/warn/error(area, message, extra)`, a daily file in `<data>/logs`, kept 30 days, PINs and phone numbers masked. Use it, not `console.error`. `LOG_QUIET=1` keeps tests quiet |
 | `server/lockouts.js` | R133 wrong-PIN, wrong-password and request-limit counts in the `lockouts` table |
 | `server/hub-health.js` | R131, R132, R134 on the cloud: each site's report (`hub_heartbeats`), Installations, the alert checks and Telegram, and the shops' backups in `<data>/site-backups/<bakery>/<site>` |
+| `server/outside.js` | R136, R137: every outside call (`outside.call(service, signal => ...)`, `outside.fetchVia`), the circuit breaker (`outside_services`) and jobs (`jobs`, `outside.handle/add/runNow/runDue`). A new outside service or job kind goes here, never a bare `fetch` |
 | `docs/CLOUD-ALERTS.md` | Owner's steps for the Telegram bot and the outside uptime check, and the test-PC done check |
 | `docs/quality-scores.md`, `docs/debt-list.md` | Sprint plan to 7/10: the scores of every engineering parameter, and the technical debt list (one item fixed each week) |
 | `scripts/check-source.mjs` | `npm run check`, a syntax check of every JavaScript file |
@@ -286,6 +287,8 @@ Do not rename these unless asked. Renaming database values would break existing 
 - The demo server once exited on its own with code 4 and no logged reason. **Cause unknown.** It restarted with data intact. If it happens again, capture the log.
 
 ## 12. Open items
+
+6 Dec 2026, Sprint 2 "Outside services can fail" (R136 to R141), branch `claude/sprint-2-outside-services` (on top of Sprint 1): `server/outside.js`; WhatsApp and report emails are jobs run every 15 seconds; Razorpay and the cloud go through the helper; `/api/status/light` and the light beside Lock; `/api/outside` and Settings → Outside services; the cart in `localStorage` (`bw_open_cart`); `UPLOAD_LIMITS` and `FILE_ROUTES` (a new route that takes a file must be added to `FILE_ROUTES`, or it is refused over 2 MB); the sheet at `/api/backups/sheet`; the cloud's `/api/hub/site-backup/:bakery/:site/latest`. Service worker `cg-v122-outside-services`. Tests: `tests/outside.test.js`. Checked in a browser on a sample database: the light and the cart after a refresh. Not done: the done check on a test PC with WhatsApp and Razorpay really switched off.
 
 5 Dec 2026, Sprint 1 "Safe at the shop" (R130 to R135), branch `claude/sprint-1-safe-at-shop`: logs (`server/log.js`), lockouts in the database (`server/lockouts.js`), a site reports every minute to `/sync/v1/heartbeat` and sends each nightly and End of Day backup to `/sync/v1/backup` (both in `server/hub-guard.js`), the cloud checks every 30 seconds and sends Telegram alerts (`server/hub-health.js`), restore drills (`restore_drills` table, `POST /api/backups/drill`, monthly by itself), day close covered by the request key. `hub_heartbeats` is in `hub-backup.js` TABLES, and an older cloud backup without it still restores. Service worker `cg-v121-safe-at-shop`. Tests: `tests/ops.test.js`, `tests/idempotency.test.js`, `tests/watch.test.js`. Not done: the owner's Telegram bot and uptime account, and the done check on a test PC (`docs/CLOUD-ALERTS.md` section 3). The live till is not on the package and not linked to a cloud, so none of this reaches it until then.
 

@@ -136,7 +136,7 @@ export function createSiteSync(db, { fetchImpl = (...a) => fetch(...a), appVersi
   const cleanUrl = u => String(u || '').trim().replace(/\/+$/, '');
   async function call(hubUrl, token, path, body) {
     const res = await fetchImpl(`${hubUrl}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+      body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });   // R136: 10 seconds
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw Object.assign(new Error(data.error || `The cloud copy answered ${res.status}`), { status: res.status, data });
     return data;

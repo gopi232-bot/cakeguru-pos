@@ -12,10 +12,6 @@ Each item says what is wrong, why it matters, and which sprint of the plan fixes
 |---|---|---|---|---|---|
 | D1 | `server/index.js` is 8,998 lines and `public/app.js` 7,364. Routes, rules and SQL sit together | Hard to change one feature without risk to another; AI tools cannot read a whole feature at once | Modularity, separation of concerns, coupling, maintainability, context | Yes | Sprints 4 to 6 |
 | D3 | The shop package's `start.cmd` still appends the app's screen output to one `data/server.log` that is never trimmed. (The app's own log is now structured, masked and kept 30 days, R130.) | The file grows for ever on a shop computer | Logging | No | Any week |
-| D7 | Outside calls (WhatsApp, Razorpay) wait 15 seconds; only WhatsApp retries; there is no circuit breaker; the cloud sender has its own back-off | A slow outside service can keep a till waiting, and failures are handled three different ways | Retries, circuit breakers, graceful degradation | Yes | Sprint 2 |
-| D8 | Reminders, scheduled reports and messages run on timers inside the app (8 timers) with no jobs table | A restart forgets where they were; failures are not listed | Async / background jobs | Yes | Sprint 2 |
-| D9 | One 12 MB JSON limit for every route; photos are stored at full size; import files are not cleaned up on purpose | Memory and disk use are not bounded | Resource management | Yes | Sprint 2 |
-| D10 | The open cart lives only in the page. A refresh or a dropped connection loses what was typed | Lost work at the counter in a rush | Graceful degradation | Yes | Sprint 2 |
 | D11 | Schema changes are 153 `addColumn` lines in `server/db.js`, with no `schema_version` and no backup taken before them | An update cannot say what state a shop's database is in, and cannot be undone | Database migrations, backward compatibility | Yes | Sprint 3 |
 | D12 | No linter or formatter, and no coverage figure | Simple mistakes reach review; nobody knows how much code the 271 tests touch | Maintainability, test coverage | Yes | Sprint 3 |
 | D13 | Most reports filter on `date(o.created_at)`, which cannot use the `created_at` index. Only 14 indexes exist | Reports slow down as years of bills build up (see the timings in `docs/quality-scores.md`) | Indexing, query optimisation, performance | Yes | Sprint 7 |
@@ -37,12 +33,17 @@ Each item says what is wrong, why it matters, and which sprint of the plan fixes
 | D29 | The demo server once stopped with exit code 4 and no logged reason (HANDOVER section 11) | Unknown cause | Error handling | No | Watch the new log (R130): a crash is now written down before the app stops |
 | D30 | The 3-year test database leaves out estimates, returns, cancelled and due bills, tables, KOTs, purchases and finance records, and closed days carry no stored summary | Reports on those areas are not timed on 3 years of data yet | Performance | No | Sprint 7 (add before timing those reports) |
 | D31 | The **Cash drawer (Z reports)** report takes about 10 minutes for one outlet's year on the 3-year test database (19 seconds on a small one). It grows with every trading day | An owner or finance person opening a year's drawers waits minutes and may think the till has hung | Performance, query optimisation | Yes | Early: a weekly fix from Sprint 1, before Sprint 7 |
+| D33 | The kept cart (R139) holds the customer's name and phone in the till browser's storage for up to 12 hours | On a shared or stolen device the last customer's details could be read | Privacy | No | Sprint 9 (privacy) |
 | D32 | Shop backups sent to the cloud (R134) are kept on the cloud server's own disk. If that disk is lost, the cloud's copies go with it (each shop still has its own) | One failure can lose the off-site copies of every bakery | Disaster recovery | No | Sprint 2 or 3 (a separate storage space, with the owner's approval and cost) |
 
 ## Fixed
 
 | # | What was fixed | Date | Commit |
 |---|---|---|---|
+| D7 | One helper for WhatsApp, Razorpay, email and the cloud: 10-second limit, circuit breaker, retries (R136) | 6 Dec 2026 | Sprint 2 commit |
+| D8 | Messages and report emails are jobs in the database with retries and a failed list (R137); reminders and scheduled reports keep their next time in the database | 6 Dec 2026 | Sprint 2 commit |
+| D9 | Upload limits per kind; 2 MB for routes without a file; imports never saved (R140) | 6 Dec 2026 | Sprint 2 commit |
+| D10 | The open cart is kept in the browser (R139) | 6 Dec 2026 | Sprint 2 commit |
 | D2 | Wrong-PIN and wrong-password counts and request limits are kept in the database and swept every 10 minutes (R133) | 5 Dec 2026 | Sprint 1 commit |
 | D3 (part) | Every `console.error` goes through `server/log.js`: daily file, request ID, user, route, PINs and phone numbers masked, 30 days kept (R130) | 5 Dec 2026 | Sprint 1 commit |
 | D4 | Shop computers report every minute; the cloud sends Telegram alerts and lists Installations (R131, R132). Needs the owner's Telegram bot to send | 5 Dec 2026 | Sprint 1 commit |

@@ -439,6 +439,7 @@ function deviceSetup(el) {
 }
 
 async function lockTill(message) {
+  forgetCart();
   await api(DASH ? '/auth/dash/logout' : '/auth/logout', { method: 'POST', approve: false }).catch(() => {});
   showLock(message);
 }
@@ -502,8 +503,11 @@ function paintUserBox() {
       ${featureOn('timeclock') ? `<button class="btn sm" id="ub-clock" title="Time clock">⏱ <span>${CLOCK_LABEL[u.clock.state]}</span></button>` : ''}
       <button class="btn sm" id="ub-pin" title="Change my PIN">🔑</button>
       <button class="btn sm" id="ub-lock" title="Lock the till">🔒 <span>Lock</span></button>
+      <button class="btn sm status-light" id="ub-light" data-light="green" title="All well" aria-label="Status: all well">●</button>
     </div></div>`;
   $('#ub-lock').onclick = () => lockTill();
+  $('#ub-light').onclick = () => toast(lightState.reasons.map(r => r.text).join(' · ') || 'All well: messages and the cloud are up to date');
+  paintLight();
   paintOutletChip();
   $('#ub-pin').onclick = changeMyPin;
   if (featureOn('timeclock')) $('#ub-clock').onclick = myClock;
@@ -2039,6 +2043,25 @@ const freshCart = () => ({
   extra: { pax: '', served_by: '', platform: '', platform_order_no: '', tip: '', tip_method: 'cash' }, offer: null,
 });
 let cart = freshCart();
+// R139: the open cart is kept in this browser, so a refresh or a dropped connection loses nothing typed.
+// A table's items are on the server already; only what is not sent yet is kept here. Signing out of the till clears it.
+const CART_KEY = 'bw_open_cart';
+function keepCart() {
+  try {
+    if (cart.lines.length || cart.customer) localStorage.setItem(CART_KEY, JSON.stringify({ ...cart, tab: null, kept_at: Date.now() }));
+    else localStorage.removeItem(CART_KEY);
+  } catch { /* the browser may not allow it */ }
+}
+function restoreCart() {
+  if (cart.lines.length || cart.customer) return;
+  try {
+    const { kept_at, ...kept } = JSON.parse(localStorage.getItem(CART_KEY)) || {};
+    if (!kept.lines?.length || Date.now() - kept_at > 12 * 3600_000) return;
+    cart = { ...freshCart(), ...kept, tab: null };
+    for (const l of cart.lines) l.key = ++lineKey;
+  } catch { /* nothing usable kept */ }
+}
+const forgetCart = () => { try { localStorage.removeItem(CART_KEY); } catch { /* nothing kept */ } };
 let posCat = 'All', posQ = '';
 let lineKey = 0;
 
@@ -2095,6 +2118,7 @@ function addLine(line) {
 }
 
 views.pos = async main => {
+  restoreCart();
   [S.products, S.discountCodes, S.counters, S.held] = await Promise.all([api('/products'), api('/discount-codes').catch(() => []), api('/kitchen-counters').catch(() => []), api('/held-carts').catch(() => [])]);
   if (!featureOn('bundles')) S.products = S.products.filter(p => p.kind !== 'bundle');
   // Another till may have added to, billed or cancelled the table since.
@@ -2407,6 +2431,7 @@ async function heldCartsModal() {
 }
 
 function paintCart() {
+  keepCart();
   const el = $('#pos-cart');
   if (!el) return;
   const t = cartTotals();
@@ -4731,8 +4756,8 @@ function editShift(u, e, after) {
 
 // ---------- View: Settings ----------
 views.settings = async main => {
-  const [s, closures, bk, codes, counters, prods] = await Promise.all([api('/settings'), api('/closures'), api('/backups').catch(() => null), api('/discount-codes?all=1'),
-    api('/kitchen-counters'), api('/products?all=1')]);
+  const [s, closures, bk, codes, counters, prods, outsideSt] = await Promise.all([api('/settings'), api('/closures'), api('/backups').catch(() => null), api('/discount-codes?all=1'),
+    api('/kitchen-counters'), api('/products?all=1'), api('/outside').catch(() => null)]);
   const mb = n => `${(n / 1048576).toFixed(1)} MB`;
   const shortWhen = t => new Date(String(t).replace(' ', 'T')).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   // R134: the copy in the BakeWise cloud is on by itself once this computer is linked to the cloud.
@@ -4879,11 +4904,14 @@ views.settings = async main => {
         ${bk ? `<div class="toolbar" style="margin-top:12px"><span class="grow small">${bk.backups[0] ? `Last backup ${esc(new Date(bk.backups[0].created).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}` : 'No backups yet'}
             ${bk.last_error ? `<br><span class="bad">⚠ ${esc(bk.last_error)}</span>` : ''}${bk.extra_error ? `<br><span class="bad">⚠ ${esc(bk.extra_error)}</span>` : ''}
             <br>${backupWhere(bk)}<br>${lastDrillLine(bk)}</span>
-            <button class="btn" id="bk-drill">Try a restore</button> <button class="btn" id="bk-now">Back up now</button></div>
+            <a class="btn" href="/api/backups/sheet" target="_blank" rel="noopener">If the PC dies: print sheet</a> <button class="btn" id="bk-drill">Try a restore</button> <button class="btn" id="bk-now">Back up now</button></div>
           <table class="small"><tbody>${bk.backups.slice(0, 5).map(b => `<tr><td>${esc(b.name)}</td><td class="num">${mb(b.size)}</td><td class="right"><a class="btn sm" href="/api/backups/${encodeURIComponent(b.name)}" download>Download</a></td></tr>`).join('')}</tbody></table>
           <p class="small muted">Saved in ${esc(bk.dir)}. Each file holds the whole database and the cake photos. To restore, stop the app and run <code>npm run restore -- &lt;file&gt;</code>.</p>` : ''}</div>
+    ${outsideSt ? outsideCard(outsideSt) : ''}
     </div>`;
   const go = () => views.settings(main);
+  // R137: work for WhatsApp, email and the cloud that could not be sent, with a button to try again.
+  $$('[data-job-retry]', main).forEach(b => b.onclick = async () => { b.disabled = true; try { await api(`/outside/jobs/${b.dataset.jobRetry}/retry`, { method: 'POST' }); toast('Tried again'); go(); } catch (e) { fail(e); b.disabled = false; } });
   const editCode = c => {
     const m = modal({
       title: c ? `Discount code ${c.code}` : 'New discount code',
@@ -5274,7 +5302,28 @@ async function refreshMe() {
   S.user = u; paintUserBox(); paintNav();
   toast(collecting ? 'You can now collect payments at this till' : 'Your role was changed');
 }
-setInterval(() => { if (S.user) { refreshDay(); refreshMe(); } }, 60_000);
+setInterval(() => { if (S.user) { refreshDay(); refreshMe(); paintLight(); } }, 60_000);
+// R138: green, amber when messages are waiting or a service is not answering, red when the cloud has not been reached for an hour.
+let lightState = { light: 'green', reasons: [] };
+async function paintLight() {
+  const el = $('#ub-light');
+  if (!el || DASH) return;
+  const st = await api('/status/light', { approve: false }).catch(() => null);
+  if (!st) return;
+  lightState = st;
+  el.dataset.light = st.light;
+  const text = st.reasons.map(r => r.text).join(' · ') || 'All well';
+  el.title = text; el.setAttribute('aria-label', `Status: ${text}`);
+}
+function outsideCard(st) {
+  const when = ms => (ms ? new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
+  return `<div class="card"><h2>Outside services</h2>
+    <p class="small muted">WhatsApp, Razorpay, email and the BakeWise cloud. Each call waits at most 10 seconds. After 5 failures in a row a service rests for 10 minutes and its work waits; a failed message is tried again after 1, 5 and 30 minutes.</p>
+    <table class="small"><thead><tr><th>Service</th><th>State</th><th>Last worked</th><th class="num">Waiting</th></tr></thead><tbody>${st.services.map(s => `<tr><td>${esc(s.name)}</td>
+      <td>${s.resting ? `<span class="bad">Resting until ${esc(when(s.resting_until))}</span>` : s.fails ? `<span class="warn-text">${s.fails} failure${s.fails === 1 ? '' : 's'}: ${esc(s.last_error || '')}</span>` : s.last_ok_at ? 'Working' : 'Not used yet'}</td>
+      <td>${esc(when(s.last_ok_at))}</td><td class="num">${st.waiting[s.service] || 0}</td></tr>`).join('')}</tbody></table>
+    ${st.failed.length ? `<h3>Could not be sent</h3><table class="small"><tbody>${st.failed.map(j => `<tr><td>${esc(j.kind === 'whatsapp' ? 'WhatsApp message' : 'Report email')} ${esc(j.ref)}</td><td>${esc(j.last_error || '')}</td><td class="right"><button class="btn sm" data-job-retry="${j.id}">Try again</button></td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+}
 
 // ----- Start of Day -----
 views.sod = async main => {
