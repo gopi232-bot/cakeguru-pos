@@ -100,6 +100,25 @@ CREATE TABLE IF NOT EXISTS hub_invoices (
 );
 CREATE INDEX IF NOT EXISTS idx_hub_invoices_bakery ON hub_invoices (bakery_id, invoice_date);
 
+-- R131, R132: each site's latest report, and the problems already sent to Telegram. Read by the operator only.
+CREATE TABLE IF NOT EXISTS hub_heartbeats (
+  bakery_id      INTEGER NOT NULL,
+  site_no        INTEGER NOT NULL,
+  received_at    TEXT NOT NULL,
+  received_ms    BIGINT NOT NULL,
+  app_version    TEXT,
+  last_bill_ms   BIGINT,
+  last_backup_ms BIGINT,
+  last_drill_ms  BIGINT,
+  pending        INTEGER,
+  errors_hour    INTEGER,
+  disk_used_pct  DOUBLE PRECISION,
+  trading        INTEGER NOT NULL DEFAULT 0,
+  alerts         TEXT NOT NULL DEFAULT '[]',
+  PRIMARY KEY (bakery_id, site_no),
+  FOREIGN KEY (bakery_id, site_no) REFERENCES hub_sites(bakery_id, site_no)
+);
+
 -- ---------- Keeping bakeries apart in the database itself (R116, R121) ----------
 -- The server connects as the database owner for the operator's work (the list of bakeries, adding sites, export,
 -- restore, invoices). Everything a site sends and everything read for one bakery runs inside a transaction that first does
@@ -122,6 +141,7 @@ ALTER TABLE hub_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE hub_billing_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE hub_bakery_billing ENABLE ROW LEVEL SECURITY;
 ALTER TABLE hub_invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE hub_heartbeats ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS bakery_only ON hub_bakeries;
 CREATE POLICY bakery_only ON hub_bakeries FOR SELECT TO bakewise_app

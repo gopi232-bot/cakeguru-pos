@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { databaseProblem } from './hub-guard.js';
 import { fileURLToPath } from 'node:url';
+import { log } from './log.js';
 
 export const nowLocal = () => {
   const d = new Date(), p = n => String(n).padStart(2, '0');
@@ -67,7 +68,7 @@ export async function postgresHubDb({ url, schema = 'bakewise', ca } = {}) {
     : ca ? { ca: readFileSync(ca, 'utf8'), rejectUnauthorized: true } : { rejectUnauthorized: false };
   const pool = new pg.Pool({ connectionString: url.replace(/[?&]sslmode=[^&]*/g, ''), ssl, types, max: Number(process.env.HUB_DATABASE_POOL) || 8, idleTimeoutMillis: 30_000 });
   pool.on('connect', c => c.query(`SET search_path TO ${schema}`).catch(() => {}));
-  pool.on('error', e => console.error(`[hub] database connection: ${e.message}`));
+  pool.on('error', e => log.error('hub', `database connection: ${e.message}`));
 
   const wrap = (runner, inTx) => {
     const q = {
@@ -125,6 +126,6 @@ export async function openHubDb(sqliteDb, env = process.env) {
   const problem = databaseProblem(env);   // R127
   if (problem) throw new Error(problem);
   const q = await postgresHubDb({ url: env.HUB_DATABASE_URL, schema: env.HUB_DATABASE_SCHEMA || 'bakewise', ca: env.HUB_DATABASE_CA || null });
-  console.log(`[hub] BakeWise cloud data in PostgreSQL (schema ${q.schema})`);
+  log.info('hub', `BakeWise cloud data in PostgreSQL (schema ${q.schema})`);
   return q;
 }
