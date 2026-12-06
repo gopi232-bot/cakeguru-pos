@@ -4,6 +4,9 @@
 // A background job sends the outbox to the bakery's cloud copy (the hub) and retries until the hub acknowledges it.
 // Nothing here is on the billing path: if the hub cannot be reached, the till bills exactly as before.
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { cleanPlan } from './modules.js';
 
 export const SYNC_PROTOCOL = 1;
@@ -25,8 +28,12 @@ const BATCH = 300;
 
 const q = name => `"${String(name).replace(/"/g, '""')}"`;
 const sha = v => createHash('sha256').update(String(v)).digest('hex');
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
-export function createSiteSync(db, { fetchImpl = (...a) => fetch(...a), appVersion = '', log = console } = {}) {
+// R131: how often the site reports to the cloud. Every minute, so a stopped till is noticed within 5 minutes.
+export const BEAT_MS = 60_000;
+
+export function createSiteSync(db, { fetchImpl = (...a) => fetch(...a), appVersion = '', log = console, health = () => ({}) } = {}) {
   db.exec(`CREATE TABLE IF NOT EXISTS sync_site (
     id          INTEGER PRIMARY KEY CHECK (id = 1),
     site_no     INTEGER NOT NULL,
@@ -50,6 +57,10 @@ export function createSiteSync(db, { fetchImpl = (...a) => fetch(...a), appVersi
   );`);
 
   if (!db.prepare('PRAGMA table_info(sync_site)').all().some(c => c.name === 'plan')) db.exec('ALTER TABLE sync_site ADD COLUMN plan TEXT');
+  // R131, R134: the last report to the cloud, and the last backup the cloud kept.
+  for (const c of ['beat_at', 'beat_error', 'offsite_at', 'offsite_name', 'offsite_error']) {
+    if (!db.prepare('PRAGMA table_info(sync_site)').all().some(x => x.name === c)) db.exec(`ALTER TABLE sync_site ADD COLUMN ${c} TEXT`);
+  }
   const site = () => db.prepare('SELECT * FROM sync_site WHERE id = 1').get() || null;
   // R126: the bakery's plan comes with each answer from the cloud and is kept, so it holds without internet.
   // An answer with no plan (an older cloud) or an odd one leaves the last plan as it is.
@@ -125,7 +136,7 @@ export function createSiteSync(db, { fetchImpl = (...a) => fetch(...a), appVersi
   const cleanUrl = u => String(u || '').trim().replace(/\/+$/, '');
   async function call(hubUrl, token, path, body) {
     const res = await fetchImpl(`${hubUrl}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+      body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });   // R136: 10 seconds
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw Object.assign(new Error(data.error || `The cloud copy answered ${res.status}`), { status: res.status, data });
     return data;
@@ -168,7 +179,8 @@ export function createSiteSync(db, { fetchImpl = (...a) => fetch(...a), appVersi
     if (!s) return { role: 'none', enrolled: false };
     const oldest = db.prepare('SELECT at FROM sync_log ORDER BY seq LIMIT 1').get();
     return { role: 'site', enrolled: true, site_no: s.site_no, site_name: s.site_name, hub_url: s.hub_url, key_fingerprint: sha(s.token).slice(0, 8),
-      acked_seq: s.acked_seq, pending: pendingCount(), oldest_waiting: oldest?.at || null, last_try_at: s.last_try_at, last_ok_at: s.last_ok_at, last_error: s.last_error };
+      acked_seq: s.acked_seq, pending: pendingCount(), oldest_waiting: oldest?.at || null, last_try_at: s.last_try_at, last_ok_at: s.last_ok_at, last_error: s.last_error,
+      beat_at: s.beat_at, beat_error: s.beat_error, offsite_at: s.offsite_at, offsite_name: s.offsite_name, offsite_error: s.offsite_error };
   }
 
   // One batch: the oldest waiting entries, only the latest state of each record, sent in order.
@@ -267,6 +279,43 @@ export function createSiteSync(db, { fetchImpl = (...a) => fetch(...a), appVersi
     return job;
   }
 
+  const stampNow = () => new Date().toISOString();
+  // R131: one report to the cloud: counts and times only, never bills, names or phone numbers.
+  async function beat() {
+    const s = site();
+    if (!s) return { ok: false, error: 'not a site' };
+    try {
+      let info = {};
+      try { info = health() || {}; } catch (e) { info = {}; log.error?.('sync', `heartbeat details: ${e.message}`); }
+      const answer = await call(s.hub_url, s.token, '/sync/v1/heartbeat', { protocol: SYNC_PROTOCOL, site_no: s.site_no, app_version: appVersion, pending: pendingCount(), ...info });
+      db.prepare('UPDATE sync_site SET beat_at = ?, beat_error = NULL WHERE id = 1').run(stampNow());
+      return { ok: true, ...answer };
+    } catch (e) {
+      db.prepare('UPDATE sync_site SET beat_error = ? WHERE id = 1').run(String(e.message).slice(0, 300));
+      return { ok: false, error: e.message };
+    }
+  }
+  // R134: a backup goes to the BakeWise cloud as soon as it is made. Squeezed with gzip; the cloud checks the fingerprint.
+  async function uploadBackup(file, name) {
+    const s = site();
+    if (!s) return { ok: false, error: 'not a site' };
+    try {
+      const bytes = await promisify(gzip)(await readFile(file));
+      const res = await fetchImpl(`${s.hub_url}/sync/v1/backup`, { method: 'POST', body: bytes, signal: AbortSignal.timeout(15 * 60_000),
+        headers: { 'content-type': 'application/octet-stream', authorization: `Bearer ${s.token}`, 'x-backup-name': name, 'x-backup-sha256': sha256(bytes) } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `The cloud copy answered ${res.status}`);
+      db.prepare('UPDATE sync_site SET offsite_at = ?, offsite_name = ?, offsite_error = NULL WHERE id = 1').run(stampNow(), name);
+      return { ok: true, ...data };
+    } catch (e) {
+      const why = `Off-site copy of ${name} failed: ${e.message}`;
+      db.prepare('UPDATE sync_site SET offsite_error = ? WHERE id = 1').run(why.slice(0, 300));
+      log.error?.('backup', why);
+      return { ok: false, error: e.message };
+    }
+  }
+  let beatTimer = null;
+
   // Sends a few seconds after a change and on a timer; waits longer while the line is down (at most 30 seconds).
   let timer = null, delay = 5000, stopped = true;
   function schedule(ms) { if (stopped) return; clearTimeout(timer); timer = setTimeout(tick, ms); timer.unref?.(); }
@@ -281,9 +330,13 @@ export function createSiteSync(db, { fetchImpl = (...a) => fetch(...a), appVersi
     if (site()) installTriggers();
     stopped = false;
     schedule(2000);
+    clearInterval(beatTimer);
+    beatTimer = setInterval(() => { beat(); }, BEAT_MS);
+    beatTimer.unref?.();
+    setTimeout(() => { if (!stopped) beat(); }, 10_000).unref?.();
   }
-  function stop() { stopped = true; clearTimeout(timer); }
+  function stop() { stopped = true; clearTimeout(timer); clearInterval(beatTimer); }
 
   if (site()) installTriggers();
-  return { status, enrol, sendNow, start, stop, kick, installTriggers, site };
+  return { status, enrol, sendNow, start, stop, kick, installTriggers, site, beat, uploadBackup };
 }

@@ -1,16 +1,16 @@
 import express from 'express';
 import { contextMiddleware,requestContext,runContext } from './platform/context.js';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 import nodemailer from 'nodemailer';
 import QRCode from 'qrcode';
-import { backupFile, backupIfDue, backupNow, listBackups, status as backupStatus } from './backup.js';
+import { backupFile, backupIfDue, backupNow, drills, hooks as backupHooks, lastDrill, listBackups, restoreDrill, status as backupStatus } from './backup.js';
 import { checkPin, createDeviceCode, db, getSettings, hashPin, normLogin, pinKey, setPassword, sha256, tx, uploadsDir } from './db.js';
-import { backupsDir } from './paths.js';
+import { backupsDir, dataDir } from './paths.js';
 import { registerFinanceWorkspace } from './finance-workspace.js';
 import { proxyTrust } from './platform/proxy.js';
 import { bakeryCode, createModules, MODULES, PACKAGES, packageLabel, packageOf, ROLE_MODULES } from './modules.js';
@@ -24,9 +24,16 @@ import { createHubLists } from './hub-lists.js';
 import { createHubGuard } from './hub-guard.js';
 import { backupCloudIfDue, cloudBackup, listCloudBackups } from './hub-backup.js';
 import { createHubBilling, invoiceHtml, STATES } from './hub-billing.js';
+import { errorsSince, log, pruneLogs, useContext } from './log.js';
+import { createHubHealth, telegramSender } from './hub-health.js';
+import { createOutside } from './outside.js';
+import { createLockouts } from './lockouts.js';
 
 export const app = express();
 app.use(contextMiddleware);
+// R130: every log line carries the request ID, the signed-in person and the route.
+useContext(() => { const c = requestContext(); return { requestId: c.requestId, user: c.user, route: c.route }; });
+app.use((req, res, next) => { requestContext().route = `${req.method} ${req.path}`; next(); });
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -71,9 +78,12 @@ function setCookie(req, res, name, value, maxAge) {
   res.setHeader('Set-Cookie', prev ? [].concat(prev, cookie) : cookie);
 }
 
-// Photos arrive as base64 data URLs, hence the larger body limit.
-// The Razorpay webhook is verified against the exact bytes received, so keep them.
-app.use(express.json({ limit: '12mb', verify: (req, res, buf) => { if (req.originalUrl.startsWith('/razorpay/webhook')) req.rawBody = buf; } }));
+// R140: photos, voice notes and Excel files arrive as base64 in JSON, so only the routes that take a file accept up to
+// 12 MB; every other request is limited to 2 MB. The Razorpay webhook is verified against the exact bytes received, so keep them.
+const FILE_ROUTES = /^\/api\/(uploads(\/audio)?|cake-kitchen\/photo|shop\/upload|products\/upload\/(preview|confirm)|inv\/materials\/import\/(preview|confirm)|finance-workspace\/(salary|bulk)-upload)$/;
+const keepRaw = (req, res, buf) => { if (req.originalUrl.startsWith('/razorpay/webhook')) req.rawBody = buf; };
+const bigJson = express.json({ limit: '12mb', verify: keepRaw }), smallJson = express.json({ limit: '2mb', verify: keepRaw });
+app.use((req, res, next) => (FILE_ROUTES.test(req.path) ? bigJson : smallJson)(req, res, next));
 // R126: modules that are off refuse new work on the server, whatever the screen shows.
 export const modules = createModules(db, getSettings);
 app.use('/api', modules.guard);
@@ -106,7 +116,7 @@ const need = (cond, msg) => { if (!cond) throw new HttpError(400, msg); };
 // Wraps handlers (plain or async) so thrown errors become JSON responses.
 const h = fn => (req, res) => {
   const fail = err => {
-    if (!(err instanceof HttpError)) console.error(err);
+    if (!(err instanceof HttpError) || err.status >= 500) log.error('server', err);
     if (!res.headersSent) res.status(err.status || 500).json({ error: err.message || 'Server error', ...(err.extra || {}) });
   };
   const send = out => { if (out !== undefined && !res.headersSent) res.json(out); };
@@ -277,23 +287,20 @@ function findUserByPin(pin) {
 
 // Five wrong PINs from one device locks PIN entry for a minute; 30 wrong PINs across all devices
 // in 15 minutes locks PIN entry everywhere for 15 minutes (someone is guessing).
-const pinFails = new Map();
-const globalFails = { times: [], until: 0 };
+// R133: the counts live in the database, so a restart does not clear them.
+export const lockouts = createLockouts(db);
+setInterval(() => lockouts.sweep(), 600_000).unref();
 function pinGuard(req) {
-  if (globalFails.until > Date.now()) throw new HttpError(429, `PIN sign-in is paused after many wrong PINs — try again in ${Math.ceil((globalFails.until - Date.now()) / 60000)} min`);
-  const f = pinFails.get(req.ip);
-  if (f?.until > Date.now()) throw new HttpError(429, `Too many wrong PINs — try again in ${Math.ceil((f.until - Date.now()) / 1000)}s`);
+  const all = lockouts.waitMs('pin-all', '*');
+  if (all) throw new HttpError(429, `PIN sign-in is paused after many wrong PINs — try again in ${Math.ceil(all / 60000)} min`);
+  const mine = lockouts.waitMs('pin-ip', req.ip);
+  if (mine) throw new HttpError(429, `Too many wrong PINs — try again in ${Math.ceil(mine / 1000)}s`);
 }
 function pinResult(req, ok) {
-  if (ok) return pinFails.delete(req.ip);
-  const f = pinFails.get(req.ip) || { n: 0, until: 0 };
-  if (++f.n >= 5) { f.until = Date.now() + 60_000; f.n = 0; }
-  pinFails.set(req.ip, f);
-  const now = Date.now();
-  globalFails.times = globalFails.times.filter(t => now - t < 15 * 60_000).concat(now);
-  if (globalFails.times.length >= 30) {
-    globalFails.until = now + 15 * 60_000; globalFails.times = [];
-    console.warn(`[security] 30 wrong PINs in 15 minutes (last from ${req.ip}) — PIN sign-in paused for 15 minutes`);
+  if (ok) return lockouts.clear('pin-ip', req.ip);
+  lockouts.fail('pin-ip', req.ip, { max: 5, windowMs: 15 * 60_000, lockMs: 60_000 });
+  if (lockouts.fail('pin-all', '*', { max: 30, windowMs: 15 * 60_000, lockMs: 15 * 60_000 })) {
+    log.warn('security', `30 wrong PINs in 15 minutes (last from ${req.ip}) — PIN sign-in paused for 15 minutes`);
   }
 }
 
@@ -372,6 +379,8 @@ function requiredPerm(req) {
   const is = (method, re) => (method === '*' || method === m) && re.test(p);
   if (is('GET', /^\/auth\/me$/) || is('POST', /^\/(auth\/my-pin|auth\/outlet|manager-check)$/) || /^\/time\/me$/.test(p) || is('GET', /^\/outlets$/)) return 'any';
   if (/^\/auth\/account\//.test(p)) return 'any';
+  if (is('GET', /^\/status\/light$/)) return 'any';                          // R138: the till's status light
+  if (/^\/outside(\/|$)/.test(p)) return m === 'GET' ? 'oversee' : 'admin';   // R137: waiting and failed jobs
   if (is('GET', /^\/dashboard$/)) return 'oversee';
   if (/^\/(sync|hub)(\/|$)/.test(p)) return m === 'GET' ? 'oversee' : 'admin';   // R70: sites and the cloud copy
   if (/^\/dispatch-slots(\/|$)/.test(p)) return m === 'GET' ? 'any' : 'manage';
@@ -487,6 +496,7 @@ app.use('/api', (req, res, next) => {
   if (!u) return res.status(401).json({ error: 'Please sign in', code: 'AUTH' });
   if (appName === 'dash' && !canDash(u)) return res.status(401).json({ error: `${u.name} uses the POS only`, code: 'AUTH' });
   req.user = u;
+  requestContext().user = u.name;
   requestContext().outletId = activeOutlet(u.session_outlet) || activeOutlet(u.home_outlet) || 1;
   requestContext().counter = appName === 'dash' ? 'Dashboard' : deviceOf(req)?.name || 'Till';
   requestContext().ownShop = !can(u, 'back_view');
@@ -532,7 +542,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS request_keys (
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_request_keys_at ON request_keys(created_at);`);
-const ONCE = /^\/(orders|cake-orders|orders\/\d+\/(payments|fulfill|refund-out|return|waive)|cake-orders\/\d+\/settle|estimates\/\d+\/convert|due-bills\/\d+\/settle|wholesale\/\d+\/payments|payment-requests\/\d+\/paid|expenses|drawer\/(move|close)|gift-cards|customers\/\d+\/wallet)$/;
+const ONCE = /^\/(orders|cake-orders|orders\/\d+\/(payments|fulfill|refund-out|return|waive)|cake-orders\/\d+\/settle|estimates\/\d+\/convert|due-bills\/\d+\/settle|wholesale\/\d+\/payments|payment-requests\/\d+\/paid|expenses|drawer\/(move|close)|day\/eod\/(prepare|approve)|gift-cards|customers\/\d+\/wallet)$/;
 app.use('/api', (req, res, next) => {
   const raw = req.get('idempotency-key');
   if (!raw || req.method !== 'POST' || !ONCE.test(req.path)) return next();
@@ -696,11 +706,8 @@ function totpStep(secret, code, lastStep) {
   return null;
 }
 // Five wrong passwords or codes for one sign-in name pause it for 15 minutes.
-const loginFails = new Map();
 function loginFailed(login) {
-  const f = loginFails.get(login) || { n: 0, until: 0 };
-  if (++f.n >= 5) { f.until = Date.now() + 15 * 60_000; f.n = 0; console.warn(`[security] dashboard sign-in for ${login} paused after 5 failures`); }
-  loginFails.set(login, f);
+  if (lockouts.fail('dash-login', login, { max: 5, windowMs: 60 * 60_000, lockMs: 15 * 60_000 })) log.warn('security', `dashboard sign-in for ${login} paused after 5 failures`);
 }
 const endDashSessions = (userId, keepToken = null) => db.prepare("DELETE FROM sessions WHERE user_id = ? AND app = 'dash' AND token IS NOT ?").run(userId, keepToken);
 function setPasswordOr400(userId, password) {
@@ -711,8 +718,8 @@ app.post('/api/auth/dash/login', h((req, res) => {
   rateLimit(req, 'dash-login', 30, 600_000);
   const login = normLogin(req.body?.login);
   if (!login) throw new HttpError(400, 'Enter your email address or 10-digit mobile number');
-  const f = loginFails.get(login);
-  if (f?.until > Date.now()) throw new HttpError(429, `Too many wrong tries — try again in ${Math.ceil((f.until - Date.now()) / 60000)} min`);
+  const wait = lockouts.waitMs('dash-login', login);
+  if (wait) throw new HttpError(429, `Too many wrong tries — try again in ${Math.ceil(wait / 60000)} min`);
   const u = db.prepare('SELECT * FROM users WHERE login = ? AND active = 1').get(login);
   // Hash even when nobody matches, so the answer takes as long either way.
   const ok = checkPin(String(req.body.password ?? ''), u?.password_hash || 'a0a0a0a0a0a0a0a0:' + '0'.repeat(64)) && !!u?.password_hash;
@@ -724,7 +731,7 @@ app.post('/api/auth/dash/login', h((req, res) => {
     if (step == null) { loginFailed(login); throw new HttpError(401, 'That code is wrong or has expired', { code: 'OTP' }); }
     db.prepare('UPDATE users SET totp_last = ? WHERE id = ?').run(step, u.id);
   }
-  loginFails.delete(login);
+  lockouts.clear('dash-login', login);
   const token = randomBytes(24).toString('base64url');
   requestContext().outletId = activeOutlet(u.home_outlet) || 1;
   db.prepare("INSERT INTO sessions (token, user_id, outlet_id, app) VALUES (?, ?, ?, 'dash')").run(token, u.id, requestContext().outletId);
@@ -2010,13 +2017,20 @@ function priceCake(d) {
 }
 app.post('/api/cake-price', h(req => priceCake(req.body || {})));
 
+// R140: the most each kind of upload may be, in one place. Photos are made smaller in the browser before they are sent
+// (at most 1600 pixels, JPEG), so a phone's 12 MB photo arrives as a few hundred KB. Excel imports are read in memory
+// and never saved, so nothing is left behind to delete.
+const MB = 1024 * 1024;
+export const UPLOAD_LIMITS = { photo: 3 * MB, shop_photo: 3 * MB, voice: 6 * MB, import: 5 * MB };
+const tooBig = (buf, kind, what) => need(buf.length > 0 && buf.length <= UPLOAD_LIMITS[kind], `${what} must be under ${UPLOAD_LIMITS[kind] / MB} MB`);
+
 // Voice notes for decorators, recorded in the browser (WebM/Ogg on Chrome and Android, MP4 on iPhone).
 const AUDIO_TYPES = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav' };
 app.post('/api/uploads/audio', h(req => {
   const m = /^data:(audio\/[a-z0-9]+)(?:;[^,;]*)*;base64,(.+)$/.exec(String(req.body.data_url || ''));
   need(m && AUDIO_TYPES[m[1]], 'Upload a voice recording (WebM, Ogg, MP4, MP3 or WAV)');
   const buf = Buffer.from(m[2], 'base64');
-  need(buf.length > 0 && buf.length <= 6 * 1024 * 1024, 'Voice note must be under 6 MB (about 3 minutes)');
+  tooBig(buf, 'voice', 'A voice note (about 3 minutes)');
   const file = `${randomUUID()}.${AUDIO_TYPES[m[1]]}`;
   writeFileSync(join(uploadsDir, file), buf);
   return { url: `/uploads/${file}` };
@@ -2028,7 +2042,7 @@ const saveImage = dataUrl => {
   const m = /^data:(image\/[a-z]+);base64,(.+)$/.exec(String(dataUrl || ''));
   need(m && IMAGE_TYPES[m[1]], 'Upload a JPEG, PNG or WebP image');
   const buf = Buffer.from(m[2], 'base64');
-  need(buf.length > 0 && buf.length <= 8 * 1024 * 1024, 'Image must be under 8 MB');
+  tooBig(buf, 'photo', 'A photo');
   const file = `${randomUUID()}.${IMAGE_TYPES[m[1]]}`;
   writeFileSync(join(uploadsDir, file), buf);
   return `/uploads/${file}`;
@@ -4854,6 +4868,8 @@ app.get('/pay/:token/qr.svg', async (req, res) => {
 // Order updates as pre-approved WhatsApp templates. Messages are queued in whatsapp_messages (once per
 // order + event + ref) and sent in the background, with retries. See docs/WHATSAPP.md for the templates.
 const WA_API = process.env.WHATSAPP_API_BASE || 'https://graph.facebook.com/v21.0';
+// R136, R137: calls to WhatsApp, Razorpay, email and the cloud go through one helper, and their work is kept as jobs.
+export const outside = createOutside(db);
 const WA_TEMPLATES = { confirmed: 'cg_order_confirmed', payment_link: 'cg_payment_link', paid: 'cg_payment_received', ready: 'cg_order_ready', reminder: 'cg_pickup_reminder' };
 const waOn = () => { const s = getSettings(); return !!(s.whatsapp_token && s.whatsapp_phone_id); };
 const waWanted = ev => waOn() && String(getSettings().wa_events || '').split(',').includes(ev);
@@ -4893,37 +4909,45 @@ function notify(orderId, event, extra = {}) {
     }[event].map(v => String(v || '-').replace(/\s*\n\s*/g, ' ').slice(0, 300));
     const r = db.prepare('INSERT OR IGNORE INTO whatsapp_messages (order_id, customer_id, event, ref, to_number, template, params) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(o.id, c.id, event, extra.ref || '', to, WA_TEMPLATES[event], JSON.stringify(params));
-    if (r.changes) setImmediate(waFlush);
-  } catch (e) { console.error(`[whatsapp] could not queue ${event} for order ${orderId}: ${e.message}`); }
+    if (r.changes) { const id = Number(r.lastInsertRowid); outside.add('whatsapp', id, 'whatsapp'); setImmediate(() => outside.runNow('whatsapp', id).catch(() => {})); }
+  } catch (e) { log.error('whatsapp', `could not queue ${event} for order ${orderId}: ${e.message}`); }
 }
 const waQueued = (orderId, event, ref) => !!db.prepare('SELECT 1 FROM whatsapp_messages WHERE order_id = ? AND event = ? AND ref = ?').get(orderId, event, ref);
 async function waPost(to, template) {
   const s = getSettings();
-  const res = await fetch(`${WA_API}/${encodeURIComponent(s.whatsapp_phone_id)}/messages`, { method: 'POST', signal: AbortSignal.timeout(15000),
-    headers: { authorization: `Bearer ${s.whatsapp_token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'template', template }) });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error?.error_user_msg || data.error?.message || `error ${res.status}`);
-  return data.messages?.[0]?.id || null;
+  return outside.call('whatsapp', async signal => {
+    const res = await fetch(`${WA_API}/${encodeURIComponent(s.whatsapp_phone_id)}/messages`, { method: 'POST', signal,
+      headers: { authorization: `Bearer ${s.whatsapp_token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'template', template }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error?.error_user_msg || data.error?.message || `error ${res.status}`);
+    return data.messages?.[0]?.id || null;
+  });
 }
-let waBusy = false;
-async function waFlush() {
-  if (waBusy || !waOn()) return;
-  waBusy = true;
+// R137: one job per message. A failure is tried again after 1, 5 and 30 minutes, then shown on the dashboard.
+// While WhatsApp is resting or unreachable the message waits; the bill was saved long before.
+outside.handle('whatsapp', async ref => {
+  const m = db.prepare('SELECT * FROM whatsapp_messages WHERE id = ?').get(Number(ref));
+  if (!m || m.status === 'sent') return;
+  if (!waOn()) throw new Error('WhatsApp is not set up');
   try {
-    const due = db.prepare(`SELECT * FROM whatsapp_messages WHERE status = 'queued'
-      OR (status = 'failed' AND attempts < 3 AND created_at > datetime('now','localtime','-1 day')) ORDER BY id LIMIT 25`).all();
-    for (const m of due) {
-      try {
-        const wamid = await waPost(m.to_number, { name: m.template, language: { code: getSettings().whatsapp_lang || 'en' },
-          components: [{ type: 'body', parameters: JSON.parse(m.params).map(text => ({ type: 'text', text })) }] });
-        db.prepare("UPDATE whatsapp_messages SET status = 'sent', wamid = ?, error = NULL, attempts = attempts + 1, sent_at = datetime('now','localtime') WHERE id = ?").run(wamid, m.id);
-      } catch (e) {
-        db.prepare("UPDATE whatsapp_messages SET status = 'failed', error = ?, attempts = attempts + 1 WHERE id = ?").run(String(e.message).slice(0, 300), m.id);
-        console.error(`[whatsapp] message ${m.id} (${m.event}) failed: ${e.message}`);
-      }
+    const wamid = await waPost(m.to_number, { name: m.template, language: { code: getSettings().whatsapp_lang || 'en' },
+      components: [{ type: 'body', parameters: JSON.parse(m.params).map(text => ({ type: 'text', text })) }] });
+    db.prepare("UPDATE whatsapp_messages SET status = 'sent', wamid = ?, error = NULL, attempts = attempts + 1, sent_at = datetime('now','localtime') WHERE id = ?").run(wamid, m.id);
+  } catch (e) {
+    if (!e.resting) {
+      db.prepare("UPDATE whatsapp_messages SET status = 'failed', error = ?, attempts = attempts + 1 WHERE id = ?").run(String(e.message).slice(0, 300), m.id);
+      log.error('whatsapp', `message ${m.id} (${m.event}) failed: ${e.message}`);
     }
-  } finally { waBusy = false; }
+    throw e;
+  }
+});
+// Messages queued before jobs existed get one, then everything due is tried.
+async function waFlush() {
+  for (const m of db.prepare("SELECT id FROM whatsapp_messages WHERE status IN ('queued','failed') AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = 'whatsapp' AND j.ref = CAST(whatsapp_messages.id AS TEXT))").all()) {
+    outside.add('whatsapp', m.id, 'whatsapp');
+  }
+  return outside.runDue();
 }
 // Reminders for tomorrow's pickups and deliveries, once a day at the set time.
 function waReminders() {
@@ -4942,8 +4966,12 @@ app.post('/api/settings/whatsapp-test', h(async req => {
   return { ok: true, wamid };
 }));
 app.post('/api/orders/:id/whatsapp/:msgId/retry', h(req => {
-  db.prepare("UPDATE whatsapp_messages SET status = 'queued', attempts = 0 WHERE id = ? AND order_id = ? AND status = 'failed'").run(req.params.msgId, req.params.id);
-  setImmediate(waFlush);
+  const r = db.prepare("UPDATE whatsapp_messages SET status = 'queued', attempts = 0 WHERE id = ? AND order_id = ? AND status = 'failed'").run(req.params.msgId, req.params.id);
+  if (r.changes) {
+    const job = outside.add('whatsapp', Number(req.params.msgId), 'whatsapp');
+    if (job.status === 'failed') outside.retry(job.id);
+    setImmediate(() => outside.runNow('whatsapp', Number(req.params.msgId)).catch(() => {}));
+  }
   return { ok: true };
 }));
 
@@ -4954,9 +4982,17 @@ const RZP_API = process.env.RAZORPAY_API_BASE || 'https://api.razorpay.com';
 const rzpOn = () => { const s = getSettings(); return !!(s.razorpay_key_id && s.razorpay_key_secret); };
 async function rzp(method, path, body) {
   const s = getSettings();
-  const res = await fetch(RZP_API + path, { method, signal: AbortSignal.timeout(15000), body: body ? JSON.stringify(body) : undefined,
-    headers: { authorization: `Basic ${Buffer.from(`${s.razorpay_key_id}:${s.razorpay_key_secret}`).toString('base64')}`, 'content-type': 'application/json' } });
-  const data = await res.json().catch(() => ({}));
+  let res, data;
+  try {
+    // R136: no answer or a server error counts against Razorpay; a refusal of this request (4xx) does not.
+    ({ res, data } = await outside.call('razorpay', async signal => {
+      const r = await fetch(RZP_API + path, { method, signal, body: body ? JSON.stringify(body) : undefined,
+        headers: { authorization: `Basic ${Buffer.from(`${s.razorpay_key_id}:${s.razorpay_key_secret}`).toString('base64')}`, 'content-type': 'application/json' } });
+      const d = await r.json().catch(() => ({}));
+      if (r.status >= 500) throw new Error(`error ${r.status}`);
+      return { res: r, data: d };
+    }));
+  } catch (e) { throw new HttpError(e.resting ? 503 : 502, `Razorpay: ${e.message}`); }
   if (!res.ok) throw new HttpError(502, `Razorpay: ${data.error?.description || `error ${res.status}`}`);
   return data;
 }
@@ -4971,7 +5007,7 @@ async function rzpReconcile(pr) {
       const pid = link.payments?.[0]?.payment_id || null;
       markRequestPaid(pr.id, { method: 'online', note: `Razorpay ${pid || link.id}`, gatewayPaymentId: pid });
     }
-  } catch (e) { console.error(`[razorpay] status check for request ${pr.id} failed: ${e.message}`); }
+  } catch (e) { log.error('razorpay', `status check for request ${pr.id} failed: ${e.message}`); }
 }
 
 app.get('/pay/:token/go', async (req, res) => {
@@ -5001,7 +5037,7 @@ app.get('/pay/:token/go', async (req, res) => {
     db.prepare('UPDATE payment_requests SET gateway_link_id = ?, gateway_url = ? WHERE id = ?').run(link.id, link.short_url, pr.id);
     res.redirect(303, link.short_url);
   } catch (e) {
-    console.error(`[razorpay] could not start payment: ${e.message}`);
+    log.error('razorpay', `could not start payment: ${e.message}`);
     back('gateway');
   }
 });
@@ -5016,9 +5052,9 @@ app.get('/pay/:token/done', (req, res) => {
         `${q.razorpay_payment_link_id}|${q.razorpay_payment_link_reference_id}|${q.razorpay_payment_link_status}|${q.razorpay_payment_id}`);
       if (sameHex(String(q.razorpay_signature || ''), expected)) {
         markRequestPaid(pr.id, { method: 'online', note: `Razorpay ${q.razorpay_payment_id}`, gatewayPaymentId: String(q.razorpay_payment_id) });
-      } else console.warn(`[razorpay] bad callback signature for request ${pr.id}`);
+      } else log.warn('razorpay', `bad callback signature for request ${pr.id}`);
     }
-  } catch (e) { console.error(`[razorpay] callback: ${e.message}`); }
+  } catch (e) { log.error('razorpay', `callback: ${e.message}`); }
   res.redirect(303, `/pay/${encodeURIComponent(req.params.token)}`);
 });
 
@@ -5033,7 +5069,7 @@ app.post('/razorpay/webhook', (req, res) => {
       const pr = linkId && db.prepare('SELECT * FROM payment_requests WHERE gateway_link_id = ?').get(linkId);
       if (pr) markRequestPaid(pr.id, { method: 'online', note: `Razorpay ${pid || linkId}`, gatewayPaymentId: pid });
     }
-  } catch (e) { console.error(`[razorpay] webhook: ${e.message}`); }
+  } catch (e) { log.error('razorpay', `webhook: ${e.message}`); }
   res.json({ ok: true });
 });
 
@@ -5334,7 +5370,7 @@ function autoGenerate() {
   if (s.wholesale_auto_generate !== '1' || !modules.on('wholesale')) return;
   const lead = Math.max(0, Math.min(14, Number(s.wholesale_lead_days) || 0));
   for (let i = 0; i <= lead; i++) {
-    try { generateStanding(addDaysStr(today(), i)); } catch (err) { console.error('Standing order generation failed:', err.message); }
+    try { generateStanding(addDaysStr(today(), i)); } catch (err) { log.error('standing-orders', `generation failed: ${err.message}`); }
   }
 }
 
@@ -5549,16 +5585,9 @@ app.get('/api/layer-report', h(req => {
 
 // ---------- Public endpoints: rate limiting ----------
 // Simple per-IP sliding window; the shop and portal are open to the internet.
-const hits = new Map();
 function rateLimit(req, bucket, max, windowMs) {
-  const key = `${bucket}|${req.ip}`;
-  const now = Date.now();
-  const list = (hits.get(key) || []).filter(t => now - t < windowMs);
-  if (list.length >= max) throw new HttpError(429, 'Too many requests — please wait a little and try again');
-  list.push(now);
-  hits.set(key, list);
+  if (!lockouts.hit(`rate:${bucket}`, req.ip, { max, windowMs })) throw new HttpError(429, 'Too many requests — please wait a little and try again');
 }
-setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (!v.some(t => now - t < 3_600_000)) hits.delete(k); }, 600_000).unref();
 
 const cleanText = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
 const phoneDigits = v => String(v || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
@@ -5606,7 +5635,7 @@ app.post('/api/shop/upload', h(req => {
   const m = /^data:(image\/(jpeg|png|webp));base64,(.+)$/.exec(String(req.body.data_url || ''));
   need(m, 'Upload a JPEG, PNG or WebP photo');
   const buf = Buffer.from(m[3], 'base64');
-  need(buf.length > 0 && buf.length <= 5 * 1024 * 1024, 'Photos must be under 5 MB');
+  tooBig(buf, 'shop_photo', 'A photo');
   const file = `${randomUUID()}.${IMAGE_TYPES[m[1]]}`;
   writeFileSync(join(uploadsDir, file), buf);
   return { url: `/uploads/${file}` };
@@ -7976,7 +8005,7 @@ function menuBook() {
 function menuImport(file, apply) {
   need(typeof file === 'string' && file, 'Choose the Excel file');
   const buf = Buffer.from(file, 'base64');
-  need(buf.length <= 5 * 1024 * 1024, 'That file is too large. The limit is 5 MB');
+  tooBig(buf, 'import', 'The Excel file');
   let sheet;
   try { sheet = readFirstSheet(buf); } catch { need(false, 'That file could not be read. Save it as an Excel workbook (.xlsx) and try again'); }
   need(sheet.length, 'The first sheet is empty');
@@ -8063,7 +8092,7 @@ function menuImport(file, apply) {
 function materialImport(file, apply, by) {
   need(typeof file === 'string' && file, 'Choose the Excel file');
   const buf = Buffer.from(file, 'base64');
-  need(buf.length <= 5 * 1024 * 1024, 'That file is too large. The limit is 5 MB');
+  tooBig(buf, 'import', 'The Excel file');
   let sheet;
   try { sheet = readFirstSheet(buf); } catch { need(false, 'That file could not be read. Save it as an Excel workbook (.xlsx) and try again'); }
   need(sheet.length, 'The first sheet is empty');
@@ -8363,7 +8392,8 @@ function mailer() {
   // "test" builds the message without sending it (used to check scheduling end to end).
   if (s.smtp_host === 'test') return nodemailer.createTransport({ streamTransport: true, buffer: true, newline: 'unix' });
   return nodemailer.createTransport({ host: s.smtp_host, port: Number(s.smtp_port) || 587, secure: s.smtp_secure === '1',
-    auth: s.smtp_user ? { user: s.smtp_user, pass: s.smtp_pass } : undefined });
+    auth: s.smtp_user ? { user: s.smtp_user, pass: s.smtp_pass } : undefined,
+    connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 10_000 });   // R136: 10 seconds
 }
 async function runSaved(id, { reschedule = true } = {}) {
   const r = db.prepare('SELECT * FROM saved_reports WHERE id = ?').get(id);
@@ -8375,30 +8405,41 @@ async function runSaved(id, { reschedule = true } = {}) {
     const t = mailer();
     if (!t) db.prepare("UPDATE report_runs SET email_error = 'No email server set up (Settings → Reports email)' WHERE id = ?").run(runId);
     else {
-      try {
-        const s = getSettings();
-        const info = await t.sendMail({
-          from: s.smtp_from || s.smtp_user || `reports@${(s.bakery_name || 'bakery').replace(/\W+/g, '').toLowerCase()}.local`,
-          to: r.email_to, subject: `${s.bakery_name} · ${r.name} · ${model.period.label}`,
-          html: renderReportHtml(model), text: `${r.name}\n${model.period.label}\n\nThe full report is attached (Excel and CSV).`,
-          attachments: [{ filename: `${r.name.replace(/[^\w-]+/g, '_')}.xlsx`, content: reportXlsx(model) },
-            { filename: `${r.name.replace(/[^\w-]+/g, '_')}.csv`, content: renderReportCsv(model) }],
-        });
-        db.prepare('UPDATE report_runs SET emailed_to = ?, email_error = NULL WHERE id = ?').run(r.email_to + (info.message ? ` (test: ${info.message.length} bytes built, not sent)` : ''), runId);
-      } catch (err) {
-        db.prepare('UPDATE report_runs SET email_error = ? WHERE id = ?').run(String(err.message).slice(0, 300), runId);
-      }
+      // R137: the email is a job: tried now, and again after 1, 5 and 30 minutes if the email server cannot be reached.
+      outside.add('report-email', runId, 'email');
+      await outside.runNow('report-email', runId).catch(() => {});
     }
   }
   return db.prepare('SELECT id, saved_report_id, name, ran_at, emailed_to, email_error FROM report_runs WHERE id = ?').get(runId);
 }
+outside.handle('report-email', async ref => {
+  const run = db.prepare('SELECT * FROM report_runs WHERE id = ?').get(Number(ref));
+  const r = run && db.prepare('SELECT * FROM saved_reports WHERE id = ?').get(run.saved_report_id);
+  if (!run || !r?.email_to || run.emailed_to) return;
+  const t = mailer();
+  if (!t) { db.prepare("UPDATE report_runs SET email_error = 'No email server set up (Settings → Reports email)' WHERE id = ?").run(run.id); return; }
+  const model = JSON.parse(run.model), s = getSettings();
+  try {
+    const info = await outside.call('email', () => t.sendMail({
+      from: s.smtp_from || s.smtp_user || `reports@${(s.bakery_name || 'bakery').replace(/\W+/g, '').toLowerCase()}.local`,
+      to: r.email_to, subject: `${s.bakery_name} · ${run.name} · ${model.period.label}`,
+      html: renderReportHtml(model), text: `${run.name}\n${model.period.label}\n\nThe full report is attached (Excel and CSV).`,
+      attachments: [{ filename: `${run.name.replace(/[^\w-]+/g, '_')}.xlsx`, content: reportXlsx(model) },
+        { filename: `${run.name.replace(/[^\w-]+/g, '_')}.csv`, content: renderReportCsv(model) }],
+    }));
+    db.prepare('UPDATE report_runs SET emailed_to = ?, email_error = NULL WHERE id = ?').run(r.email_to + (info.message ? ` (test: ${info.message.length} bytes built, not sent)` : ''), run.id);
+  } catch (err) {
+    db.prepare('UPDATE report_runs SET email_error = ? WHERE id = ?').run(String(err.message).slice(0, 300), run.id);
+    throw err;
+  }
+});
 let schedulerBusy = false;
 async function runDueReports() {
   if (schedulerBusy) return;
   schedulerBusy = true;
   try {
     for (const r of db.prepare('SELECT id FROM saved_reports WHERE schedule IS NOT NULL AND next_run IS NOT NULL AND next_run <= ?').all(nowLocal())) {
-      try { await runSaved(r.id); } catch (err) { console.error('Scheduled report failed:', err.message); }
+      try { await runSaved(r.id); } catch (err) { log.error('reports', `scheduled report failed: ${err.message}`); }
     }
   } finally { schedulerBusy = false; }
 }
@@ -8760,10 +8801,47 @@ function eodReport(date) {
 // ---------- Backups (admin) ----------
 app.get('/api/backups', h(() => {
   const s = getSettings();
+  const site = HUB ? null : siteSync.status();
   return { backups: listBackups(), dir: backupsDir, extra_dir: process.env.BACKUP_DIR || s.backup_dir || '',
-    extra_dir_from_env: !!process.env.BACKUP_DIR, ...backupStatus };
+    extra_dir_from_env: !!process.env.BACKUP_DIR, ...backupStatus, drills: drills(db, 6),   // R135
+    offsite: site?.enrolled ? { on: true, at: site.offsite_at, name: site.offsite_name, error: site.offsite_error } : { on: false } };   // R134
 }));
 app.post('/api/backups', h(() => backupNow(db, getSettings(), 'manual')));
+// R135: try putting the newest backup back, on a copy, and log the result.
+app.post('/api/backups/drill', h(req => restoreDrill(db, { by: req.user.name })));
+// R141: one printed page for the shop: what to do when the power goes or the computer dies. Filled in from this shop's
+// own settings and backups; the blanks are for the owner to write in by hand (never a password or PIN).
+app.get('/api/backups/sheet', (req, res) => {
+  const s = getSettings(), last = listBackups()[0], site = HUB ? null : siteSync.status();
+  const when = t => (t ? new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'none yet');
+  const extra = process.env.BACKUP_DIR || s.backup_dir || '';
+  const line = '<span class="blank"></span>';
+  res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>If the shop computer dies · ${escHtml(s.bakery_name)}</title><style>
+body{font:14px/1.45 system-ui,"Segoe UI",sans-serif;color:#111;max-width:760px;margin:24px auto;padding:0 16px}h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:16px 0 4px}
+ol{margin:4px 0;padding-left:22px}li{margin:2px 0}.muted{color:#555}.box{border:1px solid #999;border-radius:6px;padding:8px 12px;margin-top:10px}
+.blank{display:inline-block;min-width:220px;border-bottom:1px solid #555;height:1em}@media print{body{margin:0}button{display:none}}</style></head><body>
+<button onclick="print()">Print</button>
+<h1>If the shop computer dies</h1><div class="muted">${escHtml(s.bakery_name)}${s.phone ? ` · ${escHtml(s.phone)}` : ''} · printed ${escHtml(when(Date.now()))}. Keep this page by the till.</div>
+<div class="box"><strong>Last backup on this computer:</strong> ${escHtml(when(last?.created))}<br>
+<strong>Copy in the BakeWise cloud:</strong> ${site?.enrolled ? escHtml(when(site.offsite_at)) : 'not linked to the cloud yet'}<br>
+<strong>Second copy folder:</strong> ${extra ? escHtml(extra) : 'not set'}<br>
+<strong>Spare laptop kept at:</strong> ${line}<br><strong>BakeWise support phone:</strong> ${line}<br><strong>Who in the shop can do this:</strong> ${line}</div>
+<h2>1. The power goes</h2><ol>
+<li>The UPS keeps the computer and the internet box on. Keep billing.</li>
+<li>If the power is not back in 10 minutes, finish the bill on screen, then shut the computer down properly (Start, Power, Shut down) before the UPS runs out.</li>
+<li>Until it is back, write bills on the paper bill book, with the time on each.</li></ol>
+<h2>2. The computer will not start, or stops and does not come back</h2><ol>
+<li>Note the time. Bill on the paper bill book from now on.</li>
+<li>Take out the spare laptop. Plug it into power and connect it to the shop's Wi-Fi or cable.</li>
+<li>Phone BakeWise support. They put the last backup on the spare laptop (from the cloud copy or the second copy folder) and start BakeWise. This takes about 15 minutes.</li>
+<li>Counters and phones: open the new counter address support gives you.</li>
+<li>Type the paper bills into BakeWise, oldest first, and keep the paper with the day's papers.</li></ol>
+<h2>3. Once a month</h2><ol>
+<li>Switch the spare laptop on and let it update, so it is ready.</li>
+<li>Check the Backups screen says the last backup, the cloud copy and the last restore drill are recent.</li>
+<li>Press the UPS's test button, or switch its power off for a minute: the computer must stay on.</li></ol>
+<p class="muted">Never write a password or PIN on this page.</p></body></html>`);
+});
 app.get('/api/backups/:name', (req, res) => {
   const file = backupFile(req.params.name);
   if (!file) return res.status(404).json({ error: 'No such backup' });
@@ -8778,8 +8856,22 @@ const APP_VERSION = (() => { try { return JSON.parse(readFileSync(join(root, 'pa
 // The cloud's own data: the server's SQLite file, or hosted PostgreSQL when HUB_DATABASE_URL is set (R121).
 export const hubDb = HUB ? await openHubDb(db) : null;
 export const hubStore = HUB ? createHubStore(hubDb) : null;
-if (hubStore) registerHubRoutes(app, hubStore);
-export const siteSync = createSiteSync(db, { appVersion: APP_VERSION });
+// R131, R132, R134: the cloud keeps each site's latest report and its backups, and sends alerts by Telegram.
+export const hubHealth = HUB ? createHubHealth(hubDb, { dir: join(dataDir, 'site-backups'), send: telegramSender() }) : null;
+if (hubStore) registerHubRoutes(app, hubStore, hubHealth);
+// R131: what this site reports every minute. Counts and times only.
+const localMs = t => (t ? Date.parse(String(t).replace(' ', 'T')) || null : null);
+function siteHealth() {
+  const lastBill = db.prepare('SELECT created_at FROM orders ORDER BY id DESC LIMIT 1').get()?.created_at;
+  const backup = listBackups()[0], drill = lastDrill(db, true);
+  let disk = null;
+  try { const f = statfsSync(dataDir); disk = f.blocks ? Math.round((1 - f.bavail / f.blocks) * 1000) / 10 : null; } catch { /* not every system says */ }
+  return { last_bill_ms: localMs(lastBill), last_backup_ms: backup ? Date.parse(backup.created) : null, last_drill_ms: localMs(drill?.at),
+    errors_hour: errorsSince(), disk_used_pct: disk, trading: !!db.prepare("SELECT 1 AS x FROM business_days WHERE status != 'closed' LIMIT 1").get() };
+}
+export const siteSync = createSiteSync(db, { appVersion: APP_VERSION, log, health: siteHealth, fetchImpl: outside.fetchVia('cloud') });
+// R134: every nightly and End of Day backup also goes to the BakeWise cloud, once this computer is a site. Nothing to switch on.
+backupHooks.afterBackup = (file, name, kind) => { if (!HUB && kind !== 'manual' && siteSync.site()) siteSync.uploadBackup(file, name); };
 // The sync modules report a refusal as an error with a status; it becomes a normal refusal here, not a logged crash.
 const refusal = e => { throw e?.status ? new HttpError(e.status, e.message, e.extra) : e; };
 // R116: the hub holds every bakery. Its Sites screen is for the cloud's operator; every figure is read for one named bakery.
@@ -8792,6 +8884,29 @@ app.get('/api/sync/status', h(async req => {
   const view = await hubStore.forBakery(chosen.id);
   const [sites, figures, logins, whatsapp] = [await view.sites(), await view.figures(date), await hubAccounts.logins(chosen.id), await view.whatsapp(date.slice(0, 7))];
   return { role: 'hub', store: hubStore.kind, date, bakeries, bakery: view.bakery, modules: MODULES, packages: PACKAGES, backup: hubBackupState(), sites: sites.map(x => ({ ...x, minutes_ago: minutesSince(x.last_batch_at) })), figures, logins, whatsapp };
+}));
+// R138: the till's light. Green: all well. Amber: messages or emails waiting, or a service resting after failures.
+// Red: this computer is linked to the BakeWise cloud and has not reached it for an hour.
+export function statusLight(now = Date.now()) {
+  const st = outside.state(), reasons = [];
+  const site = HUB ? null : siteSync.status();
+  if (site?.enrolled) {
+    const ok = site.last_ok_at ? Date.parse(site.last_ok_at) : Date.parse(String(db.prepare('SELECT enrolled_at FROM sync_site').get()?.enrolled_at || '').replace(' ', 'T'));
+    if (!Number.isFinite(ok) || now - ok > 3600_000) reasons.push({ level: 'red', text: 'The BakeWise cloud has not been reached for over an hour. Bills are safe here and go up when the line is back.' });
+  }
+  const waiting = Object.values(st.waiting).reduce((a, b) => a + b, 0);
+  if (waiting) reasons.push({ level: 'amber', text: `${waiting} message${waiting === 1 ? '' : 's'} waiting to go out` });
+  for (const s of st.services.filter(x => x.resting)) reasons.push({ level: 'amber', text: `${s.name} is not answering; trying again shortly` });
+  if (st.failed.length) reasons.push({ level: 'amber', text: `${st.failed.length} could not be sent: see Settings → Outside services` });
+  const light = reasons.some(r => r.level === 'red') ? 'red' : reasons.length ? 'amber' : 'green';
+  return { light, reasons };
+}
+app.get('/api/status/light', h(() => statusLight()));
+app.get('/api/outside', h(() => outside.state()));
+app.post('/api/outside/jobs/:id/retry', h(async req => {
+  need(outside.retry(Number(req.params.id)), 'That job is not waiting to be tried again');
+  await outside.runDue();
+  return outside.state();
 }));
 app.post('/api/sync/enrol', h(async req => {
   need(!HUB, 'This computer is the BakeWise cloud. Sites are added in the list below.');
@@ -8827,17 +8942,14 @@ app.post('/api/hub/bakeries/:id/plan', h(req => {
 // from the signed-in login; any bakery named in the request is ignored. The cloud's operator adds the first login.
 export const hubAccounts = HUB ? createHubAccounts(hubDb) : null;
 const CLOUD_COOKIE = 'bw_cloud';
-const cloudFails = new Map();   // per address: many wrong passwords or codes pause sign-in from there for 15 minutes
+// Per address: many wrong passwords or codes pause sign-in from there for 15 minutes (kept in the database, R133).
 function cloudGuard(req) {
-  const f = cloudFails.get(req.ip);
-  if (f?.until > Date.now()) throw new HttpError(429, `Too many wrong tries from here. Try again in ${Math.ceil((f.until - Date.now()) / 60000)} min.`);
+  const wait = lockouts.waitMs('cloud-ip', req.ip);
+  if (wait) throw new HttpError(429, `Too many wrong tries from here. Try again in ${Math.ceil(wait / 60000)} min.`);
 }
 function cloudResult(req, ok) {
   if (ok) return;
-  const now = Date.now(), f = cloudFails.get(req.ip) || { times: [], until: 0 };
-  f.times = f.times.filter(t => now - t < 15 * 60_000).concat(now);
-  if (f.times.length >= 20) { f.until = now + 15 * 60_000; f.times = []; console.warn(`[security] 20 wrong cloud sign-ins in 15 minutes from ${req.ip}; paused for 15 minutes`); }
-  cloudFails.set(req.ip, f);
+  if (lockouts.fail('cloud-ip', req.ip, { max: 20, windowMs: 15 * 60_000, lockMs: 15 * 60_000 })) { log.warn('security', `20 wrong cloud sign-ins in 15 minutes from ${req.ip}; paused for 15 minutes`); }
 }
 const cloudUser = req => hubAccounts.session(readCookie(req, CLOUD_COOKIE));
 const cloudOnly = fn => h(async (req, res) => {
@@ -8897,7 +9009,7 @@ app.get('/api/hub/bakeries/:id/export', h(async (req, res) => {
   cloudAdmin(req);
   let x;
   try { x = await exportBakery(hubDb, req.params.id, { appVersion: APP_VERSION, by: req.user.name }); } catch (e) { return refusal(e); }
-  console.log(`[hub] ${req.user.name} exported bakery ${x.bakery.id} (${x.bakery.name}): ${x.counts.records} records`);
+  log.info('hub', `${req.user.name} exported bakery ${x.bakery.id} (${x.bakery.name}): ${x.counts.records} records`);
   res.set({ 'Content-Type': 'application/gzip', 'Content-Disposition': `attachment; filename="${x.name}"` }).send(x.bytes);
 }));
 app.post('/api/hub/restore/check', restoreBody, h(async req => {
@@ -8917,7 +9029,7 @@ app.post('/api/hub/restore', restoreBody, h(async req => {
   }
   try {
     const r = await restoreBakery(hubDb, req.body, { confirm: req.get('x-confirm-bakery') ? decodeURIComponent(req.get('x-confirm-bakery')) : '' });
-    console.log(`[hub] ${req.user.name} restored bakery ${r.bakery_id} (${r.bakery}) from the export of ${r.exported_at}`);
+    log.info('hub', `${req.user.name} restored bakery ${r.bakery_id} (${r.bakery}) from the export of ${r.exported_at}`);
     return { ...r, saved_before: saved };
   } catch (e) { return refusal(e); }
 }));
@@ -8937,6 +9049,16 @@ app.get('/api/hub/company', billing(req => {
 // R129: the operator portal's menu counts, tables and one bakery's pages.
 const hubLists = HUB ? createHubLists(hubDb, hubStore) : null;
 const forOperator = req => ({ today: today(), admin: can(req.user, 'admin') });
+// R131: every shop computer the cloud watches, worst first.
+app.get('/api/hub/installations', h(async () => { need(HUB, 'Installations are watched from the BakeWise cloud'); return { sites: await hubHealth.installations(), telegram: !!process.env.TELEGRAM_BOT_TOKEN && !!process.env.TELEGRAM_CHAT_ID }; }));
+// R141: the latest copy of one shop's backup kept in the cloud, so support can put it on a spare computer. Admin only.
+app.get('/api/hub/site-backup/:bakery/:site/latest', (req, res) => {
+  if (!HUB || !can(req.user, 'admin')) return res.status(403).json({ error: 'Only the cloud\'s admin can download a shop\'s backup' });
+  const latest = hubHealth.offsiteList(req.params.bakery, req.params.site)[0];
+  if (!latest) return res.status(404).json({ error: 'No backup from this shop has reached the cloud yet' });
+  log.info('hub', `${req.user.name} downloaded ${latest.name} of bakery ${Number(req.params.bakery)} site ${Number(req.params.site)}`);
+  res.download(join(hubHealth.folder(req.params.bakery, req.params.site), latest.name), latest.name);
+});
 app.get('/api/hub/counts', billing(async req => ({ counts: await hubLists.counts(today(), can(req.user, 'admin')), modules: MODULES, packages: PACKAGES, store: hubStore.kind, backup: hubBackupState() })));
 app.get('/api/hub/list/:name', billing(req => hubLists.list(req.params.name, req.query, forOperator(req))));
 app.get('/api/hub/bakeries/:id/summary', billing(req => hubLists.bakery(req.params.id, forOperator(req))));
@@ -8957,7 +9079,7 @@ app.post('/api/hub/bakeries/:id/billing', billing(req => hubBilling.saveProfile(
 app.post('/api/hub/bakeries/:id/invoices/preview', billing(async req => { const { marks, ...d } = await hubBilling.draft(req.params.id, invoiceOpts(req.body)); return d; }));
 app.post('/api/hub/bakeries/:id/invoices', billing(async req => {
   const inv = await hubBilling.issue(req.params.id, invoiceOpts(req.body), req.user.name);
-  console.log(`[hub] ${req.user.name} issued ${inv.invoice_no} to bakery ${inv.bakery_id} for ${inv.total}`);
+  log.info('hub', `${req.user.name} issued ${inv.invoice_no} to bakery ${inv.bakery_id} for ${inv.total}`);
   return inv;
 }));
 app.get('/api/hub/invoices/:id', billing(async req => { const inv = await hubBilling.get(req.params.id); return { ...inv, html: invoiceHtml(inv) }; }));
@@ -8976,11 +9098,14 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
 export function startServer() {
   return app.listen(PORT, HOST, () => runContext({}, () => {
-  console.log(`BakeWise POS running at http://localhost:${PORT}`);
+  log.info('server', `BakeWise POS running at http://localhost:${PORT}`);
+  pruneLogs();
+  setInterval(() => pruneLogs(), 86_400_000).unref();
   backupIfDue(db, getSettings());
   setInterval(() => runContext({},() => backupIfDue(db, getSettings())), 60 * 1000);
   // The cloud is not a till: no standing orders, report emails or reminders of its own (R127).
   if (HUB) {
+    setInterval(() => runContext({}, () => hubHealth.check().catch(e => log.error('alerts', e.message))), 30_000).unref();   // R132
     if (hubDb.kind !== 'pg') return;
     const nightly = () => backupCloudIfDue(hubDb, [backupsDir, process.env.BACKUP_DIR].filter(Boolean), getSettings());
     nightly();
@@ -8992,7 +9117,14 @@ export function startServer() {
   setInterval(() => runContext({},autoGenerate), 30 * 60 * 1000);
   runDueReports();
   setInterval(() => runContext({},runDueReports), 60 * 1000);
-  setInterval(() => runContext({},() => { try { waReminders(); } catch (e) { console.error(`[whatsapp] reminders: ${e.message}`); } waFlush(); }), 60 * 1000);
+  setInterval(() => runContext({},() => { try { waReminders(); } catch (e) { log.error('whatsapp', `reminders: ${e.message}`); } }), 60 * 1000);
+  waFlush().catch(e => log.error('jobs', e.message));
+  setInterval(() => runContext({}, () => outside.runDue().catch(e => log.error('jobs', e.message))), 15 * 1000);   // R137
 }));
 }
-if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1])startServer();
+if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
+  // A crash is written down before the app stops; the startup task (or start.cmd) starts it again.
+  process.on('uncaughtException', e => { log.error('server', e); process.exit(1); });
+  process.on('unhandledRejection', e => log.error('server', e instanceof Error ? e : String(e)));
+  startServer();
+}
