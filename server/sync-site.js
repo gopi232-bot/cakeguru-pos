@@ -200,9 +200,9 @@ export function createSiteSync(db, { fetchImpl = (...a) => fetch(...a), appVersi
     keepPlan(hello);
     const last = Number(hello.last_seq) || 0;
     if (last > s.acked_seq) {
+      const shift = last - s.acked_seq;   // outside the try, so the warning below can name it
       db.exec('BEGIN');
       try {
-        const shift = last - s.acked_seq;
         db.exec('UPDATE sync_log SET seq = -seq');
         db.prepare('UPDATE sync_log SET seq = -seq + ?').run(shift);
         const top = db.prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM sync_log').get().m;

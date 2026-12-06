@@ -10,6 +10,8 @@
     "test": "node --test tests/*.test.js",
     "test:cloud": "node --env-file=.env.cloud --test tests/multi-site-hub.test.js",
     "check": "node scripts/check-source.mjs",
+    "lint": "eslint .",
+    "coverage": "c8 --reporter=text-summary --reporter=json-summary --report-dir=tmp/coverage --include=server/** --include=public/** node --test tests/*.test.js",
     "backup": "node scripts/backup.js",
     "restore": "node scripts/restore.js",
     "device-code": "node scripts/device-code.js",
@@ -19,7 +21,9 @@
     "finance:trial": "node scripts/finance-trial.mjs",
     "finance:hosted": "node scripts/finance-hosted.mjs",
     "demo:reset": "node scripts/demo-build.mjs",
-    "testdata:3y": "node scripts/test-data-3years.mjs"
+    "testdata:3y": "node scripts/test-data-3years.mjs",
+    "migrations:lock": "node scripts/migrations-lock.mjs",
+    "schema:check": "node scripts/schema-check.mjs"
   },
   "engines": {
     "node": ">=22.13"
@@ -30,5 +34,11 @@
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "c8": "^12.0.0",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0"
   }
 }

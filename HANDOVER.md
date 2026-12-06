@@ -83,7 +83,11 @@ npm run check
 npm test
 ```
 
-Last result, 6 Dec 2026 (Sprint 2): 87 modules checked, **297 tests, 296 pass, 1 skipped** (it needs PostgreSQL), 0 fail. CI (`.github/workflows/verify.yml`) runs check, test and `npm audit --audit-level=high`.
+Also run `npm run lint` (ESLint, bugs only, R144).
+
+Last result, 6 Dec 2026 (Sprint 3): 91 modules checked, lint clean, **302 tests, 301 pass, 1 skipped** (it needs PostgreSQL), 0 fail. CI (`.github/workflows/verify.yml`) runs check, lint, test and `npm audit --audit-level=high`.
+
+**Test coverage, starting figure** (`npm run coverage`, c8, 6 Dec 2026, of the server and shared code the tests load): lines 75.7%, branches 79.4%, functions 81.3%. The report goes to `tmp/coverage/`. The screens in `public/` run only in a browser and are not counted (D16).
 
 20 Nov 2026 training check: 63 modules checked and 210 tests passed. Silent `/finance` role recordings use isolated in-memory example workspaces, never the live or owner demo database. Purchase training is in `outputs/purchase-training/`; Finance, Cashier and Owner recordings are in `outputs/role-training/`. Recording exposed a browser form-field collision: an input named `id` shadows `form.id`. The submit handler now reads the actual HTML id attribute; `tests/finance-form-submit.test.js` covers cashier decisions and outstanding-expense payments. This local correction has not been deployed or committed by the training task.
 
@@ -124,7 +128,8 @@ In PowerShell, set the variables first: `$env:DB_PATH='tmp/trial/demo-copy.sqlit
 | Path | What it holds |
 |---|---|
 | `server/index.js` | The whole API (about 7,900 lines): permissions, sales, cakes, kitchen, reports, wholesale, shop |
-| `server/db.js` | SQLite setup, tables, seed data, `addColumn` migrations |
+| `server/db.js` | SQLite setup, tables, seed data. Its `addColumn` lines are frozen as migration 0001 (R142) |
+| `server/migrate.js`, `server/migrations/` | R142, R143: numbered migrations for the shop and the cloud, `schema_version`, `checksums.json`. Read `server/migrations/README.md` before changing a table |
 | `server/paths.js` | Picks the database from `DB_PATH`. Uploads and backups sit beside the database |
 | `server/backup.js` | Automatic and manual backups |
 | `server/sync-site.js`, `server/sync-hub.js`, `server/hub-db.js`, `server/hub-accounts.js`, `server/hub-export.js`, `server/hub-billing.js` | Sites plan Stage 1: a site's outbox and sender; the cloud copy's receiver (R115); head-office logins on the cloud (R117); one-bakery export and restore (R118); BakeWise's invoices to bakeries (R120); the cloud's database, SQLite or PostgreSQL (R121) |
@@ -201,7 +206,7 @@ The full table is in `docs/business-rules.md` Part 1. In short:
 2. Add `builders[kind] = (p, range) => ({ kpis, tables, notes })`, using the helpers `col`, `ncol`, `sum`, `autoTotals`, `groupBy`, `outletSql`.
 3. `buildReport` sets the date basis. On the client, use `reportBodyHtml(model, { plain: true })` and `reportPrintHtml(model)`.
 
-**A new column:** add an `addColumn('table', 'column', 'TYPE ...')` line in `server/db.js`. It runs at startup and skips columns that exist. Never edit or drop existing data in a migration without the owner's approval and a backup.
+**A new column:** add a numbered file in `server/migrations/shop/` (and a pair in `server/migrations/cloud/` for the cloud), then `npm run migrations:lock`. Read `server/migrations/README.md`. Do not add `addColumn` lines to `server/db.js` any more. Never edit or drop existing data in a migration without the owner's approval; the app takes a backup before a new migration runs.
 
 **The menu format:** `server/assets/menu-upload-format.xlsx` is saved by real Excel so that it keeps its drop-downs and Check column. The upload reads the first sheet by its column headings (`MENU_SHEET` in `server/index.js`). Change both together.
 
@@ -287,6 +292,8 @@ Do not rename these unless asked. Renaming database values would break existing 
 - The demo server once exited on its own with code 4 and no logged reason. **Cause unknown.** It restarted with data intact. If it happens again, capture the log.
 
 ## 12. Open items
+
+6 Dec 2026, Sprint 3 "Numbered migrations and code tools" (R142 to R144), branch `claude/sprint-3-migrations` (on top of Sprint 2): `server/migrate.js`, `server/migrations/` (0001-baseline for the shop and the cloud), `scripts/schema-check.mjs` (`npm run schema:check`), `scripts/migrations-lock.mjs`, `eslint.config.js` (`npm run lint`, in CI), c8 (`npm run coverage`). The schema check passed on the 3-year database, the demo copy and a copy of Cake Guru's database: all at version 1 with the same 90 tables as a new database. ESLint found and fixed one bug in `server/sync-site.js`. Tests: `tests/migrate.test.js`.
 
 6 Dec 2026, Sprint 2 "Outside services can fail" (R136 to R141), branch `claude/sprint-2-outside-services` (on top of Sprint 1): `server/outside.js`; WhatsApp and report emails are jobs run every 15 seconds; Razorpay and the cloud go through the helper; `/api/status/light` and the light beside Lock; `/api/outside` and Settings → Outside services; the cart in `localStorage` (`bw_open_cart`); `UPLOAD_LIMITS` and `FILE_ROUTES` (a new route that takes a file must be added to `FILE_ROUTES`, or it is refused over 2 MB); the sheet at `/api/backups/sheet`; the cloud's `/api/hub/site-backup/:bakery/:site/latest`. Service worker `cg-v122-outside-services`. Tests: `tests/outside.test.js`. Checked in a browser on a sample database: the light and the cart after a refresh. Not done: the done check on a test PC with WhatsApp and Razorpay really switched off.
 

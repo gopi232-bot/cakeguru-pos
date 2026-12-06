@@ -14,7 +14,7 @@ import { log } from './log.js';
 
 // "Within 5 minutes": a site reports every minute, and is called silent after 4 minutes without a report.
 export const LIMITS = { silentMs: 4 * 60_000, backupHours: 26, errorsHour: 10, diskFullPct: 85 };
-const BACKUP_NAME = /^cakeguru-\d{4}-\d{2}-\d{2}_\d{6}-(auto|manual|eod)\.db$/;
+const BACKUP_NAME = /^cakeguru-\d{4}-\d{2}-\d{2}_\d{6}-(auto|manual|eod|migration)\.db$/;
 const num = v => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 const ms = v => { const n = num(v); return n != null && n > 0 ? Math.round(n) : null; };
 const ago = (t, now) => { const m = Math.round((now - t) / 60000); return m < 120 ? `${m} minutes` : `${Math.round(m / 60)} hours`; };

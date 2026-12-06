@@ -6,7 +6,7 @@ import { log } from './log.js';
 
 // A backup is one SQLite file: a consistent snapshot of the database (VACUUM INTO works while the
 // app is running) with the photo uploads stored inside it, so one file is all you need to keep.
-const NAME = /^cakeguru-\d{4}-\d{2}-\d{2}_\d{6}-(auto|manual|eod)\.db$/;
+const NAME = /^cakeguru-\d{4}-\d{2}-\d{2}_\d{6}-(auto|manual|eod|migration)\.db$/;
 const FILES_TABLE = '_backup_files';
 export const status = { last: null, last_error: null, extra_error: null };
 // R134: set by the app, so each new backup also goes to the BakeWise cloud. Called with (file, name, kind).

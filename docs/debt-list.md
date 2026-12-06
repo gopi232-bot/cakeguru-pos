@@ -12,8 +12,6 @@ Each item says what is wrong, why it matters, and which sprint of the plan fixes
 |---|---|---|---|---|---|
 | D1 | `server/index.js` is 8,998 lines and `public/app.js` 7,364. Routes, rules and SQL sit together | Hard to change one feature without risk to another; AI tools cannot read a whole feature at once | Modularity, separation of concerns, coupling, maintainability, context | Yes | Sprints 4 to 6 |
 | D3 | The shop package's `start.cmd` still appends the app's screen output to one `data/server.log` that is never trimmed. (The app's own log is now structured, masked and kept 30 days, R130.) | The file grows for ever on a shop computer | Logging | No | Any week |
-| D11 | Schema changes are 153 `addColumn` lines in `server/db.js`, with no `schema_version` and no backup taken before them | An update cannot say what state a shop's database is in, and cannot be undone | Database migrations, backward compatibility | Yes | Sprint 3 |
-| D12 | No linter or formatter, and no coverage figure | Simple mistakes reach review; nobody knows how much code the 271 tests touch | Maintainability, test coverage | Yes | Sprint 3 |
 | D13 | Most reports filter on `date(o.created_at)`, which cannot use the `created_at` index. Only 14 indexes exist | Reports slow down as years of bills build up (see the timings in `docs/quality-scores.md`) | Indexing, query optimisation, performance | Yes | Sprint 7 |
 | D14 | Shop list APIs return every row and the browser pages them (R76). Only the operator lists page on the server (R129) | Lists slow down and use memory as data grows | Pagination | Yes | Sprint 7 |
 | D15 | Menu, prices and settings are read from the database on every request; month reports add up every bill again | Wasted work on every request | Caching | Yes | Sprint 7 |
@@ -44,6 +42,8 @@ Each item says what is wrong, why it matters, and which sprint of the plan fixes
 | D8 | Messages and report emails are jobs in the database with retries and a failed list (R137); reminders and scheduled reports keep their next time in the database | 6 Dec 2026 | Sprint 2 commit |
 | D9 | Upload limits per kind; 2 MB for routes without a file; imports never saved (R140) | 6 Dec 2026 | Sprint 2 commit |
 | D10 | The open cart is kept in the browser (R139) | 6 Dec 2026 | Sprint 2 commit |
+| D11 | Numbered migrations with `schema_version` and a backup before a new one (R142, R143) | 6 Dec 2026 | Sprint 3 commit |
+| D12 | ESLint for bugs, in CI; coverage measured with c8 (R144). Formatting comes with Prettier in Sprints 4 to 6 | 6 Dec 2026 | Sprint 3 commit |
 | D2 | Wrong-PIN and wrong-password counts and request limits are kept in the database and swept every 10 minutes (R133) | 5 Dec 2026 | Sprint 1 commit |
 | D3 (part) | Every `console.error` goes through `server/log.js`: daily file, request ID, user, route, PINs and phone numbers masked, 30 days kept (R130) | 5 Dec 2026 | Sprint 1 commit |
 | D4 | Shop computers report every minute; the cloud sends Telegram alerts and lists Installations (R131, R132). Needs the owner's Telegram bot to send | 5 Dec 2026 | Sprint 1 commit |

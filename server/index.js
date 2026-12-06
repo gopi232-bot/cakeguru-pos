@@ -22,12 +22,13 @@ import { exportBakery, readExport, restoreBakery } from './hub-export.js';
 import { companyView } from './hub-company.js';
 import { createHubLists } from './hub-lists.js';
 import { createHubGuard } from './hub-guard.js';
-import { backupCloudIfDue, cloudBackup, listCloudBackups } from './hub-backup.js';
+import { backupCloud, backupCloudIfDue, cloudBackup, listCloudBackups } from './hub-backup.js';
 import { createHubBilling, invoiceHtml, STATES } from './hub-billing.js';
 import { errorsSince, log, pruneLogs, useContext } from './log.js';
 import { createHubHealth, telegramSender } from './hub-health.js';
 import { createOutside } from './outside.js';
 import { createLockouts } from './lockouts.js';
+import { migrateCloud, migrateShop } from './migrate.js';
 
 export const app = express();
 app.use(contextMiddleware);
@@ -8859,6 +8860,8 @@ export const hubStore = HUB ? createHubStore(hubDb) : null;
 // R131, R132, R134: the cloud keeps each site's latest report and its backups, and sends alerts by Telegram.
 export const hubHealth = HUB ? createHubHealth(hubDb, { dir: join(dataDir, 'site-backups'), send: telegramSender() }) : null;
 if (hubStore) registerHubRoutes(app, hubStore, hubHealth);
+// R142: the cloud's numbered migrations, after its tables are made. A backup first when a new one runs on a cloud with data.
+if (hubDb) await migrateCloud(hubDb, { backup: () => (hubDb.kind === 'pg' ? backupCloud(hubDb, [backupsDir, process.env.BACKUP_DIR].filter(Boolean)) : backupNow(db, getSettings(), 'migration')) });
 // R131: what this site reports every minute. Counts and times only.
 const localMs = t => (t ? Date.parse(String(t).replace(' ', 'T')) || null : null);
 function siteHealth() {
@@ -9093,6 +9096,10 @@ app.post('/api/hub/bakeries/:id/logins/:uid/reset', h(req => {
   need(HUB, 'Head-office logins are on the BakeWise cloud');
   return hubAccounts.resetLogin(req.params.id, req.params.uid).catch(refusal);
 }));
+
+// R142: the shop's numbered migrations run last, once every module has made its tables. A backup first when a new
+// one runs on a database with bills in it.
+export const schema = migrateShop(db, { backup: () => backupNow(db, getSettings(), 'migration') });
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
