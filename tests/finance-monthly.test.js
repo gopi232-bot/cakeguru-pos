@@ -8,7 +8,8 @@ import { emptyWorkspace } from '../public/finance-workspace-model.js';
 import { initializeMonthly,budgetPlan,monthlyRecord,monthlyActual,expenseOutstanding,ownerSnapshot,vendorBudgetRows,dashboardActivity } from '../public/finance-monthly-model.js';
 import { snapshotHtml } from '../public/finance-monthly-report.js';
 import { PEOPLE,OUTLETS } from '../public/finance-prototype-model.js';
-import { initializeWorkspace,registerFinanceWorkspace,workspaceFor } from '../server/finance-workspace.js';
+import { initializeWorkspace, workspaceFor } from '../server/features/finance/service.js';
+import { registerFinanceWorkspace } from '../server/features/finance/routes.js';
 const planned=()=>{const s=emptyWorkspace('2026-10-01');s.budgets.Rent=420000;return s;};   // a made-up bakery's rent budget
 const today='2026-11-05';
 const vendor={id:'v',name:'Test supplier',opening:0,openingConfirmed:true,openingDate:'2026-10-01',openingDueDate:'2026-10-01',outlet:'Central kitchen',budget:1000,creditDays:15,creditLimit:1000};

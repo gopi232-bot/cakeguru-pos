@@ -7,5 +7,3 @@ A bakery's shops and central kitchens; what each outlet sells and at what price;
 - `data.js`: the `outlets`, `outlet_products`, `dispatch_slots`, `indents` and `indent_items` tables.
 
 For other features: `outletById(id)` and `activeOutlet(id)` from `service.js`.
-
-It needs these from other features, passed in by `server/index.js`: sign-in (`can`, `managerOk`, `userView`), the plan (`modules`), products (`productRows`) and stock (`moveStock`).

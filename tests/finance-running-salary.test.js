@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {emptyWorkspace} from '../public/finance-workspace-model.js';
 import {addRecord,PEOPLE} from '../public/finance-prototype-model.js';
 import {salaryAccountPosition,salaryAccounts} from '../public/finance-balance-adjustments.js';
-import {monthOpeningPreview,applyMonthOpening} from '../server/finance-month-opening.js';
+import {monthOpeningPreview,applyMonthOpening} from '../server/features/finance/month-opening.js';
 const fixture=()=>{const s=emptyWorkspace('2026-10-01');s.employees=[{id:'e',name:'Vinoth'},{id:'other',name:'Other employee'}];s.payroll=[{id:'sep',employeeId:'e',name:'Vinoth',date:'2026-10-01',due:400},{id:'oct',employeeId:'e',name:'Vinoth',date:'2026-11-01',due:600}];return s;};
 test('R110 salary payments settle one employee balance across months and excess becomes an advance',()=>{
  const s=fixture();addRecord(s,PEOPLE.finance,'salaryPayment',{employeeId:'e',date:'2026-11-02',amount:10000,mode:'Bank'});

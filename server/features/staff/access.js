@@ -7,7 +7,11 @@ import { KOT_REPORTS, kotReport, REPORT_GROUP } from '../reports/groups.js';
 import { BILLING_RIGHTS, billingBarred, can, canDash, hasRight, PERM_LABEL, RIGHT_LABEL, roleUsed, rolesOf } from './rights.js';
 import { recordRoleUsed } from './data.js';
 import { deviceOf, deviceTrusted, DEVICE_MSG, findUserByPin, pinGuard, pinResult, sessionUser } from './sign-in.js';
-import { deps, useStaffDeps } from './deps.js';
+import { orderForRights } from '../orders/service.js';
+import { sentToKitchen } from '../billing/service.js';
+import { ACCOUNT_FIELDS } from '../customers/service.js';
+import { hubGuard, modules } from '../../app-parts.js';
+import { supplierIsLocal } from '../inventory/service.js';
 
 export { KOT_REPORTS };
 // The rights a request needs, besides its role permission.
@@ -36,14 +40,14 @@ export function requiredRights(req) {
     if (p.endsWith('/bill')) extras();
   } else if (is('PATCH', /^\/orders\/\d+$/) && b.status === 'cancelled') {
     // R35: an unpaid walk-in bill still at the cashier can be voided there; anything else is a cancellation.
-    const o = deps.orderForRights(Number(p.split('/')[2]));
+    const o = orderForRights(Number(p.split('/')[2]));
     r.push(o?.type === 'sale' && o.cashier_pending && o.paid <= 0.009 ? 'bill.reject' : 'bill.cancel');
-    if (deps.sentToKitchen(Number(p.split('/')[2])).size) r.push('bill.cancel_kot'); // the kitchen already has it
+    if (sentToKitchen(Number(p.split('/')[2])).size) r.push('bill.cancel_kot'); // the kitchen already has it
   } else if (is('POST', /^\/estimates\/\d+\/convert$/)) r.push('bill.collect');
   else if (is('POST', /^\/estimates\/\d+\/(return|void)$/)) r.push('bill.reject');
   else if (is('POST', /^\/orders\/\d+\/payments$/) || is('POST', /^\/payment-requests\/\d+\/paid$/)) r.push('bill.collect');
   else if (is('POST', /^\/orders\/\d+\/fulfill$/)) r.push('bill.handover');
-  else if (is('POST', /^\/orders\/\d+\/printed$/) && (deps.orderForRights(Number(p.split('/')[2]))?.bill_prints || 0) > 0) r.push('bill.reprint');
+  else if (is('POST', /^\/orders\/\d+\/printed$/) && (orderForRights(Number(p.split('/')[2]))?.bill_prints || 0) > 0) r.push('bill.reprint');
   else if (is('POST', /^\/drawer\/(open|move|close)$/)) r.push('drawer.use');
   else if (is('POST', /^\/day\/start$/)) r.push('day.start');
   else if (is('GET', /^\/report(\.xlsx)?$/) && REPORT_GROUP[req.query.kind] && !kotReport(req)) {
@@ -83,7 +87,7 @@ export function recordsData(req) {
     p = req.path,
     b = req.body || {};
   if (m === 'GET' || /^\/orders\/\d+\/printed$/.test(p)) return false;
-  if (/^\/customers(\/\d+)?$/.test(p)) return b.type !== 'wholesale' && !Object.keys(deps.accountFields()).some(k => k in b);
+  if (/^\/customers(\/\d+)?$/.test(p)) return b.type !== 'wholesale' && !Object.keys(ACCOUNT_FIELDS).some(k => k in b);
   return ENTRY_WRITES.test(p);
 }
 
@@ -124,7 +128,7 @@ export function requiredPerm(req) {
   // Finished goods made are the production manager's to record (R55); wastage and counts at a shop are the supervisor's.
   if (is('POST', /^\/stock\/bulk$/) || is('POST', /^\/products\/\d+\/stock$/)) {
     const baked = b.kind === 'baked' || (Array.isArray(b.items) && b.items.some(i => i?.kind === 'baked'));
-    return baked && !deps.modules.roleOff('production_manager') ? 'production' : 'approve'; // R126: without production or a central kitchen, the shop makes its own goods
+    return baked && !modules.roleOff('production_manager') ? 'production' : 'approve'; // R126: without production or a central kitchen, the shop makes its own goods
   }
   if (/^\/(timesheets|time-entries)/.test(p)) return 'manage';
   if (is('PUT', /^\/settings$/)) return 'admin';
@@ -163,7 +167,7 @@ export function requiredPerm(req) {
     if (/^\/inv\/(recipes|production|indents)(\/|$)/.test(p)) return 'production'; // R53
     if (/^\/inv\/supplier-payments(\/|$)/.test(p)) return 'finance';
     if (/^\/inv\/stock(\/|$)/.test(p) || is('POST', /^\/inv\/transfers\/\d+\/receive$/)) return 'materials';
-    if (is('POST', /^\/inv\/purchases$/) && Number(b.paid?.amount) > 0) return deps.supplierIsLocal(b.supplier_id) ? 'purchase' : 'finance'; // a purchase bill paid on the spot is a supplier payment; a local market bill is bought for cash
+    if (is('POST', /^\/inv\/purchases$/) && Number(b.paid?.amount) > 0) return supplierIsLocal(b.supplier_id) ? 'purchase' : 'finance'; // a purchase bill paid on the spot is a supplier payment; a local market bill is bought for cash
     return 'purchase'; // R50, R52, R54
   }
   if (is('PATCH', /^\/orders\/\d+$/)) return 'sell'; // cancelling also needs the bill.cancel right
@@ -173,7 +177,7 @@ export function requiredPerm(req) {
   if (is('POST', /^\/payment-requests\/\d+\/(paid|cancel)$/)) return 'sell';
   if (is('POST', /^\/orders\/\d+\/whatsapp\/\d+\/retry$/)) return 'sell';
   if (is('POST', /^\/customers$/)) return b.type === 'wholesale' ? 'manage' : 'sell';
-  if (is('PUT', /^\/customers\/\d+$/)) return Object.keys(deps.accountFields()).some(k => k in b) ? 'manage' : b.type === 'wholesale' ? 'wholesale' : 'sell';
+  if (is('PUT', /^\/customers\/\d+$/)) return Object.keys(ACCOUNT_FIELDS).some(k => k in b) ? 'manage' : b.type === 'wholesale' ? 'wholesale' : 'sell';
   if (is('POST', /^\/customers\/\d+\/loyalty$/)) return 'sell';
   if (is('POST', /^\/(uploads|uploads\/audio|check-order|cake-price|bundle-price|manager-check)$/)) return 'sell';
   if (is('PUT', /^\/wholesale\/\d+\/standing$/) || is('POST', /^\/wholesale\/generate$/) || /^\/(customers\/\d+\/addresses|addresses\/\d+)$/.test(p))
@@ -205,9 +209,7 @@ export const featureOn = name => getSettings()[`feature_${name}`] !== '0';
 const BACK_READS = /^\/(products|departments|cake-config|closures|staff-names|dispatch-slots)(\/|$)/;
 
 // Adds the two checks to the app, at the place the old code had them, and records the role used for each bill (R1).
-// `d`: what the staff feature needs from the app (see deps.js).
-export function registerAccess(app, d) {
-  useStaffDeps(d);
+export function registerAccess(app) {
   // R60: a switched-off feature refuses new work.
   app.use('/api', (req, res, next) => {
     const off = FEATURE_ROUTES.find(([f, m, re]) => m === req.method && re.test(req.path) && !featureOn(f));
@@ -239,9 +241,9 @@ export function registerAccess(app, d) {
     requestContext().outletId = activeOutlet(u.session_outlet) || activeOutlet(u.home_outlet) || 1;
     requestContext().counter = appName === 'dash' ? 'Dashboard' : deviceOf(req)?.name || 'Till';
     requestContext().ownShop = !can(u, 'back_view');
-    if (deps.hubGuard.on) {
+    if (hubGuard.on) {
       let open = false;
-      deps.hubGuard.codes(req, res, () => {
+      hubGuard.codes(req, res, () => {
         open = true;
       });
       if (!open) return;

@@ -29,11 +29,15 @@ test("R145 a long file, a feature reading another feature's data, SQL in a route
     put('server/features/stock/service.js', 'export const y = 1;\n');
     put('server/lib/helper.js', "import { list } from '../features/cakes/service.js';\nexport const z = list;\n");
     put('server/features/cakes/long.js', 'export const n = 1;\n'.repeat(MAX_LINES + 1));
+    put('server/features/cakes/deps.js', 'export const d = {};\n');
+    put('server/features/cakes/late.js', "export const app = () => import('../../index.js');\n");
     const p = checkStructure(dir);
-    assert.equal(p.length, 5, p.join('\n'));
+    assert.equal(p.length, 7, p.join('\n'));
     assert.ok(p.some(l => l.includes('orders/service.js imports server/features/cakes/data.js')));
     assert.ok(!p.some(l => l.includes('cakes/service.js imports')), "a feature may read its own data and another feature's service");
     assert.ok(p.some(l => l.includes('orders/routes.js has SQL')));
+    assert.ok(p.some(l => l.includes('cakes/deps.js')));
+    assert.ok(p.some(l => l.includes('cakes/late.js imports server/index.js')));
     assert.ok(p.some(l => l.includes('stock/ has no README')));
     assert.ok(p.some(l => l.includes('server/lib/helper.js imports')));
     assert.ok(p.some(l => l.includes(`long.js is ${MAX_LINES + 1} lines`)));

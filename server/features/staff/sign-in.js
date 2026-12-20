@@ -12,7 +12,8 @@ import { activeOutlet, outletById } from '../outlets/service.js';
 import { can, canDash, permsOf, rightsOf, rolesOf } from './rights.js';
 import * as data from './data.js';
 import { clockStatus } from './staff.js';
-import { deps } from './deps.js';
+import { hubGuard } from '../../app-parts.js';
+import { gstRateOrNull } from '../products/service.js';
 
 export const { lockouts, endDashSessions } = data;
 
@@ -123,7 +124,7 @@ export const userView = u => {
     has_password: !!u.password_hash,
     must_change_password: !!u.must_change_password,
     totp_on: !!u.totp_on,
-    codes_needed: deps.hubGuard.on && !u.totp_on,
+    codes_needed: hubGuard.on && !u.totp_on,
     can_dashboard: canDash(u),
   };
 };
@@ -177,7 +178,7 @@ export function firstOwner(req) {
   const rate = String(b.tax_rate ?? '').trim();
   need(!gstin || /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin), "That GSTIN doesn't look right (15 characters, e.g. 29ABCDE1234F1Z5)");
   need(!fssai || /^\d{14}$/.test(fssai), 'The FSSAI licence number has 14 digits');
-  if (rate) deps.gstRateOrNull(rate);
+  if (rate) gstRateOrNull(rate);
   const details = {
     bakery_name: bakery,
     address: cleanText(b.address, 200),
@@ -289,7 +290,7 @@ function loginFailed(login) {
 const NO_HASH = 'a0a0a0a0a0a0a0a0:' + '0'.repeat(64);
 
 export function dashSignIn(req, res) {
-  deps.rateLimit(req, 'dash-login', 30, 600_000);
+  rateLimit(req, 'dash-login', 30, 600_000);
   const login = normLogin(req.body?.login);
   if (!login) throw new HttpError(400, 'Enter your email address or 10-digit mobile number');
   const wait = lockouts.waitMs('dash-login', login);
@@ -356,7 +357,7 @@ export function enableTwoFactor(user, body) {
   return { ok: true };
 }
 export function disableTwoFactor(user, body) {
-  need(!deps.hubGuard.on, 'One-time codes stay on for everyone on the BakeWise cloud');
+  need(!hubGuard.on, 'One-time codes stay on for everyone on the BakeWise cloud');
   const u = data.userById(user.id);
   need(u.password_hash && checkPin(String(body.password ?? ''), u.password_hash), 'Your password is wrong');
   data.clearTotp(u.id);
@@ -365,7 +366,7 @@ export function disableTwoFactor(user, body) {
 
 // A one-time code (from an admin, or `npm run device-code` on the server) makes this browser a staff device.
 export function enrollDevice(req, res) {
-  deps.rateLimit(req, 'enroll', 10, 600_000);
+  rateLimit(req, 'enroll', 10, 600_000);
   const code = String(req.body.code || '')
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '');
@@ -388,4 +389,9 @@ export const newDeviceCode = user => ({ code: createDeviceCode(user.name, 30), m
 export function revokeDevice(id) {
   data.revokeDevice(id);
   return { ok: true };
+}
+
+// Simple per-address sliding window for the pages that are open to the internet (shop, portal, sign-in).
+export function rateLimit(req, bucket, max, windowMs) {
+  if (!lockouts.hit(`rate:${bucket}`, req.ip, { max, windowMs })) throw new HttpError(429, 'Too many requests — please wait a little and try again');
 }

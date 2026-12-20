@@ -13,7 +13,7 @@ import { requestContext } from '../../platform/context.js';
 import { cancelOrder } from '../billing/service.js';
 import { loadOrder, orderListSql } from '../orders/service.js';
 import { clockedIn, currentDay, dayEvent, drawerBills, openDrawer } from './data.js';
-import { deps } from './deps.js';
+import { moveStock, stockChange } from '../stock/service.js';
 
 export const billsTotal = bills => round2(bills.reduce((a, b) => a + b.total, 0));
 // R31: the sales in this drawer's time, the money taken, and what makes up any difference between them.
@@ -411,7 +411,7 @@ export const postDayStart = req => {
       opening_float: float,
       late_ack: late?.count ? { date: last.date, ...late, payments: undefined } : null,
     });
-    for (const b of baked) deps.stockChange(Number(b.product_id), { kind: 'baked', qty: b.qty }, by);
+    for (const b of baked) stockChange(Number(b.product_id), { kind: 'baked', qty: b.qty }, by);
     if (!openDrawer())
       db.prepare('INSERT INTO drawer_sessions (opened_by, opening_float, outlet_id) VALUES (?, ?, ?)').run(by, float, requestContext().outletId);
   });
@@ -586,9 +586,9 @@ export const postDayEodApprove = req => {
     // Stock: the count correction, waste and staff use belong to the day being closed, not to late sales.
     for (const l of eod.leftovers) {
       const at = { by: d.prepared_by, date: d.date, late: 0 };
-      deps.moveStock(l.product_id, l.counted - l.system, 'count', { ...at, reason: 'End of Day count' });
-      deps.moveStock(l.product_id, -l.waste, 'waste', { ...at, reason: l.waste_reason });
-      deps.moveStock(l.product_id, -l.staff, 'staff', { ...at, reason: 'End of Day' });
+      moveStock(l.product_id, l.counted - l.system, 'count', { ...at, reason: 'End of Day count' });
+      moveStock(l.product_id, -l.waste, 'waste', { ...at, reason: l.waste_reason });
+      moveStock(l.product_id, -l.staff, 'staff', { ...at, reason: 'End of Day' });
     }
     // Whoever is still clocked in leaves with the close.
     for (const e of clockedIn()) clockAction({ id: e.user_id, name: e.name }, 'out');

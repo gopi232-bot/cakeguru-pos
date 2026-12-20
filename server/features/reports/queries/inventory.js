@@ -1,7 +1,10 @@
+import { recipeOf } from '../../inventory/service.js';
+import { transferView } from '../../inventory/transfers.js';
+import { poView } from '../../inventory/purchase-orders.js';
+import { supplierBalance } from '../../inventory/suppliers.js';
 import { autoTotals, col, groupBy, multiOutlet, ncol, outletList, outletSql, sum } from '../../../lib/report-filters.js';
 import { db, getSettings } from '../../../db.js';
 import { r3, r4, round2, fmtQtyS } from '../../../lib/money.js';
-import { deps } from '../deps.js';
 import { saleLines } from './common.js';
 import { fmtShort } from '../../../lib/dates.js';
 
@@ -214,7 +217,7 @@ export const inventoryReports = {
         'SELECT r.id, r.product_id, r.material_id, r.yield_qty, p.name AS product, p.price, p.gst_rate, p.category, m.name AS material, m.unit FROM recipes r LEFT JOIN products p ON p.id = r.product_id LEFT JOIN materials m ON m.id = r.material_id',
       )
       .all()
-      .map(r => ({ ...r, cost: deps.recipeOf(`id = ${r.id}`).cost }));
+      .map(r => ({ ...r, cost: recipeOf(`id = ${r.id}`).cost }));
     const prows = recipes
       .filter(r => r.product_id)
       .map(r => {
@@ -299,7 +302,7 @@ export const inventoryReports = {
         `SELECT id FROM material_transfers WHERE date(sent_at) BETWEEN ? AND ? ${outs.length ? `AND (from_outlet IN (${outs.join(',')}) OR to_outlet IN (${outs.join(',')}))` : ''} ORDER BY id`,
       )
       .all(range.from, range.to)
-      .map(r => deps.transferView(r.id));
+      .map(r => transferView(r.id));
     const rows = ts.map(t => {
       const rec = t.items.reduce((a, i) => a + (i.qty_received ?? (t.status === 'received' ? i.qty_sent : 0)) * i.rate, 0);
       return {
@@ -425,7 +428,7 @@ export const inventoryReports = {
     const pos = db
       .prepare(`SELECT id FROM purchase_orders WHERE date(created_at) BETWEEN ? AND ? ${outletSql(p, 'outlet_id')} ORDER BY id`)
       .all(range.from, range.to)
-      .map(r => deps.poView(r.id));
+      .map(r => poView(r.id));
     const S = {
       raised: 'Waiting for approval',
       approved: 'Approved',
@@ -602,7 +605,7 @@ export const inventoryReports = {
     const sup = db
       .prepare('SELECT * FROM suppliers ORDER BY name')
       .all()
-      .map(s => ({ name: s.name, phone: s.phone || '', side: 'To pay', amount: deps.supplierBalance(s.id) }))
+      .map(s => ({ name: s.name, phone: s.phone || '', side: 'To pay', amount: supplierBalance(s.id) }))
       .filter(r => Math.abs(r.amount) > 0.009);
     const cust = db
       .prepare(

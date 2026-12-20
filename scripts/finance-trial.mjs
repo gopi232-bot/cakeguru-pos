@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { emptyWorkspace } from '../public/finance-workspace-model.js';
-import { initializeWorkspace } from '../server/finance-workspace.js';
+import { initializeWorkspace } from '../server/features/finance/service.js';
 
 const folder = resolve('tmp/finance-app');
 mkdirSync(folder,{recursive:true});

@@ -3,9 +3,7 @@
 import { h } from '../../lib/http.js';
 import * as outlets from './service.js';
 
-// `deps`: { modules, can, managerOk, userView, productRows, moveStock } from the app (see service.js).
-export function registerOutlets(app, deps) {
-  outlets.useOutletDeps(deps);
+export function registerOutlets(app) {
   app.get(
     '/api/outlets',
     h(req => outlets.outletList(req.user)),

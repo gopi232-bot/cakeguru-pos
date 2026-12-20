@@ -266,3 +266,5 @@ export function sendXlsx(res, m) {
     })
     .send(reportXlsx(m));
 }
+
+export const isReport = kind => !!builders[kind];

@@ -7,7 +7,6 @@ Every report on the dashboard: sales, bills, customers, items, tax, staff, stock
 - `queries/`: the data layer, one file per report group (`groups.js`). Sales and inventory are each in two files (`sales.js` and `bills.js`, `inventory.js` and `purchases.js`). Only this folder reads the tables.
 - `groups.js`: which group each report is in, and the kitchen reports.
 - `data.js`: the saved run of a scheduled report.
-- `deps.js`: the few things reports still take from parts of the app that have not moved into a feature yet (stock, purchases, kitchen, cash). `server/index.js` fills it in at start-up. When one of those parts moves (Sprints 5 and 6), the reports import it from its service instead.
 
 Filters every report shares (date ranges, outlets, order types, tax columns) are in `server/lib/report-filters.js`; the Excel writer is `server/lib/xlsx.js`.
 

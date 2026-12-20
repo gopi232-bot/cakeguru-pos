@@ -6,6 +6,5 @@ Custom cakes from the order form to the customer: what a bakery offers (template
 - `service.js`: cake configuration, pricing (`priceCake`), the order form and settling a finished cake (R27).
 - `kitchen.js`: the cake kitchen board (R25), assigning a chef, marking a cake prepared, the kitchen report rows and dispatch.
 - `data.js`: single queries.
-- `deps.js`: what this feature still takes from `server/index.js` (taxes, messages, phone numbers). Sprint 6 moves those.
 
 Orders themselves are saved by the orders feature (`createOrder`); the cake order form builds the cake's lines and passes them on.

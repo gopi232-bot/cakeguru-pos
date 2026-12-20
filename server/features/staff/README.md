@@ -8,6 +8,5 @@ Who works at the bakery, what each person may do, and how they sign in.
 - `staff.js`: the time clock, timesheets, and adding or changing staff, with their history.
 - `routes.js`: the requests (`/api/auth/…`, `/api/devices…`, `/api/time…`, `/api/timesheets`, `/api/time-entries…`, `/api/staff…`, `/api/rights`).
 - `data.js`: the `users`, `sessions`, `devices`, `device_codes`, `time_entries` and `staff_audit` tables.
-- `deps.js`: what this feature needs from others, passed in by `server/index.js` (the plan, rate limits, the tax-rate check, and a few facts about bills and suppliers for the rights check).
 
 For other features: `can`, `rolesOf`, `rightsOf` and the other checks from `rights.js`; `userView`, `findUserByPin`, `setPin` from `sign-in.js`; `clockStatus`, `entryHours` from `staff.js`.

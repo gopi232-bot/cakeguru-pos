@@ -10,7 +10,7 @@ import { kitchenChefs, setChef } from './data.js';
 import { saveImage, uploadUrl } from './service.js';
 import { need } from '../../lib/http.js';
 import { rolesOf } from '../staff/rights.js';
-import { deps } from './deps.js';
+import { notify } from '../whatsapp/service.js';
 import { cleanText } from '../../lib/text.js';
 
 // R27: a settled pickup cake with nothing left to collect or give back is done: handed over, with its tax invoice.
@@ -176,7 +176,7 @@ export const postCakeKitchenByIdPrepared = req => {
     db.prepare('INSERT INTO cake_album (category, name, photo, min_qty) VALUES (?, ?, ?, ?)').run(category, cleanText(name, 80), photo, minQty);
   }
   db.prepare("UPDATE orders SET status = 'ready', ready_at = datetime('now','localtime'), prepared_photo = ? WHERE id = ?").run(photo, o.id);
-  deps.notify(o.id, 'ready');
+  notify(o.id, 'ready');
   return { ok: true };
 };
 export const getDispatch = () =>

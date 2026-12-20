@@ -8,8 +8,9 @@ import XLSX from 'xlsx';
 import {emptyWorkspace} from '../public/finance-workspace-model.js';
 import {PEOPLE} from '../public/finance-prototype-model.js';
 import {salaryAccountPosition} from '../public/finance-balance-adjustments.js';
-import {previewBulkUpload,commitBulkUpload} from '../server/finance-bulk-upload.js';
-import {initializeWorkspace,registerFinanceWorkspace,workspaceFor} from '../server/finance-workspace.js';
+import {previewBulkUpload,commitBulkUpload} from '../server/features/finance/bulk-upload.js';
+import { initializeWorkspace, workspaceFor } from '../server/features/finance/service.js';
+import { registerFinanceWorkspace } from '../server/features/finance/routes.js';
 const fixture=()=>{
  const s=emptyWorkspace('2026-10-01');s.employees=[{id:'e',code:'101',name:'Employee'}];
  s.vendors=[{id:'v',name:'Vendor',opening:0,openingConfirmed:true,openingDate:'2026-10-01',openingDueDate:'2026-10-01',outlet:'Central kitchen',creditDays:15,creditLimit:5000}];

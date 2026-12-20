@@ -7,7 +7,7 @@ import { addDaysStr, fmtShort, isDate, today } from '../../lib/dates.js';
 import { HttpError, need } from '../../lib/http.js';
 import { round2, fmtQtyS } from '../../lib/money.js';
 import { isInterState } from '../../lib/report-filters.js';
-import { cleanText } from '../../lib/text.js';
+import { cleanText, phoneDigits } from '../../lib/text.js';
 import { requestContext } from '../../platform/context.js';
 import { finishCake } from '../cakes/kitchen.js';
 import {
@@ -23,13 +23,19 @@ import {
   orderRules,
 } from '../orders/service.js';
 import { billerRows } from './data.js';
-import { deps } from './deps.js';
+import { notify } from '../whatsapp/service.js';
+import { consumeRecipes } from '../inventory/service.js';
+import { componentLines } from '../products/taxes.js';
+import { moveStock } from '../stock/service.js';
+import { businessDateOf, makeKots } from '../kitchen/service.js';
+import { DUE_MSG } from '../payments/service.js';
+import { termsDays } from '../wholesale/service.js';
 import { randomBytes } from 'node:crypto';
 import QRCode from 'qrcode';
 
 // A mobile number: 10 digits starting 6-9, with any +91 / 0 prefix and spaces removed.
 export function mobileOf(v) {
-  const d = deps.phoneDigits(v).replace(/^0(?=\d{10}$)/, '');
+  const d = phoneDigits(v).replace(/^0(?=\d{10}$)/, '');
   return /^[6-9]\d{9}$/.test(d) ? d : null;
 }
 export function discountCodeBody(b) {
@@ -220,8 +226,8 @@ export const patchOrdersById = req => {
       notes = COALESCE(?, notes), storage_spot = COALESCE(?, storage_spot)
     WHERE id = ?`,
   ).run(status ?? null, status ?? null, status ?? null, pickup_date ?? null, pickup_window ?? null, notes ?? null, storage_spot ?? null, o.id);
-  if (o.status === 'quote' && status === 'open') deps.notify(o.id, 'confirmed');
-  if (status === 'ready' && o.status !== 'ready') deps.notify(o.id, 'ready');
+  if (o.status === 'quote' && status === 'open') notify(o.id, 'confirmed');
+  if (status === 'ready' && o.status !== 'ready') notify(o.id, 'ready');
   return loadOrder(o.id);
 };
 export function cancelOrder(o, by = null, reason = null, made = []) {
@@ -238,11 +244,10 @@ export function cancelOrder(o, by = null, reason = null, made = []) {
     );
     if (o.bill_prints > 0 || o.kots?.length) audit(o.id, 'cancel', { old: o.total, now: 0, reason: cleanText(reason, 200) || null, by });
     if (o.type === 'sale' || o.status === 'fulfilled')
-      deps.consumeRecipes(o.items, { orderId: o.id, outlet: o.outlet_id || 1, by, sign: -1, note: 'Bill cancelled' });
-    deps.consumeRecipes(made, { orderId: o.id, outlet: o.outlet_id || 1, by, kind: 'waste', note: 'Made, then bill cancelled' }); // R43
+      consumeRecipes(o.items, { orderId: o.id, outlet: o.outlet_id || 1, by, sign: -1, note: 'Bill cancelled' });
+    consumeRecipes(made, { orderId: o.id, outlet: o.outlet_id || 1, by, kind: 'waste', note: 'Made, then bill cancelled' }); // R43
     // Walk-in stock goes back on the shelf; loyalty points are reversed both ways.
-    if (o.type === 'sale')
-      for (const c of deps.componentLines(o.items)) deps.moveStock(c.product_id, c.qty, 'refund', { orderId: o.id, outlet: o.outlet_id || 1 });
+    if (o.type === 'sale') for (const c of componentLines(o.items)) moveStock(c.product_id, c.qty, 'refund', { orderId: o.id, outlet: o.outlet_id || 1 });
     if (o.customer_id && (o.points_used || o.points_earned)) {
       db.prepare('UPDATE customers SET loyalty_points = MAX(0, loyalty_points + ? - ?) WHERE id = ?').run(o.points_used, o.points_earned, o.customer_id);
       db.prepare('UPDATE orders SET points_used = 0, points_earned = 0 WHERE id = ?').run(o.id);
@@ -278,10 +283,10 @@ export function auditKitchenCancel(orderId, kots, reason, by) {
 export function cancelInKitchen(o, by, reason) {
   if (
     o.type !== 'sale' ||
-    !db.prepare('SELECT 1 FROM kots WHERE order_id = ? AND tab_id IS NULL AND business_date = ?').get(o.id, deps.businessDateOf(o.outlet_id || 1))
+    !db.prepare('SELECT 1 FROM kots WHERE order_id = ? AND tab_id IS NULL AND business_date = ?').get(o.id, businessDateOf(o.outlet_id || 1))
   )
     return [];
-  const kots = deps.makeKots({ outlet: o.outlet_id || 1, lines: [...sentToKitchen(o.id).values()], orderId: o.id, takenBy: by, kind: 'cancel' });
+  const kots = makeKots({ outlet: o.outlet_id || 1, lines: [...sentToKitchen(o.id).values()], orderId: o.id, takenBy: by, kind: 'cancel' });
   db.prepare("UPDATE kots SET voided_at = datetime('now','localtime') WHERE order_id = ? AND kind = 'new' AND done_at IS NULL").run(o.id);
   auditKitchenCancel(o.id, kots, reason, requestContext().approver || by);
   return kots;
@@ -308,7 +313,7 @@ export const postOrdersByIdRefundOut = req => {
 export const postOrdersByIdPayments = req => {
   const o = loadOrder(req.params.id);
   need(o.status !== 'cancelled', 'Order is cancelled');
-  need(o.bill_kind !== 'due', deps.DUE_MSG);
+  need(o.bill_kind !== 'due', DUE_MSG);
   // A bill sent to the cashier is collected at its own shop (R2).
   need(!o.cashier_pending || o.outlet_id === requestContext().outletId, "This bill is waiting at another shop's cashier");
   const payments = cleanPayments(req.body.payments || [req.body]);
@@ -331,7 +336,7 @@ export const postOrdersByIdPayments = req => {
         now: round2(o.paid + sum),
         by: req.body.taken_by,
       });
-    deps.notify(o.id, 'paid', { ref: `pay${last}`, amount: sum });
+    notify(o.id, 'paid', { ref: `pay${last}`, amount: sum });
     confirmIfDeposited(o.id);
   });
   finishCake(o.id, req.body.taken_by);
@@ -355,7 +360,7 @@ export function confirmIfDeposited(orderId) {
     .run(orderId, pct);
   if (r.changes) {
     db.prepare('UPDATE orders SET cashier_pending = 0 WHERE id = ?').run(orderId);
-    deps.notify(orderId, 'confirmed');
+    notify(orderId, 'confirmed');
   }
 }
 export const postOrdersByIdToCashier = req => {
@@ -372,7 +377,7 @@ export function fulfilOrder(o, body) {
   paidAsSeen(o, body);
   need(!o.stage || o.cake_settled_at, 'Do the settlement first: enter the final weight and add-ons'); // R27
   const payments = cleanPayments(body.payments);
-  need(o.bill_kind !== 'due' || !payments.length, deps.DUE_MSG);
+  need(o.bill_kind !== 'due' || !payments.length, DUE_MSG);
   const sum = round2(payments.reduce((s, p) => s + p.amount, 0));
   need(sum <= round2(o.total - o.paid) + 0.001, 'Payment exceeds balance due');
   const balanceAfter = round2(o.total - o.paid - sum);
@@ -386,7 +391,7 @@ export function fulfilOrder(o, body) {
     const pay = db.prepare('INSERT INTO payments (order_id, amount, method, taken_by) VALUES (?,?,?,?)');
     for (const p of payments) pay.run(o.id, p.amount, p.method, body.taken_by || null);
     spendStoredValue(payments, o.id, o.customer_id, body.taken_by, o.outlet_id);
-    const due = o.type === 'wholesale' ? addDaysStr(today(), deps.termsDays(db.prepare('SELECT * FROM customers WHERE id = ?').get(o.customer_id))) : null;
+    const due = o.type === 'wholesale' ? addDaysStr(today(), termsDays(db.prepare('SELECT * FROM customers WHERE id = ?').get(o.customer_id))) : null;
     db.prepare(
       `UPDATE orders SET paid = paid + ?, status = 'fulfilled', fulfilled_at = datetime('now','localtime'), due_date = ?,
       ready_at = COALESCE(ready_at, datetime('now','localtime')) WHERE id = ?`,
@@ -395,7 +400,7 @@ export function fulfilOrder(o, body) {
     issueInvoice(o.id);
     awardPoints(o.id);
     settleIfPaid(o.id, body.taken_by);
-    deps.consumeRecipes(o.items, { orderId: o.id, outlet: o.outlet_id, by: body.taken_by });
+    consumeRecipes(o.items, { orderId: o.id, outlet: o.outlet_id, by: body.taken_by });
   });
   return loadOrder(o.id);
 }

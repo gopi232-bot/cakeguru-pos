@@ -10,7 +10,8 @@ import {activeCommitmentPlan} from '../public/finance-commitments-model.js';
 import { emptyWorkspace, applyMaster, vendorPosition, freeCash, activeFrom, defaultWorkingDate } from '../public/finance-workspace-model.js';
 import { PEOPLE, addRecord } from '../public/finance-prototype-model.js';
 import { dashboardActivity, ownerSnapshot } from '../public/finance-monthly-model.js';
-import { initializeWorkspace, registerFinanceWorkspace } from '../server/finance-workspace.js';
+import { initializeWorkspace } from '../server/features/finance/service.js';
+import { registerFinanceWorkspace } from '../server/features/finance/routes.js';
 
 const vendor = { id:'v',name:'Test supplier',opening:0,openingConfirmed:true,openingDate:'2026-01-01',openingDueDate:'2026-01-01',outlet:'Central kitchen',creditLimit:50000,creditDays:15,budget:100000 };
 test('R89 working date follows the latest recorded activity in the reporting month',()=>{

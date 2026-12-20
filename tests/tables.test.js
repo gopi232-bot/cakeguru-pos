@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PAGE_SIZE, clampPage, csvCell, csvText, csvValue, fileSlug, pageButtons, pageCount, plainClass, rangeLabel, sortTableRows, sortEntryTableRows, pageEntryTableRows } from '../public/tables.js';
+import { clientCode } from './helpers/client.mjs';
 
 test('R76 a table shows ten rows to a page and says where you are', () => {
   assert.equal(PAGE_SIZE, 10);
@@ -61,19 +62,19 @@ test('R76 every table offers Print, Export PDF and Export CSV to anyone who can 
   const tool = read('tables.js');
   for (const label of ['🖨 Print', '⬇ Export PDF', '⬇ Export CSV']) assert.ok(tool.includes(label), label);
   assert.doesNotMatch(tool, /canExport/);
-  assert.doesNotMatch(read('app.js'), /rep\.export/);
+  assert.doesNotMatch(clientCode(), /rep\.export/);
 });
 
 test('R77 the search box sits above the bill in the centre, and the products on the right', () => {
   const read = f => readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8');
-  const app = read('app.js'), search = app.indexOf('id="pos-q"'), bill = app.indexOf('id="pos-cart"'), products = app.indexOf('class="pos-products"');
+  const app = clientCode(), search = app.indexOf('id="pos-q"'), bill = app.indexOf('id="pos-cart"'), products = app.indexOf('class="pos-products"');
   assert.ok(search > 0 && bill > search, 'the search box comes before the bill');
   assert.ok(bill > 0 && products > bill, 'the bill comes before the products');
   assert.match(read('app.css'), /\.cart-lines \{[^}]*overflow-y: scroll/);
 });
 
 test('R80 an order with an advance prints an advance receipt, not a bill', () => {
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = clientCode();
   const start = app.indexOf('function advanceReceiptHtml'), layout = app.slice(start, app.indexOf('function receiptHtml'));
   assert.ok(start > 0);
   for (const words of ['ADVANCE RECEIPT', 'Advance paid', 'NOT A TAX INVOICE', 'This is an estimate only. The final bill may vary based on the final weight.']) assert.ok(layout.includes(words), words);
@@ -82,17 +83,17 @@ test('R80 an order with an advance prints an advance receipt, not a bill', () =>
 });
 
 test('R81 the Pax button only shows when a bakery has turned it on', () => {
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = clientCode();
   assert.match(app, /S\.settings\.feature_bill_extras === '1' \? `<button[^`]*data-act="extras"/);
 });
 
 test('R81 with the time clock off, the side panel still opens the first screen', () => {
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = clientCode();
   assert.match(app, /if \(featureOn\('timeclock'\)\) \$\('#ub-clock'\)\.onclick = myClock;/);
 });
 
 test('R85 the bake list screen has no custom cakes, deco tickets or layers', () => {
-  const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const app = clientCode();
   const screen = app.slice(app.indexOf('views.production = async'), app.indexOf('function layerReportHtml'));
   for (const gone of ['Custom cakes (', 'pr-deco', 'pr-layers', 'cake-ticket', 'customer_name', 'message']) assert.ok(!screen.includes(gone), gone);
 });

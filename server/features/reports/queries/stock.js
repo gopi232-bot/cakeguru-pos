@@ -1,8 +1,8 @@
+import { STOCK_KINDS } from '../../stock/service.js';
 import { db } from '../../../db.js';
 import { col, outletList, outletSql, sum } from '../../../lib/report-filters.js';
 import { round2 } from '../../../lib/money.js';
 import { addDaysStr, today } from '../../../lib/dates.js';
-import { deps } from '../deps.js';
 
 export const stockReports = {
   wastage(p, range) {
@@ -110,7 +110,7 @@ export const stockReports = {
     const where = ['COALESCE(m.business_date, date(m.created_at)) BETWEEN ? AND ?'],
       args = [range.from, range.to];
     if (outletList(p).length) where.push(`m.outlet_id IN (${outletList(p).join(',')})`);
-    if (p.kind && deps.STOCK_KINDS[p.kind]) {
+    if (p.kind && STOCK_KINDS[p.kind]) {
       where.push('m.kind = ?');
       args.push(p.kind);
     }
@@ -121,8 +121,8 @@ export const stockReports = {
       WHERE ${where.join(' AND ')} ORDER BY m.id DESC LIMIT 2000`,
       )
       .all(...args)
-      .map(r => ({ ...r, kind: deps.STOCK_KINDS[r.kind] + (r.late ? ' (late)' : '') }));
-    const totals = Object.entries(deps.STOCK_KINDS)
+      .map(r => ({ ...r, kind: STOCK_KINDS[r.kind] + (r.late ? ' (late)' : '') }));
+    const totals = Object.entries(STOCK_KINDS)
       .map(([k, label]) => ({
         kind: label,
         qty: round2(db.prepare(`SELECT COALESCE(SUM(m.qty), 0) AS q FROM stock_movements m WHERE m.kind = ? AND ${where[0]}`).get(k, range.from, range.to).q),

@@ -6,7 +6,12 @@ import { round2 } from '../../lib/money.js';
 import { cleanText } from '../../lib/text.js';
 import { requestContext } from '../../platform/context.js';
 import * as data from './data.js';
-import { deps } from './deps.js';
+import { can } from '../staff/rights.js';
+import { modules } from '../../app-parts.js';
+import { userView } from '../staff/sign-in.js';
+import { productRows } from '../products/service.js';
+import { managerOk } from '../orders/service.js';
+import { moveStock } from '../stock/service.js';
 
 export const { outletById } = data;
 export const activeOutlet = id => {
@@ -14,13 +19,11 @@ export const activeOutlet = id => {
   return o?.active ? o.id : null;
 };
 
-// { modules, can, managerOk, userView, productRows, moveStock }: the app's sign-in, products and stock functions (deps.js).
-export { useOutletDeps } from './deps.js';
 const here = () => requestContext().outletId;
 
 // ----- Outlets -----
 const outletRow = o => ({ ...o, kitchen: o.supplied_by ? outletById(o.supplied_by)?.name : null });
-export const outletList = user => ({ outlets: data.listOutlets().map(outletRow), current: here(), can_switch: !user.home_outlet || deps.can(user, 'manage') });
+export const outletList = user => ({ outlets: data.listOutlets().map(outletRow), current: here(), can_switch: !user.home_outlet || can(user, 'manage') });
 function outletValues(b) {
   const name = String(b.name || '').trim();
   need(name, 'Give the outlet a name');
@@ -43,7 +46,7 @@ function outletValues(b) {
 }
 // R126: the plan's number of outlets (a central kitchen counts as one). Outlets already open are never closed.
 function outletRoom(active, id = 0) {
-  const limit = deps.modules.plan()?.outlet_limit;
+  const limit = modules.plan()?.outlet_limit;
   if (!limit || !active || outletById(id)?.active) return;
   need(data.countActiveOutlets() < limit, `Your BakeWise plan has ${limit} outlet${limit === 1 ? '' : 's'}. Ask BakeWise to add another`);
 }
@@ -64,10 +67,10 @@ export function changeOutlet(id, b) {
 export function switchOutlet(user, outletId) {
   const id = activeOutlet(outletId);
   need(id, 'Unknown outlet');
-  if (user.home_outlet && id !== user.home_outlet) need(deps.can(user, 'manage'), `${user.name} works at ${outletById(user.home_outlet).name} only`);
+  if (user.home_outlet && id !== user.home_outlet) need(can(user, 'manage'), `${user.name} works at ${outletById(user.home_outlet).name} only`);
   data.setSessionOutlet(user.session_token, id);
   requestContext().outletId = id;
-  return { user: deps.userView(user) };
+  return { user: userView(user) };
 }
 export const setDeviceOutlet = (deviceId, outletId) => {
   data.setDeviceOutlet(deviceId, activeOutlet(outletId));
@@ -77,7 +80,7 @@ export const setDeviceOutlet = (deviceId, outletId) => {
 // ----- Outlet menus: what each outlet sells, at what price, and the par stock it keeps -----
 export function outletMenu(id) {
   need(outletById(id), 'Unknown outlet');
-  return deps.productRows('WHERE p.active = 1 AND p.wholesale_only = 0', [], { outlet: Number(id) }).map(p => ({
+  return productRows('WHERE p.active = 1 AND p.wholesale_only = 0', [], { outlet: Number(id) }).map(p => ({
     id: p.id,
     name: p.name,
     category: p.category,
@@ -178,17 +181,15 @@ const indentNow = id => indentView(data.indentById(id));
 export function suggestIndent(q) {
   const date = isDate(q.date) ? q.date : addDaysStr(today(), 1);
   const asked = new Map(data.askedByProduct(here(), date, Number(q.except) || 0).map(r => [r.product_id, r.q]));
-  return deps
-    .productRows("WHERE p.active = 1 AND p.kind = 'standard' AND p.wholesale_only = 0 AND COALESCE(op.active, 1) = 1", [], { outlet: here() })
-    .map(p => ({
-      product_id: p.id,
-      name: p.name,
-      category: p.category,
-      par: p.par,
-      stock: p.stock,
-      asked: asked.get(p.id) || 0,
-      suggested: p.par ? Math.max(0, Math.ceil(p.par - Math.max(0, p.stock) - (asked.get(p.id) || 0))) : 0,
-    }));
+  return productRows("WHERE p.active = 1 AND p.kind = 'standard' AND p.wholesale_only = 0 AND COALESCE(op.active, 1) = 1", [], { outlet: here() }).map(p => ({
+    product_id: p.id,
+    name: p.name,
+    category: p.category,
+    par: p.par,
+    stock: p.stock,
+    asked: asked.get(p.id) || 0,
+    suggested: p.par ? Math.max(0, Math.ceil(p.par - Math.max(0, p.stock) - (asked.get(p.id) || 0))) : 0,
+  }));
 }
 export const indentList = q => data.listIndents(here(), isDate(q.from) ? q.from : null).map(indentView);
 function cleanIndentItems(list) {
@@ -201,8 +202,8 @@ function cleanIndentItems(list) {
 // Submitting after the slot's cut-off needs a manager (their PIN comes in the x-manager-pin header).
 function checkCutoff(user, pin, slot, date) {
   if (nowLocal() <= slotCutoff(slot, date)) return null;
-  if (pin && deps.managerOk(pin)) return requestContext().approver;
-  if (deps.can(user, 'approve')) return user.name;
+  if (pin && managerOk(pin)) return requestContext().approver;
+  if (can(user, 'approve')) return user.name;
   throw new HttpError(
     403,
     `Orders for the ${slot.name} on ${fmtShort(date)} closed at ${slot.cutoff_time}${slot.cutoff_days ? ` ${slot.cutoff_days === 1 ? 'the day before' : `${slot.cutoff_days} days before`}` : ''}`,
@@ -295,7 +296,7 @@ export function dispatchIndent(user, id, list) {
     for (const it of items) {
       const q = Math.max(0, given.has(it.product_id) ? given.get(it.product_id) : it.qty_requested);
       data.setDispatchedQty(i.id, it.product_id, q);
-      deps.moveStock(it.product_id, -q, 'transfer_out', { reason: `Indent #${i.id} to ${to}`, by: user.name, outlet: i.kitchen_id });
+      moveStock(it.product_id, -q, 'transfer_out', { reason: `Indent #${i.id} to ${to}`, by: user.name, outlet: i.kitchen_id });
     }
     data.markDispatched(i.id, user.name);
   });
@@ -323,7 +324,7 @@ export function sendFromKitchen(user, b) {
     });
     for (const it of items) {
       data.insertSentItem(iid, it.product_id, it.qty);
-      deps.moveStock(it.product_id, -it.qty, 'transfer_out', { reason: `Sent to ${to.name}`, by: user.name, outlet: kitchen.id });
+      moveStock(it.product_id, -it.qty, 'transfer_out', { reason: `Sent to ${to.name}`, by: user.name, outlet: kitchen.id });
     }
     return iid;
   });
@@ -341,7 +342,7 @@ export function receiveIndent(user, id, list) {
     for (const it of items) {
       const q = Math.max(0, given.has(it.product_id) ? given.get(it.product_id) : it.qty_dispatched || 0);
       data.setReceivedQty(i.id, it.product_id, q);
-      deps.moveStock(it.product_id, q, 'transfer_in', { reason: `Indent #${i.id} from ${from}`, by: user.name, outlet: i.outlet_id });
+      moveStock(it.product_id, q, 'transfer_in', { reason: `Indent #${i.id} from ${from}`, by: user.name, outlet: i.outlet_id });
     }
     data.markReceived(i.id, user.name);
   });

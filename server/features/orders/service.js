@@ -6,7 +6,7 @@ import { findUserByPin } from '../staff/sign-in.js';
 import { addDaysStr, fmtShort, isDate, today, weekdayOf } from '../../lib/dates.js';
 import { HttpError, need } from '../../lib/http.js';
 import { round2, toRupee } from '../../lib/money.js';
-import { cleanText } from '../../lib/text.js';
+import { cleanText, phoneDigits } from '../../lib/text.js';
 import { requestContext } from '../../platform/context.js';
 import {
   bestAutoOffer,
@@ -22,7 +22,15 @@ import {
   spendStoredValue,
 } from '../billing/service.js';
 import { priceCake } from '../cakes/service.js';
-import { deps } from './deps.js';
+import { componentLines, lineTaxes } from '../products/taxes.js';
+import { kotRow, makeKots } from '../kitchen/service.js';
+import { wholesaleOutlet, wholesalePricing, wholesaleViolations } from '../wholesale/service.js';
+import { priceBundle } from '../products/bundles.js';
+import { priceChoice } from '../products/service.js';
+import { DUE_MSG } from '../payments/service.js';
+import { moveStock } from '../stock/service.js';
+import { consumeRecipes } from '../inventory/service.js';
+import { notify } from '../whatsapp/service.js';
 import { closeEstimate, estimateView, saveEstimate } from './estimates.js';
 
 export const rangeValues = b => {
@@ -84,7 +92,7 @@ export function orderRules({ type, pickup_date, items }) {
       }
     }
     consider(Number(it.product_id) || null, it.name);
-    for (const c of deps.componentLines([it])) consider(c.product_id);
+    for (const c of componentLines([it])) consider(c.product_id);
   }
 
   if (type !== 'sale') {
@@ -144,7 +152,7 @@ export function loadOrder(id) {
     .map(i => ({ ...i, details: i.details ? JSON.parse(i.details) : null }));
   o.payments = db.prepare('SELECT * FROM payments WHERE order_id = ? ORDER BY id').all(id);
   o.payment_requests = db.prepare('SELECT * FROM payment_requests WHERE order_id = ? ORDER BY id DESC').all(id);
-  o.kots = db.prepare('SELECT * FROM kots WHERE order_id = ? ORDER BY id').all(id).map(deps.kotRow);
+  o.kots = db.prepare('SELECT * FROM kots WHERE order_id = ? ORDER BY id').all(id).map(kotRow);
   o.kitchen_has = o.type === 'sale' && sentToKitchen(id, { tabs: true }).size > 0; // R43
   return o;
 }
@@ -191,7 +199,7 @@ export function createOrder(body, { internal = false, confirmUnpaid = false, cak
   const type = ['sale', 'order', 'wholesale'].includes(body.type) ? body.type : 'sale';
   if (frozen?.approved_by) requestContext().approver = frozen.approved_by;
   const cust = body.customer_id ? db.prepare('SELECT * FROM customers WHERE id = ?').get(body.customer_id) : null;
-  const ws = type === 'wholesale' ? deps.wholesalePricing(body.customer_id) : null;
+  const ws = type === 'wholesale' ? wholesalePricing(body.customer_id) : null;
   if (ws) {
     need(cust.type === 'wholesale', `${cust.name} isn't a wholesale account`);
     need(!cust.suspended, `${cust.name}'s account is suspended`);
@@ -224,12 +232,12 @@ export function createOrder(body, { internal = false, confirmUnpaid = false, cak
       const design = Math.max(0, round2(details.design_charge));
       unit = round2(priceCake(details).price + design);
     } else if (details?.kind === 'bundle') {
-      ({ price: unit, details } = deps.priceBundle(it.product_id, details));
+      ({ price: unit, details } = priceBundle(it.product_id, details));
     } else if (details?.kind === 'choice') {
       need(!ws, 'Items with variations or add-ons are not sold wholesale yet');
       // A table's lines were priced when they went to the kitchen, and keep that price if the menu changes before the bill.
       if (!tab) {
-        const c = deps.priceChoice(it.product_id, details);
+        const c = priceChoice(it.product_id, details);
         unit = c.price;
         details = c.details;
         it = { ...it, name: c.name };
@@ -354,7 +362,7 @@ export function createOrder(body, { internal = false, confirmUnpaid = false, cak
   const codeDiscount = offerValue(code, lines, subtotal);
   const discount = kind === 'comp' ? subtotal : ws ? 0 : Math.min(subtotal, round2(codeDiscount + loyaltyDiscount));
   const inclusive = getSettings().prices_include_tax === '1';
-  const taxed = deps.lineTaxes(lines, discount, !!cust?.tax_exempt, inclusive);
+  const taxed = lineTaxes(lines, discount, !!cust?.tax_exempt, inclusive);
   const tax = taxed.tax;
   // Cake orders charge delivery & packing even when the guest takes the cake away.
   const deliveryCharge = fulfillment === 'delivery' || cake ? Math.max(0, round2(body.delivery_charge)) : 0;
@@ -362,7 +370,7 @@ export function createOrder(body, { internal = false, confirmUnpaid = false, cak
   const { total, round_off: roundOff } = toRupee(exact);
   if (frozen) need(Math.abs(total - frozen.total) < 0.01, 'The price list changed after this estimate was made. Return it to the biller');
   const payments = cleanPayments(body.payments);
-  need(kind !== 'due' || !payments.length, deps.DUE_MSG);
+  need(kind !== 'due' || !payments.length, DUE_MSG);
   const paid = round2(payments.reduce((s, p) => s + p.amount, 0));
   need(paid <= total + 0.001, 'Payment exceeds order total');
   checkStoredValue(payments, body.customer_id);
@@ -391,7 +399,7 @@ export function createOrder(body, { internal = false, confirmUnpaid = false, cak
   if (body.discount_code && code && !autoApplied && requestContext().approver) notes.push(`Discount code ${code.code} approved`);
   if (!internal) {
     const violations = orderRules({ type, pickup_date: body.pickup_date, items }).violations;
-    if (ws) violations.push(...deps.wholesaleViolations(cust, lines, body.pickup_date, total));
+    if (ws) violations.push(...wholesaleViolations(cust, lines, body.pickup_date, total));
     const overridden = enforceRules(violations, body.override_pin);
     if (overridden) notes.push(overridden);
   }
@@ -413,7 +421,7 @@ export function createOrder(body, { internal = false, confirmUnpaid = false, cak
   }
   const overrideNote = notes.join('; ') || null;
   // Wholesale is filled by the wholesale outlet; the online shop says which outlet; otherwise where the till is.
-  const orderOutlet = activeOutlet(body.outlet_id) || (type === 'wholesale' ? deps.wholesaleOutlet() : requestContext().outletId);
+  const orderOutlet = activeOutlet(body.outlet_id) || (type === 'wholesale' ? wholesaleOutlet() : requestContext().outletId);
 
   return tx(() => {
     // A due bill is tied to a customer record (found by mobile, or created), so the balance can be followed up.
@@ -423,7 +431,7 @@ export function createOrder(body, { internal = false, confirmUnpaid = false, cak
         db
           .prepare('SELECT id, phone FROM customers')
           .all()
-          .find(c => deps.phoneDigits(c.phone) === billPhone)?.id ||
+          .find(c => phoneDigits(c.phone) === billPhone)?.id ||
         Number(db.prepare('INSERT INTO customers (name, phone) VALUES (?, ?)').run(billName, billPhone).lastInsertRowid);
     }
     const r = db
@@ -499,19 +507,19 @@ export function createOrder(body, { internal = false, confirmUnpaid = false, cak
     if (status === 'fulfilled') issueInvoice(id);
     // Kitchen items print a KOT per counter; a table's were printed round by round.
     if (tab) db.prepare('UPDATE orders SET tab_id = ?, table_label = ? WHERE id = ?').run(tab.id, tab.label, id);
-    else if (type === 'sale') deps.makeKots({ outlet: orderOutlet, lines, orderId: id, takenBy: body.taken_by });
+    else if (type === 'sale') makeKots({ outlet: orderOutlet, lines, orderId: id, takenBy: body.taken_by });
     // Walk-in sales come off the shelf (bundles by their components); future orders are baked to order.
     if (type === 'sale')
-      for (const c of deps.componentLines(lines))
-        deps.moveStock(c.product_id, -c.qty, kind === 'comp' ? 'complimentary' : 'sale', { orderId: id, by: body.taken_by, outlet: orderOutlet });
+      for (const c of componentLines(lines))
+        moveStock(c.product_id, -c.qty, kind === 'comp' ? 'complimentary' : 'sale', { orderId: id, by: body.taken_by, outlet: orderOutlet });
     const pay = db.prepare('INSERT INTO payments (order_id, amount, method, taken_by) VALUES (?,?,?,?)');
     for (const p of payments) pay.run(id, p.amount, p.method, body.collected_by || body.taken_by || null);
     spendStoredValue(payments, id, body.customer_id, body.collected_by || body.taken_by, orderOutlet);
     if (pointsUsed) db.prepare('UPDATE customers SET loyalty_points = loyalty_points - ? WHERE id = ?').run(pointsUsed, body.customer_id);
     if (status === 'fulfilled') awardPoints(id);
     settleIfPaid(id, body.taken_by);
-    if (type === 'sale') deps.consumeRecipes(lines, { orderId: id, outlet: orderOutlet, by: body.taken_by });
-    if (type === 'order' && status === 'open') deps.notify(id, 'confirmed');
+    if (type === 'sale') consumeRecipes(lines, { orderId: id, outlet: orderOutlet, by: body.taken_by });
+    if (type === 'order' && status === 'open') notify(id, 'confirmed');
     return id;
   });
 }
@@ -692,3 +700,6 @@ export const datedListHandlers = table => ({
     return { ok: true };
   },
 });
+
+// What the rights check (staff) needs to know about a bill.
+export const orderForRights = id => db.prepare('SELECT type, cashier_pending, paid, bill_prints FROM orders WHERE id = ?').get(id);

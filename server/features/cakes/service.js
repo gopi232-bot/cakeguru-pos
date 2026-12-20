@@ -5,11 +5,12 @@ import { can } from '../staff/rights.js';
 import { isDate, nowLocal } from '../../lib/dates.js';
 import { need, tooBig } from '../../lib/http.js';
 import { round2, toRupee } from '../../lib/money.js';
-import { cleanText } from '../../lib/text.js';
+import { cleanText, phoneDigits } from '../../lib/text.js';
 import { requestContext } from '../../platform/context.js';
 import { audit, confirmIfDeposited, mobileOf } from '../billing/service.js';
 import { createOrder, enforceRules, loadOrder, orderRules } from '../orders/service.js';
-import { deps } from './deps.js';
+import { gstRateOrNull } from '../products/service.js';
+import { lineTaxes } from '../products/taxes.js';
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -46,7 +47,7 @@ export const putCakeTemplatesById = req => {
   );
   if ('gst_rate' in req.body)
     db.prepare('UPDATE cake_templates SET gst_rate = ?, hsn = ? WHERE id = ?').run(
-      deps.gstRateOrNull(req.body.gst_rate),
+      gstRateOrNull(req.body.gst_rate),
       String(req.body.hsn || '').trim() || null,
       req.params.id,
     );
@@ -394,7 +395,7 @@ export function cakeCustomer(f) {
     db
       .prepare('SELECT id, phone, email FROM customers')
       .all()
-      .find(c => deps.phoneDigits(c.phone) === f.phone);
+      .find(c => phoneDigits(c.phone) === f.phone);
   if (found) {
     if (f.email && !found.email) db.prepare('UPDATE customers SET email = ? WHERE id = ?').run(f.email, found.id);
     return found.id;
@@ -451,7 +452,7 @@ export const putCakeOrdersById = req => {
   const discount =
     o.bill_kind === 'comp' ? subtotal : Math.min(subtotal, o.discount_flat != null ? o.discount_flat : round2((subtotal * (o.discount_pct || 0)) / 100));
   const cust = db.prepare('SELECT * FROM customers WHERE id = ?').get(o.customer_id);
-  const taxed = deps.lineTaxes(lines, discount, !!cust?.tax_exempt, o.tax_inclusive === 1);
+  const taxed = lineTaxes(lines, discount, !!cust?.tax_exempt, o.tax_inclusive === 1);
   const delivery = Math.max(0, round2(b.packing_charge));
   const { total, round_off: roundOff } = toRupee(round2(subtotal - discount + (o.tax_inclusive === 1 ? 0 : taxed.tax) + delivery));
   need(o.paid <= total + 0.001, `${o.paid} has been paid, more than the new total of ${total}. Refund the difference first`);
@@ -549,7 +550,7 @@ export const postCakeOrdersByIdSettle = req => {
   const discount =
     o.bill_kind === 'comp' ? subtotal : Math.min(subtotal, o.discount_flat != null ? o.discount_flat : round2((subtotal * (o.discount_pct || 0)) / 100));
   const cust = db.prepare('SELECT * FROM customers WHERE id = ?').get(o.customer_id);
-  const taxed = deps.lineTaxes(priced, discount, !!cust?.tax_exempt, o.tax_inclusive === 1);
+  const taxed = lineTaxes(priced, discount, !!cust?.tax_exempt, o.tax_inclusive === 1);
   const { total, round_off: roundOff } = toRupee(round2(subtotal - discount + (o.tax_inclusive === 1 ? 0 : taxed.tax) + (Number(o.delivery_charge) || 0)));
   const excess = round2(o.paid - total);
   if (b.preview)

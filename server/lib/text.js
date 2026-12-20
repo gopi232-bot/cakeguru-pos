@@ -6,3 +6,8 @@ export const cleanText = (v, max) =>
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .trim()
     .slice(0, max);
+// An Indian mobile number as its 10 digits, without spaces, dashes or +91.
+export const phoneDigits = v =>
+  String(v || '')
+    .replace(/\D/g, '')
+    .replace(/^91(?=\d{10}$)/, '');

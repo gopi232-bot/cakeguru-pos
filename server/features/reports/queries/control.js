@@ -1,10 +1,10 @@
+import { cancelSlips, CANCEL_SLIP_COLS } from '../../kitchen/service.js';
 import { zReport } from '../../day-close/service.js';
 import { orderRows } from './common.js';
 import { db } from '../../../db.js';
 import { autoTotals, basisDate, col, groupBy, ncol, orderScope, outletSql, periodCol, periodOf, sum } from '../../../lib/report-filters.js';
 import { round2 } from '../../../lib/money.js';
 import { minutesBetween } from '../../../lib/dates.js';
-import { deps } from '../deps.js';
 
 export const controlReports = {
   cancelled(p, range) {
@@ -127,7 +127,7 @@ export const controlReports = {
         void_by: r.void_by || '',
         reason: r.void_reason || '',
       }));
-    const kots = deps.cancelSlips(p, range);
+    const kots = cancelSlips(p, range);
     const c1 = [
       col('at', 'Sent', 'datetime'),
       col('table', 'Table'),
@@ -140,7 +140,7 @@ export const controlReports = {
       col('void_by', 'Cancelled by'),
       col('reason', 'Reason'),
     ];
-    const c2 = deps.CANCEL_SLIP_COLS();
+    const c2 = CANCEL_SLIP_COLS();
     return {
       kpis: [
         { label: 'Items cancelled', value: sum(rows, 'qty'), fmt: 'num' },

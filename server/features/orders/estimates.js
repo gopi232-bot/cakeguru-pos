@@ -3,7 +3,8 @@ import { requestContext } from '../../platform/context.js';
 import { db, tx } from '../../db.js';
 import { cleanPayments, createOrder, loadOrder } from './service.js';
 import { need } from '../../lib/http.js';
-import { deps } from './deps.js';
+import { componentLines } from '../products/taxes.js';
+import { businessDateOf } from '../kitchen/service.js';
 import { cleanText } from '../../lib/text.js';
 
 export const ROLLED_BACK = Symbol('rolled back');
@@ -53,7 +54,7 @@ export function saveEstimate(body, returned) {
   // Settled now, so the cashier sees exactly this: the offer that applied, and who approved what.
   const frozen = { ...kept, discount_code: o.bill_kind === 'comp' ? null : o.discount_code, no_auto_offer: true };
   const preview = JSON.stringify({ ...o, id: null, invoice_no: null, kots: [], whatsapp: undefined, payments: [] });
-  const stock = JSON.stringify(deps.componentLines(o.items).map(c => ({ product_id: c.product_id, qty: c.qty })));
+  const stock = JSON.stringify(componentLines(o.items).map(c => ({ product_id: c.product_id, qty: c.qty })));
   const values = [o.bill_kind, JSON.stringify(frozen), preview, stock, o.total, o.discount_auto ? 1 : 0, approver];
   const id = tx(() => {
     if (returned) {
@@ -64,7 +65,7 @@ export function saveEstimate(body, returned) {
       return returned;
     }
     const outlet = o.outlet_id,
-      date = deps.businessDateOf(outlet);
+      date = businessDateOf(outlet);
     const no = db.prepare('SELECT COALESCE(MAX(estimate_no), 0) + 1 AS n FROM estimates WHERE outlet_id = ? AND business_date = ?').get(outlet, date).n;
     return Number(
       db

@@ -270,8 +270,8 @@ A new installation has no ready-made PINs. On a database from before staff accou
 
 ## Layout
 
-- `server/db.js`: SQLite schema and starting settings (sample data is in `scripts/sample-bakery.mjs`, for the demo and tests)
-- `server/index.js`: JSON API (Express)
+- `server/db.js`, `server/db/`: SQLite schema and starting settings (sample data is in `scripts/sample-bakery.mjs`, for the demo and tests)
+- `server/index.js`: starts the app (Express); each feature's API is in `server/features/`
 - `server/backup.js`, `scripts/`: backups, restore and device codes
 - `Dockerfile`, `deploy/`: hosting configs (see `docs/DEPLOY.md`)
 - `public/`: the app (plain HTML, CSS and JS, no build step)

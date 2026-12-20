@@ -17,6 +17,6 @@ Every change to a table, for the shop and for the cloud, is a numbered file here
 
 - **Never edit or delete a file that has been merged.** It has already run on shops. Fix it with a new file. `npm test` refuses an edited one, and the app logs an error.
 - **Never remove or rename a column or an API field in one step** (AGENTS.md). Add the new one, move the code over, and remove the old one a release later.
-- **Never change the old setup code** to alter a table: the `addColumn` lines in `server/db.js` and the `CREATE TABLE IF NOT EXISTS` lines in the modules. That code is frozen as `0001-baseline`.
+- **Never change the old setup code** to alter a table: the `addColumn` lines in `server/db/setup-…` (in `server/db.js` until Sprint 6) and the `CREATE TABLE IF NOT EXISTS` lines in the modules. That code is frozen as `0001-baseline`.
 
 Before a new migration runs on a database that has bills in it, the app takes a backup named `cakeguru-…-migration.db`. The cloud does the same before a migration runs on a cloud that holds records.

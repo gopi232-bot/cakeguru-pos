@@ -1,6 +1,6 @@
+import { cancelSlips, CANCEL_SLIP_COLS } from '../../kitchen/service.js';
 import { db } from '../../../db.js';
 import { autoTotals, col, sum } from '../../../lib/report-filters.js';
-import { deps } from '../deps.js';
 
 export const otherReports = {
   delivery(p, range) {
@@ -54,8 +54,8 @@ export const otherReports = {
     };
   },
   kot_slips(p, range) {
-    const rows = deps.cancelSlips(p, range),
-      columns = deps.CANCEL_SLIP_COLS();
+    const rows = cancelSlips(p, range),
+      columns = CANCEL_SLIP_COLS();
     return {
       kpis: [
         { label: 'Cancel KOT lines', value: rows.length, fmt: 'int' },

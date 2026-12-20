@@ -11,9 +11,16 @@ import { requestContext } from '../../platform/context.js';
 import { audit, confirmIfDeposited, refundStoredValue, settleIfPaid } from '../billing/service.js';
 import { TIP_METHODS, branchCode, cleanPayments, enforceRules, loadOrder } from '../orders/service.js';
 import { financeSettled } from './data.js';
-import { deps } from './deps.js';
+import { notify, waQueued } from '../whatsapp/service.js';
+import { componentLines, lineTaxes } from '../products/taxes.js';
+import { moveStock } from '../stock/service.js';
+import { outside } from '../../app-parts.js';
+import { rateLimit } from '../staff/sign-in.js';
+import { wholesalePricing, wholesaleViolations } from '../wholesale/service.js';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import QRCode from 'qrcode';
+
+export const DUE_MSG = 'Due bills are settled by finance on the dashboard. The cashier only accepts them.'; // R39
 
 export const DUE_MODES = ['cash', 'upi', 'card', 'bank', 'cheque', 'other'];
 export const dueFilters = ({ q, outlet }, where, args) => {
@@ -68,7 +75,7 @@ export const getDueBills = req => {
   return { period: range, bills: dueBillRows({ from: range?.from, to: range?.to, state, q, outlet }), received };
 };
 export const postDueBillsByIdSettle = req => {
-  need(req.get('x-cg-app') === 'dash', deps.DUE_MSG);
+  need(req.get('x-cg-app') === 'dash', DUE_MSG);
   const o = loadOrder(req.params.id);
   need(o.bill_kind === 'due', 'This is not a due bill');
   need(o.status !== 'cancelled', 'Order is cancelled');
@@ -95,7 +102,7 @@ export const postDueBillsByIdSettle = req => {
       now: round2(o.paid + sum),
       by: req.user.name,
     });
-    deps.notify(o.id, 'paid', { ref: `pay${last}`, amount: sum });
+    notify(o.id, 'paid', { ref: `pay${last}`, amount: sum });
   });
   return loadOrder(o.id);
 };
@@ -181,8 +188,8 @@ export const postOrdersByIdReturn = req => {
       db.prepare("INSERT INTO payments (order_id, amount, method, taken_by, note) VALUES (?, ?, ?, ?, 'Refund')").run(rid, -total, method, req.user.name);
       refundStoredValue({ ...o, id: rid }, method, total, req.user.name);
     }
-    for (const c of deps.componentLines(lines.map(l => ({ ...l.item, qty: l.qty })))) {
-      deps.moveStock(c.product_id, restock ? c.qty : 0, 'refund', { orderId: rid, by: req.user.name, outlet: o.outlet_id });
+    for (const c of componentLines(lines.map(l => ({ ...l.item, qty: l.qty })))) {
+      moveStock(c.product_id, restock ? c.qty : 0, 'refund', { orderId: rid, by: req.user.name, outlet: o.outlet_id });
     }
     settleIfPaid(rid, req.user.name);
     audit(o.id, 'return', {
@@ -227,7 +234,7 @@ export const postOrdersByIdWaive = req => {
 export const postPaymentsByIdMethod = req => {
   const p = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
   need(p, 'Payment not found');
-  need(!p.finance_settled || can(req.user, 'finance'), deps.DUE_MSG);
+  need(!p.finance_settled || can(req.user, 'finance'), DUE_MSG);
   const method = String(req.body.method || '');
   need(['cash', 'card', 'upi', 'bank', 'cheque', 'other'].includes(method), 'Choose cash, card, UPI, bank, cheque or other');
   need(!['wallet', 'gift', 'credit', 'online'].includes(p.method), "Wallet, gift card, account and platform payments can't be changed");
@@ -267,7 +274,7 @@ export function upiLink(pr) {
 export const requestView = (req, pr) => ({ ...pr, url: `${baseUrl(req)}/pay/${pr.token}`, upi: upiLink(pr) });
 export const postOrdersByIdPaymentRequests = req => {
   const o = loadOrder(req.params.id);
-  need(o.bill_kind !== 'due', deps.DUE_MSG);
+  need(o.bill_kind !== 'due', DUE_MSG);
   need(['quote', 'open', 'ready'].includes(o.status), `Order is ${o.status}`);
   const balance = round2(o.total - o.paid);
   const amount = round2(req.body.amount ?? balance);
@@ -277,8 +284,8 @@ export const postOrdersByIdPaymentRequests = req => {
     .prepare('INSERT INTO payment_requests (order_id, token, amount, created_by) VALUES (?, ?, ?, ?)')
     .run(o.id, token, amount, req.body.taken_by || null);
   const pr = requestView(req, db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(r.lastInsertRowid));
-  if (req.body.whatsapp !== false) deps.notify(o.id, 'payment_link', { ref: `pr${pr.id}`, amount, url: pr.url });
-  return { ...pr, whatsapp: deps.waQueued(o.id, 'payment_link', `pr${pr.id}`) };
+  if (req.body.whatsapp !== false) notify(o.id, 'payment_link', { ref: `pr${pr.id}`, amount, url: pr.url });
+  return { ...pr, whatsapp: waQueued(o.id, 'payment_link', `pr${pr.id}`) };
 };
 export const getPaymentRequestsById = req => {
   const pr = db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(req.params.id);
@@ -301,7 +308,7 @@ export function markRequestPaid(prId, { method = 'upi', by = null, note = null, 
       .run(o.id, amount, method, by, note).lastInsertRowid;
     if (o.bill_kind === 'due') financeSettled(payId); // a link sent before R39, paid online
     db.prepare('UPDATE orders SET paid = paid + ? WHERE id = ?').run(amount, o.id);
-    deps.notify(o.id, 'paid', { ref: `pr${pr.id}`, amount });
+    notify(o.id, 'paid', { ref: `pr${pr.id}`, amount });
     db.prepare(
       "UPDATE payment_requests SET status = 'paid', paid_at = datetime('now','localtime'), gateway_payment_id = COALESCE(?, gateway_payment_id) WHERE id = ?",
     ).run(gatewayPaymentId, pr.id);
@@ -310,10 +317,7 @@ export function markRequestPaid(prId, { method = 'upi', by = null, note = null, 
   });
 }
 export const postPaymentRequestsByIdPaid = req => {
-  need(
-    !db.prepare("SELECT 1 FROM payment_requests r JOIN orders o ON o.id = r.order_id WHERE r.id = ? AND o.bill_kind = 'due'").get(req.params.id),
-    deps.DUE_MSG,
-  );
+  need(!db.prepare("SELECT 1 FROM payment_requests r JOIN orders o ON o.id = r.order_id WHERE r.id = ? AND o.bill_kind = 'due'").get(req.params.id), DUE_MSG);
   return markRequestPaid(Number(req.params.id), { method: String(req.body.method || 'upi'), by: req.body.taken_by || null });
 };
 export const postPaymentRequestsByIdCancel = req => {
@@ -338,7 +342,7 @@ export async function rzp(method, path, body) {
   let res, data;
   try {
     // R136: no answer or a server error counts against Razorpay; a refusal of this request (4xx) does not.
-    ({ res, data } = await deps.outside.call('razorpay', async signal => {
+    ({ res, data } = await outside.call('razorpay', async signal => {
       const r = await fetch(RZP_API + path, {
         method,
         signal,
@@ -378,7 +382,7 @@ export const getPayByTokenGo = async (req, res) => {
   const back = msg => res.redirect(303, `/pay/${encodeURIComponent(req.params.token)}${msg ? `?msg=${msg}` : ''}`);
   try {
     if (!pr || pr.status !== 'pending' || !rzpOn()) return back();
-    deps.rateLimit(req, 'pay-go', 20, 600_000);
+    rateLimit(req, 'pay-go', 20, 600_000);
     if (pr.gateway_url) return res.redirect(303, pr.gateway_url);
     const o = loadOrder(pr.order_id);
     if (o.status === 'cancelled') return back();
@@ -504,7 +508,7 @@ export const putOrdersByIdItems = req => {
   need(o.type === 'wholesale', 'Only wholesale orders can be edited line by line');
   need(['open', 'ready'].includes(o.status), `Order is ${o.status}`);
   const cust = db.prepare('SELECT * FROM customers WHERE id = ?').get(o.customer_id);
-  const ws = deps.wholesalePricing(o.customer_id);
+  const ws = wholesalePricing(o.customer_id);
   const prod = db.prepare('SELECT * FROM products WHERE id = ?');
   const lines = (Array.isArray(req.body.items) ? req.body.items : [])
     .filter(i => Number(i.qty) > 0)
@@ -516,11 +520,11 @@ export const putOrdersByIdItems = req => {
     });
   need(lines.length, 'An order needs at least one item — cancel it instead');
   const subtotal = round2(lines.reduce((s, l) => s + l.line_total, 0));
-  const taxed = deps.lineTaxes(lines, 0, !!cust.tax_exempt, !!o.tax_inclusive);
+  const taxed = lineTaxes(lines, 0, !!cust.tax_exempt, !!o.tax_inclusive);
   const tax = taxed.tax;
   const { total, round_off: roundOff } = toRupee(round2(subtotal + (o.tax_inclusive ? 0 : tax) + o.delivery_charge));
   need(total >= o.paid - 0.001, `Already paid ₹${o.paid}; the new total can't be lower`);
-  const note = enforceRules(deps.wholesaleViolations(cust, lines, o.pickup_date, round2(total - o.total)), req.body.override_pin);
+  const note = enforceRules(wholesaleViolations(cust, lines, o.pickup_date, round2(total - o.total)), req.body.override_pin);
   tx(() => {
     db.prepare('DELETE FROM order_items WHERE order_id = ?').run(o.id);
     const ins = db.prepare(

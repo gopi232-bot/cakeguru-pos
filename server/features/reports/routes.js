@@ -2,11 +2,9 @@ import { h, need } from '../../lib/http.js';
 import { hasRight } from '../staff/rights.js';
 import { buildReport, sendXlsx } from './service.js';
 import { savedRunModel } from './data.js';
-import { useReportDeps } from './deps.js';
 
 // The reports screen: one report as a model, or as an Excel file.
-export function registerReports(app, d) {
-  useReportDeps(d);
+export function registerReports(app) {
   app.get(
     '/api/report',
     h(req => {

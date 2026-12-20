@@ -9,7 +9,7 @@ import { activeOutlet } from '../outlets/service.js';
 import { BILLING_RIGHTS, billingBarred, canDash, parseRights, RIGHT_KEYS, RIGHT_LABEL, rightsOf, roleRights, rolesOf } from './rights.js';
 import * as data from './data.js';
 import { deviceOf, deviceTrusted, DEVICE_MSG, endDashSessions, findUserByPin, pinGuard, pinResult, setPasswordOr400, setPin } from './sign-in.js';
-import { deps } from './deps.js';
+import { modules } from '../../app-parts.js';
 
 // ---------- Time clock ----------
 export function clockStatus(userId) {
@@ -178,7 +178,7 @@ function applyDashLogin(id, b, keepToken, byUserId = null) {
 }
 // R126: a role for a module the bakery doesn't have can't be newly given; someone who has it keeps it.
 function rolesInPlan(roles, had = '') {
-  const bad = rolesOf({ roles }).find(r => deps.modules.roleOff(r) && !rolesOf({ roles: had }).includes(r));
+  const bad = rolesOf({ roles }).find(r => modules.roleOff(r) && !rolesOf({ roles: had }).includes(r));
   need(!bad, bad && `That role needs ${ROLE_MODULES[bad].map(k => MODULES[k].label).join(' or ')}, which this bakery doesn't have on`);
 }
 export function addStaff(user, b) {

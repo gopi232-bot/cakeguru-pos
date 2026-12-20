@@ -6,9 +6,9 @@
 // with MONEY_KINDS=expiry on the old and the new code.
 // The database named is copied first (read only); the copy is deleted afterwards. Exits 1 when --compare differs.
 import { DatabaseSync } from 'node:sqlite';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { spawn } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,14 +21,29 @@ export const PERIODS = [
   ...(process.env.MONEY_PERIODS === 'year' ? [{ from: '2025-01-01', to: '2025-12-31' }] : []),
 ];
 
-// Runs inside a child process with DB_PATH set to the copy.
+// The slowest reports on the 3-year database, with rough seconds, so the processes finish at about the same time.
+const SLOW = { drawers: 80, cash_drawers: 30, executive: 15, item_status: 10, summary: 10, stock: 8, item_day: 8 };
+export function shareOut(kinds, parts) {
+  const out = Array.from({ length: parts }, () => []);
+  const load = out.map(() => 0);
+  for (const k of [...kinds].sort((a, b) => (SLOW[b] || 1) - (SLOW[a] || 1))) {
+    const i = load.indexOf(Math.min(...load));
+    out[i].push(k);
+    load[i] += SLOW[k] || 1;
+  }
+  return out;
+}
+
+// Runs inside a child process with DB_PATH set to its own copy.
 async function child(out) {
   const { buildReport, REPORTS } = await import('../server/index.js');
   const { runContext } = await import('../server/platform/context.js');
   const all = {};
-  // MONEY_KINDS=expiry,summary runs only those reports.
+  // MONEY_KINDS=expiry,summary runs only those reports. The kinds left are shared out between the processes.
   const only = process.env.MONEY_KINDS ? process.env.MONEY_KINDS.split(',') : null;
-  for (const kind of Object.keys(REPORTS).filter(k => !only || only.includes(k))) {
+  const [part, parts] = (process.env.MONEY_PART || '0/1').split('/').map(Number);
+  const kinds = Object.keys(REPORTS).filter(k => !only || only.includes(k));
+  for (const kind of shareOut(kinds, parts)[part]) {
     for (const p of PERIODS) {
       const key = `${kind} ${p.from} ${p.to}`;
       const t0 = Date.now();
@@ -85,12 +100,34 @@ else if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.a
     }
     mkdirSync(dirname(resolve(out)), { recursive: true });
     const started = Date.now();
-    execFileSync(process.execPath, [fileURLToPath(import.meta.url)], {
-      cwd: root,
-      stdio: 'inherit',
-      env: { ...process.env, LOG_QUIET: '1', SYNC_ROLE: '', DB_PATH: copy, MONEY_SNAPSHOT_CHILD: resolve(out) },
-    });
-    const snap = JSON.parse(readFileSync(out, 'utf8'));
+    // Half the processors at most, so the computer stays usable. Each process has its own copy of the database.
+    const parts = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2)));
+    const snap = {};
+    const settled = await Promise.allSettled(
+      Array.from({ length: parts }, async (_, i) => {
+        const mine = join(temp, `part${i}`);
+        mkdirSync(mine);
+        const file = join(mine, 'copy.sqlite'),
+          piece = join(mine, 'out.json');
+        copyFileSync(copy, file);
+        const code = await new Promise((ok, no) => {
+          const p = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
+            cwd: root,
+            stdio: 'inherit',
+            env: { ...process.env, LOG_QUIET: '1', SYNC_ROLE: '', DB_PATH: file, MONEY_PART: `${i}/${parts}`, MONEY_SNAPSHOT_CHILD: piece },
+          });
+          p.on('error', no);
+          p.on('exit', ok);
+        });
+        if (code !== 0) throw new Error(`process ${i + 1} of ${parts} stopped with code ${code}`);
+        return JSON.parse(readFileSync(piece, 'utf8'));
+      }),
+    );
+    // Wait for every process before reporting a failure, so none still holds its copy open.
+    const failed = settled.filter(x => x.status === 'rejected').map(x => x.reason.message);
+    if (failed.length) throw new Error(`No snapshot: ${failed.join('; ')}`);
+    Object.assign(snap, ...settled.map(x => x.value));
+    writeFileSync(out, JSON.stringify(snap));
     const errors = Object.entries(snap).filter(([, v]) => v.error).length;
     console.log(
       `${Object.keys(snap).length} reports written to ${out} in ${Math.round((Date.now() - started) / 1000)} s (${errors} refused, for example a report that needs an outlet).`,
@@ -101,6 +138,11 @@ else if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.a
       if (d.length) process.exitCode = 1;
     }
   } finally {
-    rmSync(temp, { recursive: true, force: true });
+    // A copy that cannot be deleted yet (Windows may hold it a moment) must not hide the result.
+    try {
+      rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    } catch (e) {
+      console.error(`The temporary copy could not be deleted (${e.code}): ${temp}`);
+    }
   }
 }

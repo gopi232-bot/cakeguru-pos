@@ -1,6 +1,7 @@
+import { noPoFigures } from '../../inventory/home.js';
+import { supplierBalance } from '../../inventory/suppliers.js';
 import { db } from '../../../db.js';
 import { PAY_LABEL, autoTotals, col, groupBy, ncol, outletSql, sum } from '../../../lib/report-filters.js';
-import { deps } from '../deps.js';
 import { addDaysStr, today } from '../../../lib/dates.js';
 import { r3, round2 } from '../../../lib/money.js';
 import { purchaseReport } from './common.js';
@@ -25,7 +26,7 @@ export const purchasesReports = {
       value = sum(noPo, 'total');
     const label = b => ROUTE[b.route] || 'Before this rule';
     const days = Math.round((new Date(range.to) - new Date(range.from)) / 86400000) + 1;
-    const before = deps.noPoFigures(addDaysStr(range.from, -days), addDaysStr(range.from, -1), p.outlet && p.outlet !== 'all' ? p.outlet : null);
+    const before = noPoFigures(addDaysStr(range.from, -days), addDaysStr(range.from, -1), p.outlet && p.outlet !== 'all' ? p.outlet : null);
     const share = total ? round2((value / total) * 100) : 0;
     const group = (rows, key, head) =>
       [...groupBy(rows, key)].map(([k, rs]) => ({ [head]: k, bills: rs.length, value: sum(rs, 'total') })).sort((a, b) => b.value - a.value);
@@ -176,7 +177,7 @@ export const purchasesReports = {
           bills: round2(bills),
           returns: round2(rets),
           paid: round2(paid),
-          balance: deps.supplierBalance(s.id),
+          balance: supplierBalance(s.id),
         };
       })
       .filter(r => r.opening || r.bills || r.paid);

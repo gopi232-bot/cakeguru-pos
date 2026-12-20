@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { request as httpRequest } from 'node:http';
 import { proxyTrust } from '../server/platform/proxy.js';
-import { registerFinanceWorkspace } from '../server/finance-workspace.js';
+import { registerFinanceWorkspace } from '../server/features/finance/routes.js';
 
 test('R87 hosted HTTPS sign-in passes same-origin guard behind one trusted proxy', async t => {
   process.env.FINANCE_WORKSPACE_ENABLED='1';
