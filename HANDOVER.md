@@ -23,7 +23,7 @@ Follow this order when sources conflict:
 |---|---|---|
 | 1 | The owner's latest instruction | Wins. Record it in the rules (section 8) |
 | 2 | `docs/business-rules.md` Parts 1 and 2 (R-numbered rules) | The source of truth for behaviour |
-| 3 | `tests/rules.test.js`, `tests/till-advances.test.js` | What is enforced today, by rule number |
+| 3 | `tests/rules-1-…` to `tests/rules-4-….test.js`, `tests/till-advances.test.js` | What is enforced today, by rule number |
 | 4 | `docs/business-rules.md` Part 5 (decisions log) | Why things are as they are. It is a history, so **older entries are replaced by newer ones and by Part 2** |
 | 5 | `README.md`, `docs/manuals/*` | **Partly out of date.** Useful for older features (wholesale, shop, portal, GST). Do not trust them on roles, the bill flow or the cake flow |
 
@@ -49,7 +49,7 @@ These are the owner's standing rules. They apply even if a task seems to need ot
 **Secrets**
 - Never copy passwords, PINs or keys into source, documents, logs, screenshots or chat. To point to demo logins, name `data/demo/DEMO-LOGINS.txt`.
 - Do not read or print the sign-in files in `data/` (`first-sign-in.txt`, `next-owner-login.txt`, `next-mfa.key`). Do not run `set-login` or `device-code` against the live database. The owner signs in themselves.
-- `scripts/sample-bakery.mjs`, `scripts/demo-build.mjs` and `tests/rules.test.js` contain made-up logins for the made-up bakery and the tests. They are not real accounts. Never use them on the live till, and do not copy them elsewhere.
+- `scripts/sample-bakery.mjs`, `scripts/demo-build.mjs` and `tests/helpers/rules.mjs` contain made-up logins for the made-up bakery and the tests. They are not real accounts. Never use them on the live till, and do not copy them elsewhere.
 - Never type passwords into third-party sites.
 
 **Running systems**
@@ -83,7 +83,11 @@ npm run check
 npm test
 ```
 
-Last result, 3 Nov 2026: 22 modules checked, **105 tests, 105 pass, 0 todo**. CI (`.github/workflows/verify.yml`) runs check, test and `npm audit --audit-level=high`.
+Also run `npm run lint` (ESLint, bugs only, R144) and `npm run structure` (file sizes and feature boundaries, R145).
+
+Last result, 20 Dec 2026 (Sprint 6): 251 modules checked, lint clean, structure check passed, **310 tests, 309 pass, 1 skipped** (it needs PostgreSQL), 0 fail. Every report figure on the 3-year test database is the same as before Sprint 6 (R146, `scripts/money-snapshot.mjs`, about 2 to 3 minutes). Run `npm test` on its own: two tests measure time or hold a connection open, and failed once when the other checks ran beside it. CI (`.github/workflows/verify.yml`) runs check, lint, structure, test and `npm audit --audit-level=high`.
+
+**Test coverage, starting figure** (`npm run coverage`, c8, 6 Dec 2026, of the server and shared code the tests load): lines 75.7%, branches 79.4%, functions 81.3%. The report goes to `tmp/coverage/`. The screens in `public/` run only in a browser and are not counted (D16).
 
 20 Nov 2026 training check: 63 modules checked and 210 tests passed. Silent `/finance` role recordings use isolated in-memory example workspaces, never the live or owner demo database. Purchase training is in `outputs/purchase-training/`; Finance, Cashier and Owner recordings are in `outputs/role-training/`. Recording exposed a browser form-field collision: an input named `id` shadows `form.id`. The submit handler now reads the actual HTML id attribute; `tests/finance-form-submit.test.js` covers cashier decisions and outstanding-expense payments. This local correction has not been deployed or committed by the training task.
 
@@ -123,8 +127,11 @@ In PowerShell, set the variables first: `$env:DB_PATH='tmp/trial/demo-copy.sqlit
 
 | Path | What it holds |
 |---|---|
-| `server/index.js` | The whole API (about 7,900 lines): permissions, sales, cakes, kitchen, reports, wholesale, shop |
-| `server/db.js` | SQLite setup, tables, seed data, `addColumn` migrations |
+| `server/features/` | R145: one folder per feature, each with a README: `settings`, `outlets`, `staff` (sign-in, rights, time clock), `products`, `stock`, `customers`, `orders` (`createOrder`, estimates), `billing` (payments on a bill, handing over, wallet, gift cards, e-invoice), `payments` (due bills, returns, payment requests, Razorpay), `cakes`, `kitchen` (KOTs, tables), `day-close` (cash drawer, Start and End of Day), `expenses`, `production`, `inventory` (stores and purchasing), `wholesale` (and its portal), `online-shop`, `whatsapp`, `reports`, `saved-reports`, `backups`, `cloud`, `finance`. Routes, service and data are separate files. `npm run structure` checks the boundaries |
+| `server/lib/` | R145: helpers every feature shares: money rounding, dates, HTTP errors, text, report filters, Excel |
+| `server/index.js` | Starts the app (about 450 lines): request guards, the features in order, the pages, the cloud and the timers. No feature code goes here. The few objects every part shares (`modules`, `outside`, `hubGuard`) are in `server/app-parts.js` |
+| `server/db.js`, `server/db/` | Opens the database and sets up its tables. `db.js` is what everything imports; `db/open.js` holds the connection, `db/sign-in.js` PINs and passwords, and `db/setup-1-…` to `setup-4-…` the old set-up code, frozen as migration 0001 (R142) |
+| `server/migrate.js`, `server/migrations/` | R142, R143: numbered migrations for the shop and the cloud, `schema_version`, `checksums.json`. Read `server/migrations/README.md` before changing a table |
 | `server/paths.js` | Picks the database from `DB_PATH`. Uploads and backups sit beside the database |
 | `server/backup.js` | Automatic and manual backups |
 | `server/sync-site.js`, `server/sync-hub.js`, `server/hub-db.js`, `server/hub-accounts.js`, `server/hub-export.js`, `server/hub-billing.js` | Sites plan Stage 1: a site's outbox and sender; the cloud copy's receiver (R115); head-office logins on the cloud (R117); one-bakery export and restore (R118); BakeWise's invoices to bakeries (R120); the cloud's database, SQLite or PostgreSQL (R121) |
@@ -132,16 +139,23 @@ In PowerShell, set the variables first: `$env:DB_PATH='tmp/trial/demo-copy.sqlit
 | `server/modules.js` | R126: which modules a bakery has, and the check that refuses the rest |
 | `server/hub-guard.js`, `server/hub-backup.js` | R127: what a cloud on the internet answers, and the whole-cloud backup |
 | `server/platform/context.js` | Per-request context (outlet, approver, request ID) |
-| `public/app.js` | The whole staff client, vanilla JavaScript with no build step (about 6,700 lines), used by both POS and dashboard |
+| `public/app.js`, `public/app/` | The staff client, vanilla JavaScript with no build step, used by both POS and dashboard. `app.js` only loads the screen files and starts; each screen is a file in `public/app/`. `basics.js` (helpers) imports nothing, so it is always ready first |
 | `public/app.css` | Staff client styles |
 | `public/index.html`, `public/dashboard.html` | The two entry pages. `body[data-app]` is `pos` or `dash` |
 | `public/shop.*`, `public/portal.*` | Customer online shop and wholesale buyer portal |
 | `public/sw.js` | Service worker. **`VERSION` must change whenever client files change** |
-| `tests/rules.test.js` | Rule tests against the real API on a temporary database |
+| `tests/rules-1-…` to `tests/rules-4-….test.js`, `tests/helpers/rules.mjs` | Rule tests against the real API on a temporary database |
 | `tests/till-advances.test.js`, `tests/context.test.js` | Cashier advances; request context |
 | `scripts/demo-build.mjs`, `scripts/demo-start.mjs` | Build and run the demo |
 | `scripts/sample-bakery.mjs` | Made-up sample data for the demo and tests only. A real installation starts blank (R122) |
 | `scripts/first-owner.js` | First owner on a server with no screen (R122) |
+| `scripts/test-data-3years.mjs` | `npm run testdata:3y`: a made-up 3-year test database (about 3 lakh bills, 3 outlets) for speed tests and migration tries. Writes only a new file named by `DB_PATH`, refuses real databases and any `data` folder |
+| `server/log.js` | R130 structured log: `log.info/warn/error(area, message, extra)`, a daily file in `<data>/logs`, kept 30 days, PINs and phone numbers masked. Use it, not `console.error`. `LOG_QUIET=1` keeps tests quiet |
+| `server/lockouts.js` | R133 wrong-PIN, wrong-password and request-limit counts in the `lockouts` table |
+| `server/hub-health.js` | R131, R132, R134 on the cloud: each site's report (`hub_heartbeats`), Installations, the alert checks and Telegram, and the shops' backups in `<data>/site-backups/<bakery>/<site>` |
+| `server/outside.js` | R136, R137: every outside call (`outside.call(service, signal => ...)`, `outside.fetchVia`), the circuit breaker (`outside_services`) and jobs (`jobs`, `outside.handle/add/runNow/runDue`). A new outside service or job kind goes here, never a bare `fetch` |
+| `docs/CLOUD-ALERTS.md` | Owner's steps for the Telegram bot and the outside uptime check, and the test-PC done check |
+| `docs/quality-scores.md`, `docs/debt-list.md` | Sprint plan to 7/10: the scores of every engineering parameter, and the technical debt list (one item fixed each week) |
 | `scripts/check-source.mjs` | `npm run check`, a syntax check of every JavaScript file |
 | `docs/business-rules.md` | The rules |
 | `docs/national-plan.md` | The owner's goal: sell to bakeries across India. A draft, not approved; changes no rule |
@@ -153,7 +167,7 @@ In PowerShell, set the variables first: `$env:DB_PATH='tmp/trial/demo-copy.sqlit
 |---|---|---|
 | Sign-in | PIN on a trusted device | Email or mobile, plus password |
 | People | Biller, cashier, supervisor, icing team | Admin, finance, production manager, purchase manager |
-| Client | `public/app.js` | The same file, in dashboard mode |
+| Client | `public/app.js`, `public/app/` | The same file, in dashboard mode |
 
 The client sends the header `x-cg-app: dash` to pick the dashboard session. New back-office screens go in the dashboard (`app: 'dash'` in `NAV`), not in a new app.
 
@@ -185,26 +199,26 @@ The full table is in `docs/business-rules.md` Part 1. In short:
 - The server is the real guard. Hiding a button is never enough, and a test should prove the server refuses.
 
 **A new screen:**
-1. Add `views.myview = async main => { ... }` in `public/app.js`.
-2. Add a `NAV` entry. Its options are `perm`, `app` (`pos`, `dash`, `both`), `at`, `right`, `notCashier`, `billing`.
+1. Make `public/app/myview.js` with `views.myview = async main => { ... }`. Import what it needs; while the file loads it may use only `basics.js` and `report-lists.js`. A variable another file must change needs a `set…` function in its own file. Add the file to the list in `public/app.js` and to `SHELL` in `public/sw.js` (`tests/client-files.test.js` checks both).
+2. Add a `NAV` entry in `public/app/navigation.js`. Its options are `perm`, `app` (`pos`, `dash`, `both`), `at`, `right`, `notCashier`, `billing`.
 3. Add it to `POS_NAV_GROUPS` or `DASH_NAV_GROUPS`. A group with one visible item shows on its own.
 
 **A new report:**
-1. Add the title to `REPORTS` and its group to `REPORT_GROUP` (in `server/index.js`).
+1. Add the title to `REPORTS` and its group to `REPORT_GROUP` (in `server/features/reports/`).
 2. Add `builders[kind] = (p, range) => ({ kpis, tables, notes })`, using the helpers `col`, `ncol`, `sum`, `autoTotals`, `groupBy`, `outletSql`.
 3. `buildReport` sets the date basis. On the client, use `reportBodyHtml(model, { plain: true })` and `reportPrintHtml(model)`.
 
-**A new column:** add an `addColumn('table', 'column', 'TYPE ...')` line in `server/db.js`. It runs at startup and skips columns that exist. Never edit or drop existing data in a migration without the owner's approval and a backup.
+**A new column:** add a numbered file in `server/migrations/shop/` (and a pair in `server/migrations/cloud/` for the cloud), then `npm run migrations:lock`. Read `server/migrations/README.md`. Do not add `addColumn` lines to `server/db/` any more. Never edit or drop existing data in a migration without the owner's approval; the app takes a backup before a new migration runs.
 
-**The menu format:** `server/assets/menu-upload-format.xlsx` is saved by real Excel so that it keeps its drop-downs and Check column. The upload reads the first sheet by its column headings (`MENU_SHEET` in `server/index.js`). Change both together.
+**The menu format:** `server/assets/menu-upload-format.xlsx` is saved by real Excel so that it keeps its drop-downs and Check column. The upload reads the first sheet by its column headings (`MENU_SHEET` in `server/features/products/menu-sheet.js`). Change both together.
 
-**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v120-company-name` now, so use `cg-v121-short-name` next.
+**Client change:** bump `VERSION` in `public/sw.js`. It is `cg-v123-screen-files` now, so use `cg-v124-short-name` next.
 
 ## 8. How a change gets finished
 
 1. If it changes behaviour, add or change the numbered rule in `docs/business-rules.md` Part 2, and the roles table if needed.
 2. Add choices made while building to the Part 5 log, dated, including anything the owner may want to overrule.
-3. Add a test named for the rule, including what must **not** happen. Helpers in `tests/rules.test.js` include `as(pin)`, `book`, `confirmed`, `preparedCake`, `collect`, `paidBill`, `dueBill`, `financeOnDash`, `zReport`, `kitchenList`, `board`, `inDays`, `whole`. Test PINs are at the top of that file.
+3. Add a test named for the rule, including what must **not** happen. Helpers in `tests/helpers/rules.mjs` include `as(pin)`, `book`, `confirmed`, `preparedCake`, `collect`, `paidBill`, `dueBill`, `financeOnDash`, `zReport`, `kitchenList`, `board`, `inDays`, `whole`. Test PINs are at the top of that file.
 4. Bump the service worker version if client files changed.
 5. Run `npm run check` and `npm test`. Walk the screen on a demo copy if it is visible on screen.
 6. Tell the owner plainly what changed and what was not checked. Commit only when asked.
@@ -280,6 +294,18 @@ Do not rename these unless asked. Renaming database values would break existing 
 - The demo server once exited on its own with code 4 and no logged reason. **Cause unknown.** It restarted with data intact. If it happens again, capture the log.
 
 ## 12. Open items
+
+20 Dec 2026, Sprint 6 "Split the big files, part 3: the rest" (R145, R146), branch `claude/sprint-6-split-part-3` (on top of Sprint 5): 14 more features in `server/features/`, `server/db/`, `public/app/` and the four rule-test files. `server/index.js` went from 3,487 to 445 lines and `public/app.js` from 7,429 to about 50. No code file is over 800 lines, and the list of exceptions is gone. All report figures are unchanged. AI review only, as for Sprint 5 (D36).
+
+6 Dec 2026, Sprint 5 "Split the big files, part 2: the money" (R145, R146), branch `claude/sprint-5-split-part-2` (on top of Sprint 4): `server/features/cakes`, `orders`, `billing`, `payments`, `day-close`. `server/index.js` went from 5,943 to 3,487 lines. All report figures unchanged; all tests pass. The plan wants an outside reviewer on this sprint's pull request; the owner chose an AI review for now (17 Dec 2026). Sprint 6 moves stock, production, wholesale, finance, the cloud and the screens.
+
+6 Dec 2026, Sprint 4 "Split the big files, part 1" (R145, R146), branch `claude/sprint-4-split-part-1` (on top of Sprint 3): `server/lib/`, `server/features/settings`, `outlets`, `staff`, `reports`; `scripts/check-structure.mjs` (`npm run structure`, in CI); `scripts/money-snapshot.mjs` compares every report figure before and after a move; Prettier (`.prettierrc.json`) formats moved files. `server/index.js` went from 9,130 to 5,943 lines. Sprint 5 moves sales, cakes and the kitchen next.
+
+6 Dec 2026, Sprint 3 "Numbered migrations and code tools" (R142 to R144), branch `claude/sprint-3-migrations` (on top of Sprint 2): `server/migrate.js`, `server/migrations/` (0001-baseline for the shop and the cloud), `scripts/schema-check.mjs` (`npm run schema:check`), `scripts/migrations-lock.mjs`, `eslint.config.js` (`npm run lint`, in CI), c8 (`npm run coverage`). The schema check passed on the 3-year database, the demo copy and a copy of Cake Guru's database: all at version 1 with the same 90 tables as a new database. ESLint found and fixed one bug in `server/sync-site.js`. Tests: `tests/migrate.test.js`.
+
+6 Dec 2026, Sprint 2 "Outside services can fail" (R136 to R141), branch `claude/sprint-2-outside-services` (on top of Sprint 1): `server/outside.js`; WhatsApp and report emails are jobs run every 15 seconds; Razorpay and the cloud go through the helper; `/api/status/light` and the light beside Lock; `/api/outside` and Settings → Outside services; the cart in `localStorage` (`bw_open_cart`); `UPLOAD_LIMITS` and `FILE_ROUTES` (a new route that takes a file must be added to `FILE_ROUTES`, or it is refused over 2 MB); the sheet at `/api/backups/sheet`; the cloud's `/api/hub/site-backup/:bakery/:site/latest`. Service worker `cg-v122-outside-services`. Tests: `tests/outside.test.js`. Checked in a browser on a sample database: the light and the cart after a refresh. Not done: the done check on a test PC with WhatsApp and Razorpay really switched off.
+
+5 Dec 2026, Sprint 1 "Safe at the shop" (R130 to R135), branch `claude/sprint-1-safe-at-shop`: logs (`server/log.js`), lockouts in the database (`server/lockouts.js`), a site reports every minute to `/sync/v1/heartbeat` and sends each nightly and End of Day backup to `/sync/v1/backup` (both in `server/hub-guard.js`), the cloud checks every 30 seconds and sends Telegram alerts (`server/hub-health.js`), restore drills (`restore_drills` table, `POST /api/backups/drill`, monthly by itself), day close covered by the request key. `hub_heartbeats` is in `hub-backup.js` TABLES, and an older cloud backup without it still restores. Service worker `cg-v121-safe-at-shop`. Tests: `tests/ops.test.js`, `tests/idempotency.test.js`, `tests/watch.test.js`. Not done: the owner's Telegram bot and uptime account, and the done check on a test PC (`docs/CLOUD-ALERTS.md` section 3). The live till is not on the package and not linked to a cloud, so none of this reaches it until then.
 
 3 Dec 2026, R129 operator menu (no commit): `public/operator.js` (menu tree and pages, loaded on the cloud only, one view `bw`), `server/hub-lists.js`, routes `/api/hub/counts`, `/api/hub/list/:name` and `/api/hub/bakeries/:id/{summary,shops,logins,day,whatsapp}`. `companyView` now reads outlets for every bakery in one query. A new page is a branch in `tree()` and a function in `pages`. Not run on PostgreSQL yet.
 

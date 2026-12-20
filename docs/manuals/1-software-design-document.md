@@ -108,12 +108,12 @@ BakeWise POS is point-of-sale and order-management software made only for bakeri
 |---|---|---|
 | Web server and API | Node.js 22.13+ with Express 4 | JSON API under `/api`, static files, public pages, schedulers |
 | Database | SQLite through the built-in `node:sqlite` module, WAL mode | All business data in one file |
-| Staff apps | One single-page app in vanilla JavaScript (`public/app.js`) run in two modes: the POS (`index.html`, `data-app="pos"`) and the dashboard (`dashboard.html`, `data-app="dash"`) | Till, orders, production, wholesale, reports, settings |
+| Staff apps | One single-page app in vanilla JavaScript (`public/app.js`, one file per screen in `public/app/`) run in two modes: the POS (`index.html`, `data-app="pos"`) and the dashboard (`dashboard.html`, `data-app="dash"`) | Till, orders, production, wholesale, reports, settings |
 | Online shop | `public/shop.html`, `shop.js` | Public ordering for retail customers |
 | Wholesale portal | `public/portal.html`, `portal.js` | Ordering and invoices for wholesale customers |
 | Payment page | Server-rendered HTML at `/pay/:token` | Amount, order summary, Razorpay button (if set up), UPI button and QR code |
 | Installable apps | `manifest-*.webmanifest`, `sw.js`, `pwa.js`, `offline.html` | Home-screen install, app icons, offline page |
-| Finance workspace | `public/finance.html` and the `public/finance-…` scripts; `server/finance-workspace.js` and the other `server/finance-…` files | Department-PIN workspace for supplier bills, payroll, expenses, budgets and outlet collections, on the same database (section 4.30) |
+| Finance workspace | `public/finance.html` and the `public/finance-…` scripts; `server/features/finance/` | Department-PIN workspace for supplier bills, payroll, expenses, budgets and outlet collections, on the same database (section 4.30) |
 | Backup module | `server/backup.js` | Snapshots, pruning, extra copy, restore |
 | Command-line tools | `scripts/` | First owner on a server with no screen, backup, restore, device setup codes, source check, demo build |
 | Libraries | `qrcode` (UPI QR codes), `nodemailer` (report email), `xlsx` (reading uploaded Excel files) | |
@@ -122,17 +122,19 @@ BakeWise POS is point-of-sale and order-management software made only for bakeri
 
 | Path | Contents |
 |---|---|
-| `server/index.js` | Express app: security headers, authentication, every API route, reports engine, schedulers |
-| `server/db.js` | Schema, migrations, neutral starting settings (no sample data), transactions, PIN hashing, device codes |
+| `server/index.js` | Starts the Express app: security headers, request guards, the features, pages and timers |
+| `server/features/` | One folder per feature, each with routes, service, data and a README |
+| `server/lib/` | Helpers every feature shares |
+| `server/db.js`, `server/db/` | Schema, migrations, neutral starting settings (no sample data), transactions, PIN hashing, device codes |
 | `server/paths.js` | Locations of the database, uploads and backups |
 | `server/backup.js` | Backup, prune, extra copy and restore |
-| `server/finance-…` files | Finance workspace API, month openings and uploads. No bakery's one-time data corrections are part of the product (R124) |
+| `server/features/finance/` | Finance workspace API, month openings and uploads. No bakery's one-time data corrections are part of the product (R124) |
 | `server/sync-site.js` | A site's outbox triggers, sender and catch-up (R114, R115, R118) |
 | `server/sync-hub.js`, `server/sync-hub-postgres.sql` | The BakeWise cloud's receiver and store, all bakeries in one database (R116); the PostgreSQL version with row-level security |
 | `server/hub-db.js`, `server/hub-accounts.js`, `server/hub-export.js`, `server/hub-billing.js` | The cloud's database, SQLite or PostgreSQL (R121); head-office logins on the cloud (R117); one-bakery export and restore (R118); BakeWise's invoices to bakeries (R120) |
 | `public/` | Staff app, shop, portal, finance workspace, head-office page (`cloud.html`, `cloud.js`), styles, `tables.js` (paging, filters, sorting and exports on every table) |
 | `scripts/` | `first-owner.js`, `backup.js`, `restore.js`, `device-code.js`, `set-login.js`, `check-source.mjs`, demo scripts, and `sample-bakery.mjs` (made-up sample data for the demo and tests only) |
-| `tests/` | Node test runner suites, including `rules.test.js` with one test per business rule |
+| `tests/` | Node test runner suites, including `rules-1-…` to `rules-4-….test.js` with one test per business rule |
 | `deploy/` | Docker Compose, Caddy, systemd, Cloudflare and Windows start-up files |
 | `docs/` | `business-rules.md`, deployment guide, multi-site and national plans, and these manuals |
 
@@ -397,7 +399,7 @@ Platforms and commission % are settings; platform orders are entered by staff an
 
 ## 4.30 Finance workspace
 
-- `/finance` (`public/finance.html`, `server/finance-workspace.js`) runs on the same Express server and SQLite database, with its own tables (`finance_departments`, `finance_sessions`, `finance_attempts`, `finance_audit` and the registers) created by its own module, so they are not in Appendix A.
+- `/finance` (`public/finance.html`, `server/features/finance/`) runs on the same Express server and SQLite database, with its own tables (`finance_departments`, `finance_sessions`, `finance_attempts`, `finance_audit` and the registers) created by its own module, so they are not in Appendix A.
 - **Sign-in (R87):** department PINs (Owner, Finance, Purchase, one per outlet cashier), hashed, server-managed sessions per department in HttpOnly cookies, throttled attempts, same-origin checks on writes. Each browser tab keeps its own department.
 - **Registers:** vendor masters, purchase bills (maturity = bill date + credit days), supplier payments (oldest maturity first, excess as an advance, R106), employees, salary dues and running employee balances (R110), expenses with subcategories (R91), other receipts, cash and bank balances, budgets with owner approval (R90–R95), month openings (R103, R108), and cashier daily collections and petty cash that wait for finance to accept (R104, R111).
 - **Free cash (R87):** actual cash and bank less, per supplier, the greater of matured unpaid bills and the amount above the acceptable credit limit. It is not a P&L.
@@ -528,12 +530,12 @@ Personal data held: customer names, phone numbers, email addresses, delivery add
 {{pagebreak}}
 # 10. Appendix A: data dictionary
 
-Generated from `server/db.js`. "→ table" marks a reference to another table.
+Generated from the set-up code now in `server/db/`. "→ table" marks a reference to another table.
 
 {{data_dictionary}}
 
 # 11. Appendix B: API endpoints
 
-Generated from `server/index.js`.
+Generated from `server/index.js` before its routes moved to `server/features/`.
 
 {{api_list}}

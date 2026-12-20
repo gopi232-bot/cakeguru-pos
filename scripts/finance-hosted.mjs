@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
 import { emptyWorkspace, configureWorkspace } from '../public/finance-workspace-model.js';
-import { initializeWorkspace } from '../server/finance-workspace.js';
+import { initializeWorkspace } from '../server/features/finance/service.js';
 import { backupNow } from '../server/backup.js';
 
 if (!process.env.DB_PATH || !isAbsolute(process.env.DB_PATH)) throw new Error('Set DB_PATH to a database on the persistent volume.');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import XLSX from 'xlsx';
 import { emptyWorkspace, configureWorkspace } from '../public/finance-workspace-model.js';
 import { PEOPLE, addRecord } from '../public/finance-prototype-model.js';
-import { previewSalaryUpload, commitSalaryUpload, salaryTemplate } from '../server/finance-salary-upload.js';
+import { previewSalaryUpload, commitSalaryUpload, salaryTemplate } from '../server/features/finance/salary-upload.js';
 
 function state() {
   const s=emptyWorkspace('2026-10-01');s.employees=[{id:'e1',code:'1001',name:'Test Employee',department:'Production',designation:'Assistant',outlet:'Central kitchen',basic:10000,gross:10000,net:10000}];return s;

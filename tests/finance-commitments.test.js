@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { emptyWorkspace } from '../public/finance-workspace-model.js';
 import { activeCommitmentPlan, commitmentActuals } from '../public/finance-commitments-model.js';
 import { initializeMonthly, monthlyRecord, ownerSnapshot, budgetPlan, vendorBudgetRows } from '../public/finance-monthly-model.js';
-import { workspaceFor } from '../server/finance-workspace.js';
+import { workspaceFor } from '../server/features/finance/service.js';
 import { PEOPLE } from '../public/finance-prototype-model.js';
 import { addPlan, line, lines, MAIN } from './helpers/budget-plan.js';
 

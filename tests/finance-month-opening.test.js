@@ -4,7 +4,7 @@ import { emptyWorkspace, vendorPosition, freeCash, applyMaster } from '../public
 import { initializeMonthly, monthlyActual, expenseOutstanding, ownerSnapshot } from '../public/finance-monthly-model.js';
 import { supplierBalance, addRecord, PEOPLE } from '../public/finance-prototype-model.js';
 import { salaryRemaining, assertOpenTransactionDate } from '../public/finance-balance-adjustments.js';
-import { monthOpeningPreview, applyMonthOpening } from '../server/finance-month-opening.js';
+import { monthOpeningPreview, applyMonthOpening } from '../server/features/finance/month-opening.js';
 
 const today = '2026-11-07';
 function fixture() {

@@ -488,6 +488,10 @@ body.locked .sidebar, body.locked .main-col { visibility: hidden; }
 .user-chip { border: 1px solid var(--line); border-radius: 12px; padding: 8px; display: grid; gap: 6px; background: var(--bg); }
 .user-name { display: flex; flex-direction: column; }
 .user-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+/* R138: the till status light */
+.status-light { font-size: 1.1rem; line-height: 1; color: #2e7d32; }
+.status-light[data-light="amber"] { color: #e0a100; }
+.status-light[data-light="red"] { color: #c62828; }
 @media (max-width: 900px) {
   .user-box { margin: 6px 10px; }
   .user-chip { grid-auto-flow: column; align-items: center; padding: 6px 8px; }
