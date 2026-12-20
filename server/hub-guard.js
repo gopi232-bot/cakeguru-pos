@@ -4,7 +4,7 @@
 const STATIC = /^\/(app\.js|operator\.js|tables\.js|app\.css|pwa\.js|cloud\.js|site\.css|offline\.html|manifest-dashboard\.webmanifest|favicon\.ico|(icons|brand|brand\/fonts)\/[\w-][\w.-]*)$/;
 const get = re => (m, p) => (m === 'GET' || m === 'HEAD') && re.test(p);
 const post = re => (m, p) => m === 'POST' && re.test(p);
-const OWNERS = [get(/^\/cloud$/), (m, p) => (m === 'GET' || m === 'POST') && /^\/api\/cloud\/[\w/-]+$/.test(p), post(/^\/sync\/v1\/(hello|push)$/)];
+const OWNERS = [get(/^\/cloud$/), (m, p) => (m === 'GET' || m === 'POST') && /^\/api\/cloud\/[\w/-]+$/.test(p), post(/^\/sync\/v1\/(hello|push|heartbeat|backup)$/)];
 const OPERATOR = [
   get(/^\/dashboard$/),
   get(/^\/api\/auth\/(info|me)$/),

@@ -11,5 +11,7 @@ Short version of what matters most:
 - Do not run `npm run demo:reset`. The demo holds the owner's test data. Try changes on a copy (`HANDOVER.md` section 4).
 - Never write passwords, PINs or keys into code, documents, logs or chat, and do not open the sign-in files in `data/`.
 - Commit or push only when the owner asks.
-- Before finishing: run `npm run check` and `npm test`, bump `VERSION` in `public/sw.js` if client files changed, and update the rules and tests for any behaviour change.
+- Every change to a table is a new numbered file in `server/migrations/` (read its README). Never edit or delete a migration that was merged, and never change the old `addColumn` and `CREATE TABLE IF NOT EXISTS` setup code. A column or an API field is never removed or renamed in one step: add the new one, move over, and remove the old one a release later.
+- New server code goes in a feature folder in `server/features/` (routes, service, data; read its README), shared helpers in `server/lib/`. A feature never imports another feature's data layer (`data.js` or `queries/`); it calls that feature's service (R145, checked by `npm run structure`). Some moved rules still read other features' tables in their own SQL (D35); do not add more.
+- Before finishing: run `npm run check`, `npm run lint`, `npm run structure` and `npm test`, bump `VERSION` in `public/sw.js` if client files changed, and update the rules and tests for any behaviour change.
 - The owner is a bakery owner, not a programmer. Explain things in plain words.

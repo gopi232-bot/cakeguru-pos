@@ -52,7 +52,7 @@ export function createOperator({ S, $, $$, esc, api, APP, can, money, modal, toa
         branch('bpackage', 'By package', [...Object.entries(base.packages).map(([k, p]) => leaf(p.label, `bakeries/package/${k}`, c.packages?.[k] || 0)), ...(c.packages?.custom ? [leaf('Own choice of modules', 'bakeries/package/custom', c.packages.custom)] : [])]),
         ...(recent.length ? [branch('opened', 'Opened bakeries', recent.map(b => branch(`bakery-${b.id}`, b.name,
           BAKERY_PAGES.filter(([k]) => a || !['export', 'billing', 'invoices'].includes(k)).map(([k, l]) => leaf(l, `bakery/${b.id}/${k}`)), { close: b.id })))] : [])], { icon: '🥐' }),
-      branch('shops', 'Shops', [leaf('All shops', 'shops/all', c.shops?.all || 0), ...each(SHOP, 'shops', c.shops)], { icon: '🏬' }),
+      branch('shops', 'Shops', [leaf('All shops', 'shops/all', c.shops?.all || 0), ...each(SHOP, 'shops', c.shops), leaf('Installations', 'installations')], { icon: '🏬' }),
       ...(a ? [branch('billing', 'Billing', [branch('invoices', 'Invoices', [leaf('All invoices', 'invoices/all', c.invoices?.all || 0), ...each(INVOICE, 'invoices', c.invoices)]),
         branch('subs', 'Subscriptions', [leaf('All subscriptions', 'subscriptions/all', c.subscriptions?.all || 0), ...each(SUB, 'subscriptions', c.subscriptions)])], { icon: '🧾' })] : []),
       branch('logins', 'Bakery logins', [leaf('All logins', 'logins/all', c.logins?.all || 0), ...each(LOGIN, 'logins', c.logins)], { icon: '🔑' }),
@@ -251,6 +251,21 @@ export function createOperator({ S, $, $$, esc, api, APP, can, money, modal, toa
     shops: (main, [key = 'all']) => listPage(main, { title: key === 'all' ? 'All shops' : SHOP[key] || 'Shops', crumb: 'Shops', name: 'shops', filter: key === 'all' ? {} : { state: key }, empty: 'No shops here.',
       heads: ['Bakery', 'Shop', 'State', 'Last report', '#Waiting to send', 'Clock', 'Version'],
       row: s => `<tr><td>${openLink(s.bakery_id, s.bakery, 'shops')}<div class="small muted">${esc(s.code)}</div></td><td>${s.site_no} · ${esc(s.name)}</td><td>${tag(s.state, SHOP)}</td><td>${esc(ago(s.minutes_ago))}</td>${num(s.pending || 0)}<td>${clock(s)}</td><td>${esc(s.app_version || '')}</td></tr>` }),
+    // R131: every shop computer's latest report, worst first. Counts and times only.
+    async installations(main) {
+      const mine = turn, d = await api('/hub/installations');
+      if (stale(mine)) return;
+      const when = t => (t ? new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+      const state = s => (!s.problems.length ? '<span class="badge paid">All well</span>'
+        : s.problems.map(p => `<div><span class="badge ${p.key === 'never' ? 'open' : 'due'}">${esc(p.text)}</span></div>`).join(''));
+      main.innerHTML = top('Installations', { crumb: 'Shops' })
+        + (d.telegram ? '' : '<div class="card"><p class="warn-text">Alerts are not being sent: the Telegram bot is not set up on this server (TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID).</p></div>')
+        + table(['Bakery', 'Shop', 'State', 'Last report', 'Day', 'Last bill', 'Last backup', 'Copy in the cloud', 'Last restore drill', '#Errors (hour)', '#Disk used', '#Waiting to send', 'Version'],
+          d.sites.map(s => `<tr><td>${openLink(s.bakery_id, s.bakery, 'shops')}</td><td>${s.site_no} · ${esc(s.name)}</td><td>${state(s)}</td><td>${esc(ago(s.minutes_ago))}</td>
+            <td>${s.received_ms == null ? '—' : s.trading ? 'Open' : 'Closed'}</td><td>${when(s.last_bill_ms)}</td><td>${when(s.last_backup_ms)}</td><td>${when(s.offsite_ms)}${s.offsite_ms && admin() ? ` <a class="btn sm" href="/api/hub/site-backup/${s.bakery_id}/${s.site_no}/latest" download>Download</a>` : ''}</td><td>${when(s.last_drill_ms)}</td>
+            ${num(s.errors_hour ?? '—')}${num(s.disk_used_pct == null ? '—' : `${Math.round(s.disk_used_pct)}%`)}${num(s.pending ?? '—')}<td>${esc(s.app_version || '')}</td></tr>`), 'No shops yet.')
+        + '<p class="small muted">Each shop computer reports every minute. A message goes to Telegram when a shop stops reporting while its day is open, has no backup for 26 hours, logs more than 10 errors in an hour, or its disk is over 85% full.</p>';
+    },
     invoices: (main, [key = 'all']) => listPage(main, { title: key === 'all' ? 'All invoices' : `${INVOICE[key] || ''} invoices`, crumb: 'Billing', name: 'invoices', filter: key === 'all' ? {} : { state: key }, empty: 'No invoices here.', heads: ['Invoice', 'Bakery', 'Date', 'Due', '#Total', 'Status', ''], wire: wireInvoices,
       row: i => `<tr><td><strong>${esc(i.invoice_no)}</strong></td><td>${openLink(i.bakery_id, i.bakery, 'invoices')}</td><td>${day(i.invoice_date)}</td><td>${day(i.due_date)}</td>${num(money(i.total))}<td>${tag(i.state, INVOICE)}</td><td class="right">${invoiceActions(i)}</td></tr>` }),
     subscriptions: (main, [key = 'all']) => listPage(main, { title: key === 'all' ? 'All subscriptions' : `Subscriptions: ${SUB[key] || ''}`, crumb: 'Billing', name: 'subscriptions', filter: key === 'all' ? {} : { state: key }, empty: 'No subscriptions here.', heads: ['Bakery ID', 'Bakery', 'Subscription', 'Paid until', '#Outlets paid', '#Reporting', '#A year'],

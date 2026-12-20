@@ -7,10 +7,13 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, write
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { insertMany } from './hub-db.js';
+import { log } from './log.js';
 
 const FORMAT = 'bakewise-cloud-backup', VERSION = 1;
 // In the order they must be put back.
-const TABLES = ['hub_bakeries', 'hub_sites', 'hub_records', 'hub_users', 'hub_billing_settings', 'hub_bakery_billing', 'hub_invoices'];
+const TABLES = ['hub_bakeries', 'hub_sites', 'hub_records', 'hub_users', 'hub_billing_settings', 'hub_bakery_billing', 'hub_invoices', 'hub_heartbeats'];
+// Added after the first backups were made: a file without them still restores, with these tables empty.
+const LATER = new Set(['hub_heartbeats']);
 const WITH_IDS = ['hub_bakeries', 'hub_users', 'hub_invoices'];
 const NAME = /^bakewise-cloud-(\d{4}-\d{2}-\d{2})_\d{6}\.json\.gz$/;
 const sha = v => createHash('sha256').update(v).digest('hex');
@@ -37,7 +40,8 @@ export function readCloud(bytes) {
   try { f = JSON.parse(gunzipSync(bytes).toString('utf8')); } catch { throw new Error('This is not a BakeWise cloud backup, or the file is damaged'); }
   if (f?.format !== FORMAT) throw new Error('This is not a BakeWise cloud backup');
   if (f.version > VERSION) throw new Error('This backup was made by a newer BakeWise. Update this cloud first.');
-  if (!TABLES.every(t => Array.isArray(f.tables?.[t]?.rows)) || sha(JSON.stringify(f.tables)) !== f.checksum) throw new Error('The backup is damaged. Nothing was restored.');
+  if (!TABLES.every(t => LATER.has(t) || Array.isArray(f.tables?.[t]?.rows)) || sha(JSON.stringify(f.tables)) !== f.checksum) throw new Error('The backup is damaged. Nothing was restored.');
+  for (const t of LATER) if (!Array.isArray(f.tables[t]?.rows)) f.tables[t] = { columns: [], rows: [] };
   for (const t of TABLES) if (f.tables[t].columns.some(c => !/^[a-z0-9_]+$/.test(c))) throw new Error('The backup has an unknown layout');
   return f;
 }
@@ -81,7 +85,7 @@ export async function backupCloud(q, dirs, keep = 14, now = new Date()) {
   } catch (e) {
     cloudBackup.failed_at = Date.now();
     cloudBackup.last_error = `Cloud data, ${stamp(now)}: ${e.message}`;
-    console.error(`[hub] cloud backup failed: ${e.message}`);
+    log.error('hub', `cloud backup failed: ${e.message}`);
     throw e;
   }
 }
