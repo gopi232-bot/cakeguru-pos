@@ -9,3 +9,5 @@ export const toRupee = exact => {
 // Quantities to 3 places (kg, litres), and rates to 4.
 export const r3 = n => Math.round(Number(n) * 1000) / 1000;
 export const r4 = n => Math.round(Number(n) * 10000) / 10000;
+// A quantity as staff read it: 2, 1.5 or 0.25, never 2.00.
+export const fmtQtyS = q => (Number.isInteger(q) ? String(q) : String(round2(q)));

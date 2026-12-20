@@ -11,10 +11,10 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const MAX_LINES = 800;
-// Line counts when Sprint 4 ended. Lower a number when a file shrinks; never raise one.
+// Line counts now (server/index.js after Sprint 5). Lower a number when a file shrinks; never raise one.
 export const CEILING = {
   'public/app.js': 7429,
-  'server/index.js': 5943,
+  'server/index.js': 3487,
   'server/db.js': 1376,
   'tests/rules.test.js': 1765,
 };

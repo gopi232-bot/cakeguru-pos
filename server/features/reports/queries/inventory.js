@@ -1,6 +1,6 @@
 import { autoTotals, col, groupBy, multiOutlet, ncol, outletList, outletSql, sum } from '../../../lib/report-filters.js';
 import { db, getSettings } from '../../../db.js';
-import { r3, r4, round2 } from '../../../lib/money.js';
+import { r3, r4, round2, fmtQtyS } from '../../../lib/money.js';
 import { deps } from '../deps.js';
 import { saleLines } from './common.js';
 import { fmtShort } from '../../../lib/dates.js';
@@ -308,7 +308,7 @@ export const inventoryReports = {
         from: t.from_name,
         to: t.to_name,
         status: { sent: 'On the way', received: 'Received', cancelled: 'Cancelled' }[t.status],
-        items: t.items.map(i => `${deps.fmtQtyS(i.qty_sent)} ${i.unit} ${i.name}`).join(', '),
+        items: t.items.map(i => `${fmtQtyS(i.qty_sent)} ${i.unit} ${i.name}`).join(', '),
         sent_value: t.value,
         received_value: t.status === 'received' ? round2(rec) : null,
         short: t.status === 'received' ? round2(t.value - rec) : null,

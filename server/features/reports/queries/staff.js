@@ -1,10 +1,9 @@
 import { PAY_LABEL, autoTotals, basisDate, col, groupBy, ncol, orderScope, outletList, outletSql, sum, timeWindow } from '../../../lib/report-filters.js';
 import { db } from '../../../db.js';
-import { round2 } from '../../../lib/money.js';
+import { round2, fmtQtyS } from '../../../lib/money.js';
 import { entryHours } from '../../staff/staff.js';
 import { orderRows, payMap } from './common.js';
 import { minutesBetween } from '../../../lib/dates.js';
-import { deps } from '../deps.js';
 
 export const staffReports = {
   staff(p, range) {
@@ -415,7 +414,7 @@ export const staffReports = {
         counter: k.counter_name,
         table: k.table_label || '',
         items: JSON.parse(k.items)
-          .map(i => `${deps.fmtQtyS(Number(i.qty))} × ${i.name}`)
+          .map(i => `${fmtQtyS(Number(i.qty))} × ${i.name}`)
           .join(', '),
         sent: k.created_at,
         accepted: k.accepted_at || '',

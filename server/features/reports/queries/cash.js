@@ -1,13 +1,13 @@
+import { dueBillRows } from '../../payments/service.js';
 import { cleanText } from '../../../lib/text.js';
 import { autoTotals, col, ncol, sum } from '../../../lib/report-filters.js';
 import { db } from '../../../db.js';
 import { round2 } from '../../../lib/money.js';
 import { builders } from './index.js';
-import { deps } from '../deps.js';
 
 export const cashReports = {
   cash_dues(p, range) {
-    const rows = deps.dueBillRows({ from: range.from, to: range.to, state: p.state, q: cleanText(p.q, 80), outlet: p.outlet });
+    const rows = dueBillRows({ from: range.from, to: range.to, state: p.state, q: cleanText(p.q, 80), outlet: p.outlet });
     const cols = [
       col('bill', 'Bill no.'),
       col('day', 'Bill date', 'date'),

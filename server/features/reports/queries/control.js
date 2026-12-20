@@ -1,3 +1,4 @@
+import { zReport } from '../../day-close/service.js';
 import { orderRows } from './common.js';
 import { db } from '../../../db.js';
 import { autoTotals, basisDate, col, groupBy, ncol, orderScope, outletSql, periodCol, periodOf, sum } from '../../../lib/report-filters.js';
@@ -186,7 +187,7 @@ export const controlReports = {
       .prepare(`SELECT id FROM drawer_sessions WHERE date(opened_at) BETWEEN ? AND ? ${outletSql(p, 'outlet_id')} ORDER BY id`)
       .all(range.from, range.to)
       .map(r => {
-        const z = deps.zReport(r.id);
+        const z = zReport(r.id);
         return {
           id: z.id,
           opened: z.opened_at,

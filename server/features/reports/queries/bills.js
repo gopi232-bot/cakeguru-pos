@@ -1,3 +1,4 @@
+import { fmtQtyS } from '../../../lib/money.js';
 import { orderRows, payMap, saleLines } from './common.js';
 import { db, getSettings } from '../../../db.js';
 import {
@@ -15,7 +16,6 @@ import {
   periodOf,
   sum,
 } from '../../../lib/report-filters.js';
-import { deps } from '../deps.js';
 
 export const billsReports = {
   orders(p, range) {
@@ -353,7 +353,7 @@ export const billsReports = {
       const items = db
         .prepare('SELECT name, qty FROM order_items WHERE order_id = ?')
         .all(o.id)
-        .map(i => `${deps.fmtQtyS(-i.qty)} × ${i.name}`)
+        .map(i => `${fmtQtyS(-i.qty)} × ${i.name}`)
         .join(', ');
       const refund = db.prepare('SELECT GROUP_CONCAT(DISTINCT method) AS m FROM payments WHERE order_id = ?').get(o.id).m;
       return {

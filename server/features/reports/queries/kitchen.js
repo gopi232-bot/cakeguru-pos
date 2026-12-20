@@ -1,10 +1,10 @@
+import { kitchenReportRows } from '../../cakes/kitchen.js';
 import { autoTotals, col, groupBy, ncol, sum } from '../../../lib/report-filters.js';
 import { round2 } from '../../../lib/money.js';
-import { deps } from '../deps.js';
 
 export const kitchenReports = {
   ck_orders(p, range) {
-    const rows = deps.kitchenReportRows(p, range);
+    const rows = kitchenReportRows(p, range);
     const cols = [
       col('bill', 'Order'),
       col('outlet', 'Outlet'),
@@ -33,7 +33,7 @@ export const kitchenReports = {
   ck_flavours(p, range) {
     const cakes = new Map(),
       options = new Map();
-    for (const r of deps.kitchenReportRows(p, range)) {
+    for (const r of kitchenReportRows(p, range)) {
       for (const c of r.card.cakes)
         for (const f of c.details.flavours) {
           const key = `${f.name}|${c.details.cake_type}|${f.uom}`,
@@ -72,7 +72,7 @@ export const kitchenReports = {
     };
   },
   ck_chefs(p, range) {
-    const rows = deps.kitchenReportRows(p, range).filter(r => r.chef);
+    const rows = kitchenReportRows(p, range).filter(r => r.chef);
     const byChef = [...groupBy(rows, r => r.chef)]
       .map(([chef, rs]) => {
         const made = rs.filter(r => r.ready),
@@ -108,8 +108,7 @@ export const kitchenReports = {
     };
   },
   ck_delayed(p, range) {
-    const rows = deps
-      .kitchenReportRows(p, range)
+    const rows = kitchenReportRows(p, range)
       .filter(r => r.on_time === 'Late' || r.on_time === 'Overdue')
       .sort((a, b) => b.late - a.late);
     const cols = [

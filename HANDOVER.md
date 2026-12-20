@@ -85,7 +85,7 @@ npm test
 
 Also run `npm run lint` (ESLint, bugs only, R144) and `npm run structure` (file sizes and feature boundaries, R145).
 
-Last result, 6 Dec 2026 (Sprint 4): 136 modules checked, lint clean, structure check passed, **307 tests, 306 pass, 1 skipped** (it needs PostgreSQL), 0 fail. CI (`.github/workflows/verify.yml`) runs check, lint, structure, test and `npm audit --audit-level=high`.
+Last result, 17 Dec 2026 (Sprint 5): 159 modules checked, lint clean, structure check passed, **309 tests, 308 pass, 1 skipped** (it needs PostgreSQL), 0 fail. Every report figure on the 3-year test database is the same as before Sprint 4 (R146); the expiry report, which counts from today, was compared on the same day. CI (`.github/workflows/verify.yml`) runs check, lint, structure, test and `npm audit --audit-level=high`.
 
 **Test coverage, starting figure** (`npm run coverage`, c8, 6 Dec 2026, of the server and shared code the tests load): lines 75.7%, branches 79.4%, functions 81.3%. The report goes to `tmp/coverage/`. The screens in `public/` run only in a browser and are not counted (D16).
 
@@ -127,9 +127,9 @@ In PowerShell, set the variables first: `$env:DB_PATH='tmp/trial/demo-copy.sqlit
 
 | Path | What it holds |
 |---|---|
-| `server/features/` | R145: one folder per feature, each with a README: `settings`, `outlets`, `staff` (sign-in, rights, time clock), `reports`. Routes, service and data are separate files |
+| `server/features/` | R145: one folder per feature, each with a README: `settings`, `outlets`, `staff` (sign-in, rights, time clock), `reports`, `cakes`, `orders` (`createOrder`, estimates), `billing` (payments on a bill, handing over, wallet, gift cards, e-invoice), `payments` (due bills, returns, payment requests, Razorpay), `day-close` (cash drawer, Start and End of Day). Routes, service and data are separate files |
 | `server/lib/` | R145: helpers every feature shares: money rounding, dates, HTTP errors, text, report filters, Excel |
-| `server/index.js` | The rest of the API (about 5,900 lines, being split in Sprints 5 and 6): sales, cakes, kitchen, stock, purchases, cash, wholesale, shop |
+| `server/index.js` | The rest of the API (about 3,500 lines, being split in Sprint 6): products, customers, stock, inventory, live kitchen, tables, WhatsApp, wholesale, production, the online shop and portal, saved reports, backups, the cloud |
 | `server/db.js` | SQLite setup, tables, seed data. Its `addColumn` lines are frozen as migration 0001 (R142) |
 | `server/migrate.js`, `server/migrations/` | R142, R143: numbered migrations for the shop and the cloud, `schema_version`, `checksums.json`. Read `server/migrations/README.md` before changing a table |
 | `server/paths.js` | Picks the database from `DB_PATH`. Uploads and backups sit beside the database |
@@ -294,6 +294,8 @@ Do not rename these unless asked. Renaming database values would break existing 
 - The demo server once exited on its own with code 4 and no logged reason. **Cause unknown.** It restarted with data intact. If it happens again, capture the log.
 
 ## 12. Open items
+
+6 Dec 2026, Sprint 5 "Split the big files, part 2: the money" (R145, R146), branch `claude/sprint-5-split-part-2` (on top of Sprint 4): `server/features/cakes`, `orders`, `billing`, `payments`, `day-close`. `server/index.js` went from 5,943 to 3,487 lines. All report figures unchanged; all tests pass. The plan wants an outside reviewer on this sprint's pull request; the owner chose an AI review for now (17 Dec 2026). Sprint 6 moves stock, production, wholesale, finance, the cloud and the screens.
 
 6 Dec 2026, Sprint 4 "Split the big files, part 1" (R145, R146), branch `claude/sprint-4-split-part-1` (on top of Sprint 3): `server/lib/`, `server/features/settings`, `outlets`, `staff`, `reports`; `scripts/check-structure.mjs` (`npm run structure`, in CI); `scripts/money-snapshot.mjs` compares every report figure before and after a move; Prettier (`.prettierrc.json`) formats moved files. `server/index.js` went from 9,130 to 5,943 lines. Sprint 5 moves sales, cakes and the kitchen next.
 

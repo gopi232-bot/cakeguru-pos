@@ -2,6 +2,8 @@
 // Runs every report, over fixed dates, on a COPY of a database, and writes all of them to one JSON file.
 //   node scripts/money-snapshot.mjs tmp/big/3years.sqlite tmp/money/before.json
 //   node scripts/money-snapshot.mjs tmp/big/3years.sqlite tmp/money/after.json --compare tmp/money/before.json
+// The expiry report counts from today, not from the period: take both snapshots on the same day, or rerun just that one
+// with MONEY_KINDS=expiry on the old and the new code.
 // The database named is copied first (read only); the copy is deleted afterwards. Exits 1 when --compare differs.
 import { DatabaseSync } from 'node:sqlite';
 import { execFileSync } from 'node:child_process';
@@ -24,7 +26,9 @@ async function child(out) {
   const { buildReport, REPORTS } = await import('../server/index.js');
   const { runContext } = await import('../server/platform/context.js');
   const all = {};
-  for (const kind of Object.keys(REPORTS)) {
+  // MONEY_KINDS=expiry,summary runs only those reports.
+  const only = process.env.MONEY_KINDS ? process.env.MONEY_KINDS.split(',') : null;
+  for (const kind of Object.keys(REPORTS).filter(k => !only || only.includes(k))) {
     for (const p of PERIODS) {
       const key = `${kind} ${p.from} ${p.to}`;
       const t0 = Date.now();

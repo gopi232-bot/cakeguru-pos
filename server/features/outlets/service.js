@@ -6,6 +6,7 @@ import { round2 } from '../../lib/money.js';
 import { cleanText } from '../../lib/text.js';
 import { requestContext } from '../../platform/context.js';
 import * as data from './data.js';
+import { deps } from './deps.js';
 
 export const { outletById } = data;
 export const activeOutlet = id => {
@@ -13,11 +14,8 @@ export const activeOutlet = id => {
   return o?.active ? o.id : null;
 };
 
-// { modules, can, managerOk, userView, productRows, moveStock }: the app's sign-in, products and stock functions.
-let deps = null;
-export const useOutletDeps = d => {
-  deps = d;
-};
+// { modules, can, managerOk, userView, productRows, moveStock }: the app's sign-in, products and stock functions (deps.js).
+export { useOutletDeps } from './deps.js';
 const here = () => requestContext().outletId;
 
 // ----- Outlets -----

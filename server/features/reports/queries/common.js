@@ -1,7 +1,6 @@
 import { autoTotals, basisDate, col, groupBy, multiOutlet, ncol, orderScope, otypeOf, outletSql, sum } from '../../../lib/report-filters.js';
 import { db, getSettings } from '../../../db.js';
 import { round2, r3 } from '../../../lib/money.js';
-import { deps } from '../deps.js';
 
 // Taxable lines for GST reports: older invoices without per-line rates use the invoice's effective rate.
 export function gstLines(p, range) {
